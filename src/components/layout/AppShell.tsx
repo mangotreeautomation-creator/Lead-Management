@@ -41,7 +41,6 @@ export const AppShell: React.FC = () => {
   const renderActiveView = () => {
     switch (activeModule) {
       case 'overview':
-      case 'analytics':
         return <OverviewDashboard />;
       case 'category-workspace':
         return <CategoryWorkspaceView />;
@@ -87,7 +86,7 @@ export const AppShell: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-[#f7f8fd] text-[#1a1a1a] antialiased">
+    <div className="flex h-screen w-full overflow-hidden bg-[#f6f6f7] text-[#1a1a1a] antialiased dark:bg-[#0f0f11] dark:text-[#f4f4f5]">
       {/* Navigation Sidebar */}
       <Sidebar />
 
@@ -97,7 +96,7 @@ export const AppShell: React.FC = () => {
         <TopNav />
 
         {/* Dynamic Scrollable Content Canvas with Smooth Page Slide Transition */}
-        <main className="flex-1 overflow-y-auto pb-16 bg-[#f7f8fd]">
+        <main className="flex-1 overflow-y-auto pb-16">
           <div key={activeModule} className="animate-page-slide">
             {renderActiveView()}
           </div>
@@ -113,8 +112,8 @@ export const AppShell: React.FC = () => {
         onClose={() => setIsCategorySelectorOpen(false)}
       />
 
-      {/* Floating Sidekick AI Copilot (Only outside of analytics dashboard to avoid visual obstruction) */}
-      {activeModule !== 'overview' && activeModule !== 'analytics' && <SidekickFloatingBar />}
+      {/* Floating Sidekick AI Copilot (Shopify Style) */}
+      <SidekickFloatingBar />
     </div>
   );
 };

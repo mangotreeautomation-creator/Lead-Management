@@ -1,8 +1,10 @@
 import { pgTable, uuid, varchar, text, timestamp, boolean, integer, bigint, jsonb, index } from 'drizzle-orm/pg-core';
 import { companies, categories } from './organizations';
+import { tenants } from './tenants';
 
 export const customers = pgTable('customers', {
   id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
   companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
   fullName: varchar('full_name', { length: 200 }).notNull(),
   email: varchar('email', { length: 255 }),
@@ -22,6 +24,7 @@ export const customers = pgTable('customers', {
     phoneIdx: index('customers_phone_idx').on(table.phone),
     emailIdx: index('customers_email_idx').on(table.email),
     companyIdx: index('customers_company_idx').on(table.companyId),
+    tenantIdx: index('customers_tenant_idx').on(table.tenantId),
   };
 });
 
@@ -41,6 +44,7 @@ export const customerIdentifiers = pgTable('customer_identifiers', {
 
 export const leads = pgTable('leads', {
   id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
   customerId: uuid('customer_id').notNull().references(() => customers.id, { onDelete: 'cascade' }),
   companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
   categoryId: uuid('category_id').notNull().references(() => categories.id, { onDelete: 'cascade' }),
@@ -62,6 +66,7 @@ export const leads = pgTable('leads', {
     categoryIdx: index('leads_category_idx').on(table.categoryId),
     companyIdx: index('leads_company_idx').on(table.companyId),
     customerIdx: index('leads_customer_idx').on(table.customerId),
+    tenantLeadIdx: index('leads_tenant_idx').on(table.tenantId),
     createdAtIdx: index('leads_created_at_idx').on(table.createdAt),
   };
 });

@@ -1,8 +1,10 @@
 import { pgTable, uuid, varchar, text, timestamp, boolean, integer, bigint, numeric, jsonb, index, uniqueIndex } from 'drizzle-orm/pg-core';
 import { companies } from './organizations';
+import { tenants } from './tenants';
 
 export const metaBusinessAccounts = pgTable('meta_business_accounts', {
   id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
   companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
   metaBmId: varchar('meta_bm_id', { length: 100 }).notNull().unique(),
   name: varchar('name', { length: 200 }).notNull(),
@@ -14,6 +16,7 @@ export const metaBusinessAccounts = pgTable('meta_business_accounts', {
 
 export const metaAdAccounts = pgTable('meta_ad_accounts', {
   id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
   businessAccountId: uuid('business_account_id').references(() => metaBusinessAccounts.id, { onDelete: 'set null' }),
   companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
   metaActId: varchar('meta_act_id', { length: 100 }).notNull().unique(), // e.g. act_845822215217013

@@ -66,6 +66,7 @@ export async function overviewRoutes(app: FastifyInstance) {
 
     // 1. Leads Count
     const leadsConds: any[] = [...dateConditions(leads.createdAt)];
+    if (request.tenantId) leadsConds.push(eq(leads.tenantId, request.tenantId));
     if (categoryFilterId) leadsConds.push(eq(leads.categoryId, categoryFilterId));
     if (companyFilterId) leadsConds.push(eq(leads.companyId, companyFilterId));
 
@@ -76,6 +77,7 @@ export async function overviewRoutes(app: FastifyInstance) {
 
     // 2. Customers Count
     const custConds: any[] = [...dateConditions(customers.createdAt)];
+    if (request.tenantId) custConds.push(eq(customers.tenantId, request.tenantId));
     if (companyFilterId) custConds.push(eq(customers.companyId, companyFilterId));
 
     const [custCountRow] = await db
@@ -85,6 +87,7 @@ export async function overviewRoutes(app: FastifyInstance) {
 
     // 3. Payments Aggregates
     const payConds: any[] = [...dateConditions(capturedPayments.capturedAt)];
+    if (request.tenantId) payConds.push(eq(capturedPayments.tenantId, request.tenantId));
     if (categoryFilterId) payConds.push(eq(gatewayAccounts.categoryId, categoryFilterId));
     if (companyFilterId) payConds.push(eq(gatewayAccounts.companyId, companyFilterId));
 
@@ -102,6 +105,7 @@ export async function overviewRoutes(app: FastifyInstance) {
 
     // 4. Refunds Aggregates
     const refConds: any[] = [...dateConditions(refunds.createdAt)];
+    if (request.tenantId) refConds.push(eq(refunds.tenantId, request.tenantId));
     if (categoryFilterId) refConds.push(eq(gatewayAccounts.categoryId, categoryFilterId));
     if (companyFilterId) refConds.push(eq(gatewayAccounts.companyId, companyFilterId));
 

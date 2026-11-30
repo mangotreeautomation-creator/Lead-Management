@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:server": "cd server && npm run dev",
+    "dev:themelab": "cd leadpulse-theme-lab && npm run dev",
     "build": "next build",
     "start": "next start",
     "lint": "next lint"

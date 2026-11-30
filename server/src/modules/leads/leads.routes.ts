@@ -23,6 +23,7 @@ export async function leadsRoutes(app: FastifyInstance) {
     const result = await leadsService.listLeads({
       page,
       limit,
+      tenantId: request.tenantId,
       status,
       categoryCode,
       companyCode: query.companyCode || query.company,
@@ -47,7 +48,7 @@ export async function leadsRoutes(app: FastifyInstance) {
    */
   app.get('/api/v1/leads/:id', { preHandler: [requireAuth, requirePermission('leads:view')] }, async (request, reply) => {
     const { id } = request.params as { id: string };
-    const lead = await leadsService.getLeadById(id);
+    const lead = await leadsService.getLeadById(id, request.tenantId);
     return reply.status(200).send({ data: lead });
   });
 

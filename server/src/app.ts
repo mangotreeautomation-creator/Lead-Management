@@ -17,6 +17,9 @@ import { customersRoutes } from './modules/customers/customers.routes';
 import { overviewRoutes } from './modules/overview/overview.routes';
 import { integrationsRoutes } from './modules/integrations/integrations.routes';
 import { attributionRoutes } from './modules/attribution/attribution.routes';
+import { onboardingRoutes } from './modules/onboarding/onboarding.routes';
+import { mappingRoutes } from './modules/mapping/mapping.routes';
+import { automationRoutes } from './modules/automation/automation.routes';
 
 export function buildApp(): FastifyInstance {
   const app = Fastify({
@@ -117,6 +120,9 @@ export function buildApp(): FastifyInstance {
   app.register(overviewRoutes);
   app.register(integrationsRoutes);
   app.register(attributionRoutes);
+  app.register(onboardingRoutes);
+  app.register(mappingRoutes);
+  app.register(automationRoutes);
 
   return app;
 }

@@ -1,5 +1,5 @@
 import { FastifyInstance } from 'fastify';
-import { eq, desc, ilike, or, sql } from 'drizzle-orm';
+import { eq, desc, ilike, or, and, sql } from 'drizzle-orm';
 import { db } from '../../database/client';
 import { customers, companies, customerIdentifiers } from '../../database/schema/index';
 import { requireAuth, requirePermission } from '../../middleware/auth.middleware';
@@ -15,16 +15,22 @@ export async function customersRoutes(app: FastifyInstance) {
     const limit = Math.min(100, parseInt(query.limit || '25', 10));
     const offset = (page - 1) * limit;
 
-    let whereClause: any = undefined;
+    const conditions: any[] = [];
+    if (request.tenantId) {
+      conditions.push(eq(customers.tenantId, request.tenantId));
+    }
     if (query.search && query.search.trim().length > 0) {
       const s = `%${query.search.trim()}%`;
-      whereClause = or(
-        ilike(customers.fullName, s),
-        ilike(customers.phone, s),
-        ilike(customers.email, s),
-        ilike(customers.city, s)
+      conditions.push(
+        or(
+          ilike(customers.fullName, s),
+          ilike(customers.phone, s),
+          ilike(customers.email, s),
+          ilike(customers.city, s)
+        )
       );
     }
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
     const items = await db
       .select({
@@ -73,10 +79,15 @@ export async function customersRoutes(app: FastifyInstance) {
    */
   app.get('/api/v1/customers/:id', { preHandler: [requireAuth, requirePermission('customers:view')] }, async (request, reply) => {
     const { id } = request.params as { id: string };
+    const conditions = [eq(customers.id, id)];
+    if (request.tenantId) {
+      conditions.push(eq(customers.tenantId, request.tenantId));
+    }
+
     const [cust] = await db
       .select()
       .from(customers)
-      .where(eq(customers.id, id))
+      .where(and(...conditions))
       .limit(1);
 
     if (!cust) {

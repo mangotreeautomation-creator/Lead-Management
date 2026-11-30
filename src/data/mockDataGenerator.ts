@@ -1480,23 +1480,23 @@ export function generateFullEnterpriseMockData(): {
 
   return {
     users: DEMO_USERS,
-    customers: [],
+    customers,
     landingPages: LANDING_PAGES,
-    campaigns: [],
-    metaDailyInsights: [],
+    campaigns: metaDailyInsights,
+    metaDailyInsights,
     adSets: [],
     ads: [],
-    touchpoints: [],
-    leads: [],
-    orders: [],
-    paymentAttempts: [],
-    capturedPayments: [],
-    refunds: [],
-    aiCalls: [],
-    watiMessages: [],
-    whatsappAiConversations: [],
-    attributions: [],
-    auditLogs: [],
-    videoCreatives: []
+    touchpoints,
+    leads,
+    orders,
+    paymentAttempts,
+    capturedPayments,
+    refunds,
+    aiCalls,
+    watiMessages,
+    whatsappAiConversations,
+    attributions,
+    auditLogs,
+    videoCreatives: VIDEO_CREATIVES
   };
 }

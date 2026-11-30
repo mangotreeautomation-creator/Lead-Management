@@ -15,6 +15,13 @@
       "when": 1795164806603,
       "tag": "0001_even_daredevil",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795609950869,
+      "tag": "0002_sad_infant_terrible",
+      "breakpoints": true
     }
   ]
 }

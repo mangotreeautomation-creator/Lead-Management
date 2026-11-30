@@ -27,6 +27,14 @@ export async function razorpayRoutes(app: FastifyInstance) {
   };
 
   /**
+   * Dedicated Multi-Tenant Webhook Ingress (Pattern: /api/v1/webhooks/razorpay/:integrationId)
+   */
+  app.post('/api/v1/webhooks/razorpay/:integrationId', async (request: FastifyRequest, reply: FastifyReply) => {
+    const { integrationId } = request.params as { integrationId: string };
+    return handleRazorpayWebhook(integrationId, request, reply);
+  });
+
+  /**
    * Dedicated Webhook Route 1: GlobalInch (VastuWheel Reports & Palmistry)
    */
   app.post('/api/v1/webhooks/razorpay/vastuwheel-report', async (request, reply) => {
@@ -73,6 +81,7 @@ export async function razorpayRoutes(app: FastifyInstance) {
     const result = await razorpayService.listPayments({
       page,
       limit,
+      tenantId: request.tenantId,
       status: query.status,
       startDate: query.startDate,
       endDate: query.endDate,
@@ -100,6 +109,7 @@ export async function razorpayRoutes(app: FastifyInstance) {
         processingError: rawWebhookEvents.processingError,
       })
       .from(rawWebhookEvents)
+      .where(request.tenantId ? eq(rawWebhookEvents.tenantId, request.tenantId) : undefined)
       .orderBy(desc(rawWebhookEvents.receivedAt))
       .limit(50);
 
@@ -132,7 +142,7 @@ export async function razorpayRoutes(app: FastifyInstance) {
    */
   app.get('/api/v1/payments/summary', { preHandler: [requireAuth, requirePermission('payments:view')] }, async (request, reply) => {
     const query = request.query as any;
-    const summary = await razorpayService.getPaymentsSummary(query.categoryId, query.startDate, query.endDate);
+    const summary = await razorpayService.getPaymentsSummary(query.categoryId, query.startDate, query.endDate, request.tenantId);
     return reply.status(200).send(summary);
   });
 
@@ -154,6 +164,7 @@ export async function razorpayRoutes(app: FastifyInstance) {
       })
       .from(refunds)
       .innerJoin(capturedPayments, eq(refunds.capturedPaymentId, capturedPayments.id))
+      .where(request.tenantId ? eq(refunds.tenantId, request.tenantId) : undefined)
       .orderBy(desc(refunds.createdAt));
 
     return reply.status(200).send({

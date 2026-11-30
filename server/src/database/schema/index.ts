@@ -1,3 +1,4 @@
+export * from './tenants';
 export * from './organizations';
 export * from './customers_leads';
 export * from './marketing';

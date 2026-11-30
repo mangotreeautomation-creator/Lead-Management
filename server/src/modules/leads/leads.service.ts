@@ -17,6 +17,7 @@ import { NotFoundError } from '../../utils/errors';
 export interface LeadFilterOptions {
   page?: number;
   limit?: number;
+  tenantId?: string;
   status?: string;
   categoryCode?: string;
   companyCode?: string;
@@ -43,6 +44,10 @@ export class LeadsService {
     const offset = (page - 1) * limit;
 
     const conditions: any[] = [];
+
+    if (options.tenantId) {
+      conditions.push(eq(leads.tenantId, options.tenantId));
+    }
 
     if (options.status && options.status !== 'ALL') {
       conditions.push(eq(leads.status, options.status));
@@ -190,8 +195,14 @@ export class LeadsService {
 
   /**
    * Get single lead by ID with complete activity, payments and touchpoint timeline
+   * Scoped to tenantId to prevent cross-tenant enumeration attacks
    */
-  async getLeadById(id: string) {
+  async getLeadById(id: string, tenantId?: string) {
+    const conditions = [eq(leads.id, id)];
+    if (tenantId) {
+      conditions.push(eq(leads.tenantId, tenantId));
+    }
+
     const [lead] = await db
       .select({
         id: leads.id,
@@ -229,7 +240,7 @@ export class LeadsService {
       .innerJoin(customers, eq(leads.customerId, customers.id))
       .innerJoin(categories, eq(leads.categoryId, categories.id))
       .innerJoin(companies, eq(leads.companyId, companies.id))
-      .where(eq(leads.id, id))
+      .where(and(...conditions))
       .limit(1);
 
     if (!lead) {

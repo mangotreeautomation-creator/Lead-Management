@@ -1,9 +1,11 @@
 import { pgTable, uuid, varchar, text, timestamp, boolean, integer, bigint, jsonb, index } from 'drizzle-orm/pg-core';
 import { companies, categories } from './organizations';
 import { customers, leads } from './customers_leads';
+import { tenants } from './tenants';
 
 export const gatewayAccounts = pgTable('gateway_accounts', {
   id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
   companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
   categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'set null' }),
   provider: varchar('provider', { length: 50 }).notNull().default('RAZORPAY'), // RAZORPAY, STRIPE, CASHFREE
@@ -14,10 +16,16 @@ export const gatewayAccounts = pgTable('gateway_accounts', {
   isActive: boolean('is_active').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => {
+  return {
+    gatewayTenantIdx: index('gateway_accounts_tenant_idx').on(table.tenantId),
+  };
 });
 
 export const paymentOrders = pgTable('payment_orders', {
   id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id').references(() => companies.id, { onDelete: 'cascade' }),
   gatewayAccountId: uuid('gateway_account_id').notNull().references(() => gatewayAccounts.id, { onDelete: 'cascade' }),
   customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'set null' }),
   leadId: uuid('lead_id').references(() => leads.id, { onDelete: 'set null' }),
@@ -34,6 +42,7 @@ export const paymentOrders = pgTable('payment_orders', {
     rzpOrderIdx: index('payment_orders_rzp_order_idx').on(table.razorpayOrderId),
     custOrderIdx: index('payment_orders_cust_idx').on(table.customerId),
     leadOrderIdx: index('payment_orders_lead_idx').on(table.leadId),
+    tenantOrderIdx: index('payment_orders_tenant_idx').on(table.tenantId),
   };
 });
 
@@ -63,6 +72,8 @@ export const paymentAttempts = pgTable('payment_attempts', {
 
 export const capturedPayments = pgTable('captured_payments', {
   id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id').references(() => companies.id, { onDelete: 'cascade' }),
   paymentOrderId: uuid('payment_order_id').notNull().references(() => paymentOrders.id, { onDelete: 'cascade' }),
   gatewayAccountId: uuid('gateway_account_id').notNull().references(() => gatewayAccounts.id, { onDelete: 'cascade' }),
   razorpayPaymentId: varchar('razorpay_payment_id', { length: 100 }).notNull().unique(), // pay_xxx
@@ -81,11 +92,14 @@ export const capturedPayments = pgTable('captured_payments', {
     rzpCapturedPayIdx: index('captured_payments_rzp_pay_idx').on(table.razorpayPaymentId),
     capturedAtIdx: index('captured_payments_captured_at_idx').on(table.capturedAt),
     gatewayIdx: index('captured_payments_gateway_idx').on(table.gatewayAccountId),
+    tenantCapturedIdx: index('captured_payments_tenant_idx').on(table.tenantId),
   };
 });
 
 export const refunds = pgTable('refunds', {
   id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id').references(() => companies.id, { onDelete: 'cascade' }),
   capturedPaymentId: uuid('captured_payment_id').notNull().references(() => capturedPayments.id, { onDelete: 'cascade' }),
   razorpayRefundId: varchar('razorpay_refund_id', { length: 100 }).notNull().unique(), // rfnd_xxx
   amountPaise: bigint('amount_paise', { mode: 'number' }).notNull(),
@@ -93,10 +107,15 @@ export const refunds = pgTable('refunds', {
   reason: text('reason'),
   speed: varchar('speed', { length: 50 }).default('normal'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => {
+  return {
+    tenantRefundIdx: index('refunds_tenant_idx').on(table.tenantId),
+  };
 });
 
 export const rawWebhookEvents = pgTable('raw_webhook_events', {
   id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'set null' }),
   gatewayAccountId: uuid('gateway_account_id').references(() => gatewayAccounts.id, { onDelete: 'set null' }),
   provider: varchar('provider', { length: 50 }).notNull().default('RAZORPAY'),
   eventId: varchar('event_id', { length: 150 }), // x-razorpay-event-id or payload id

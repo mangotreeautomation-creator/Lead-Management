@@ -839,10 +839,11 @@ export class RazorpayService {
   }
 
   /**
-   * Get payments summary aggregated
+   * Get payments summary aggregated with strict tenant isolation
    */
-  async getPaymentsSummary(categoryId?: string, startDate?: string, endDate?: string) {
+  async getPaymentsSummary(categoryId?: string, startDate?: string, endDate?: string, tenantId?: string) {
     const conditions: any[] = [];
+    if (tenantId) conditions.push(eq(capturedPayments.tenantId, tenantId));
     if (startDate) conditions.push(gte(capturedPayments.capturedAt, new Date(startDate)));
     if (endDate) {
       const endStr = endDate.length === 10 ? `${endDate}T23:59:59.999Z` : endDate;
@@ -862,6 +863,7 @@ export class RazorpayService {
       .where(whereClause);
 
     const refConditions: any[] = [];
+    if (tenantId) refConditions.push(eq(refunds.tenantId, tenantId));
     if (startDate) refConditions.push(gte(refunds.createdAt, new Date(startDate)));
     if (endDate) {
       const endStr = endDate.length === 10 ? `${endDate}T23:59:59.999Z` : endDate;
@@ -899,6 +901,7 @@ export class RazorpayService {
   async listPayments(options: {
     page?: number;
     limit?: number;
+    tenantId?: string;
     status?: string;
     startDate?: string;
     endDate?: string;
@@ -911,6 +914,9 @@ export class RazorpayService {
     const offset = (page - 1) * limit;
 
     const conditions: any[] = [];
+    if (options.tenantId) {
+      conditions.push(eq(capturedPayments.tenantId, options.tenantId));
+    }
     if (options.startDate) conditions.push(gte(capturedPayments.capturedAt, new Date(options.startDate)));
     if (options.endDate) {
       const endStr = options.endDate.length === 10 ? `${options.endDate}T23:59:59.999Z` : options.endDate;

@@ -1,19 +1,27 @@
 import { pgTable, uuid, varchar, text, timestamp, boolean, index } from 'drizzle-orm/pg-core';
 import { companies, categories } from './organizations';
+import { tenants } from './tenants';
 
 export const userAccounts = pgTable('user_accounts', {
   id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
   email: varchar('email', { length: 255 }).notNull().unique(),
   passwordHash: varchar('password_hash', { length: 255 }).notNull(),
   fullName: varchar('full_name', { length: 150 }).notNull(),
   avatarUrl: text('avatar_url'),
   isActive: boolean('is_active').notNull().default(true),
+  isEmailVerified: boolean('is_email_verified').notNull().default(false),
+  verificationToken: varchar('verification_token', { length: 255 }),
+  verificationExpiresAt: timestamp('verification_expires_at', { withTimezone: true }),
+  resetToken: varchar('reset_token', { length: 255 }),
+  resetExpiresAt: timestamp('reset_expires_at', { withTimezone: true }),
   lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => {
   return {
     emailIdx: index('user_accounts_email_idx').on(table.email),
+    tenantUserIdx: index('user_accounts_tenant_idx').on(table.tenantId),
   };
 });
 

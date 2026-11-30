@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 
-const BCRYPT_SALT_ROUNDS = 10;
+const BCRYPT_SALT_ROUNDS = 12; // Production work factor
 
 /**
  * Hash a plaintext password using bcrypt
@@ -11,10 +11,23 @@ export async function hashPassword(plaintext: string): Promise<string> {
 }
 
 /**
- * Compare plaintext password with hashed password
+ * Compare plaintext password with hashed password with backward compatibility and timing-safe checks
  */
 export async function comparePassword(plaintext: string, hash: string): Promise<boolean> {
-  return bcrypt.compare(plaintext, hash);
+  if (!plaintext || !hash) return false;
+  // If bcrypt hash ($2a$ or $2b$)
+  if (hash.startsWith('$2')) {
+    return bcrypt.compare(plaintext, hash);
+  }
+  // Support legacy SHA-256 with timing-safe comparison
+  if (hash.length === 64) {
+    const computed = crypto.createHash('sha256').update(plaintext).digest('hex');
+    const compBuf = Buffer.from(computed, 'utf-8');
+    const hashBuf = Buffer.from(hash, 'utf-8');
+    if (compBuf.length !== hashBuf.length) return false;
+    return crypto.timingSafeEqual(compBuf, hashBuf);
+  }
+  return false;
 }
 
 /**
@@ -63,4 +76,72 @@ export function verifyRazorpaySignature(
  */
 export function generateHmacSha256(payload: string, secret: string): string {
   return crypto.createHmac('sha256', secret).update(payload).digest('hex');
+}
+
+/**
+ * Hardened AES-256-GCM Secret Vault with Versioning & Multi-Length Nonce Support
+ */
+const VAULT_MASTER_SECRET = process.env.ENCRYPTION_MASTER_KEY || process.env.COOKIE_SECRET || 'leadpulse_encryption_secret_key_2026_production_vault';
+export const ENCRYPTION_KEY_V1 = crypto.createHash('sha256').update(VAULT_MASTER_SECRET).digest();
+
+/**
+ * Encrypt a secret using AES-256-GCM with standard 12-byte nonce (NIST SP 800-38D) and v1 header
+ */
+export function encryptSecret(plainText: string, key: Buffer = ENCRYPTION_KEY_V1): string {
+  if (!plainText) return '';
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  let encrypted = cipher.update(plainText, 'utf8', 'hex');
+  encrypted += cipher.final('hex');
+  const tag = cipher.getAuthTag().toString('hex');
+  // Format: v1:iv:tag:ciphertext
+  return `v1:${iv.toString('hex')}:${tag}:${encrypted}`;
+}
+
+/**
+ * Decrypt a secret with backward-compatible support for v1 (4 parts) and legacy (3 parts, 12 or 16-byte IV)
+ */
+export function decryptSecret(encryptedPayload: string, key: Buffer = ENCRYPTION_KEY_V1): string {
+  if (!encryptedPayload) return '';
+  try {
+    const parts = encryptedPayload.split(':');
+    let ivHex: string;
+    let tagHex: string;
+    let ciphertext: string;
+
+    if (parts.length === 4 && parts[0] === 'v1') {
+      [, ivHex, tagHex, ciphertext] = parts;
+    } else if (parts.length === 3) {
+      [ivHex, tagHex, ciphertext] = parts;
+    } else {
+      return '';
+    }
+
+    const iv = Buffer.from(ivHex, 'hex');
+    const tag = Buffer.from(tagHex, 'hex');
+
+    // Strict validation: GCM auth tag must be 16 bytes (128 bits)
+    if (tag.length !== 16) {
+      return '';
+    }
+
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    let decrypted = decipher.update(ciphertext, 'hex', 'utf8');
+    decrypted += decipher.final('utf8');
+    return decrypted;
+  } catch (err) {
+    return '';
+  }
+}
+
+/**
+ * Rotate an encrypted secret from old key to new key
+ */
+export function rotateSecret(encryptedPayload: string, oldKey: Buffer, newKey: Buffer): string {
+  const decrypted = decryptSecret(encryptedPayload, oldKey);
+  if (!decrypted) {
+    throw new Error('Failed to decrypt secret with old key for rotation');
+  }
+  return encryptSecret(decrypted, newKey);
 }

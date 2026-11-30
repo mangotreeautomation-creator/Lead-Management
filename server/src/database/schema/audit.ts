@@ -1,8 +1,10 @@
 import { pgTable, uuid, varchar, text, timestamp, integer, jsonb, index } from 'drizzle-orm/pg-core';
 import { userAccounts } from './users_rbac';
+import { tenants } from './tenants';
 
 export const auditLogs = pgTable('audit_logs', {
   id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
   userId: uuid('user_id').references(() => userAccounts.id, { onDelete: 'set null' }),
   action: varchar('action', { length: 100 }).notNull(), // CREATE, UPDATE, DELETE, EXPORT, LOGIN, WEBHOOK_RECEIVED
   entityName: varchar('entity_name', { length: 100 }).notNull(), // leads, customers, payments, settings

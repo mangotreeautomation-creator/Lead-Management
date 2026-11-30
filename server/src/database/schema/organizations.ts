@@ -1,8 +1,10 @@
 import { pgTable, uuid, varchar, text, timestamp, boolean, bigint, index } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
+import { tenants } from './tenants';
 
 export const companies = pgTable('companies', {
   id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
   code: varchar('code', { length: 50 }).notNull().unique(),
   name: varchar('name', { length: 150 }).notNull(),
   taxId: varchar('tax_id', { length: 50 }),
