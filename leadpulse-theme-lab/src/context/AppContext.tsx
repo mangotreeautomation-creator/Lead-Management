@@ -173,6 +173,14 @@ interface AppContextType {
   // Live Backend Connection
   isBackendConnected: boolean;
   refreshBackendStatus: () => Promise<void>;
+
+  // Enterprise Authentication & Multi-Tenant Session
+  isAuthenticated: boolean;
+  isAuthChecking: boolean;
+  sessionUser: any | null;
+  checkAuthStatus: () => Promise<void>;
+  loginUser: (email: string, pass: string) => Promise<any>;
+  logoutUser: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -237,6 +245,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveThemeId('polar');
     }
   };
+
+  // Production Real Authentication State
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      return Boolean(localStorage.getItem('leadpulse_token'));
+    }
+    return false;
+  });
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      return Boolean(localStorage.getItem('leadpulse_token'));
+    }
+    return false;
+  });
+  const [sessionUser, setSessionUser] = useState<any | null>(null);
+
+  const checkAuthStatus = async () => {
+    try {
+      const token = apiClient.getToken();
+      if (!token) {
+        setIsAuthenticated(false);
+        setSessionUser(null);
+        setIsAuthChecking(false);
+        return;
+      }
+
+      const res = await apiClient.getMe();
+      if (res && res.success && res.user) {
+        setSessionUser(res.user);
+        setIsAuthenticated(true);
+      } else {
+        setIsAuthenticated(false);
+        setSessionUser(null);
+        apiClient.setToken(null);
+      }
+    } catch {
+      setIsAuthenticated(false);
+      setSessionUser(null);
+      apiClient.setToken(null);
+    } finally {
+      setIsAuthChecking(false);
+    }
+  };
+
+  const loginUser = async (email: string, pass: string) => {
+    const res = await apiClient.login({ email, password: pass });
+    if (res.success && res.user) {
+      setSessionUser(res.user);
+      setIsAuthenticated(true);
+      return res;
+    }
+    throw new Error(res.message || 'Login failed');
+  };
+
+  const logoutUser = async () => {
+    await apiClient.logout();
+    setSessionUser(null);
+    setIsAuthenticated(false);
+  };
+
+  useEffect(() => {
+    checkAuthStatus();
+  }, []);
 
   // Nav state
   const [activeModule, setActiveModule] = useState<NavigationModule>('overview');
@@ -825,7 +896,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         notifications,
         markNotificationAsRead,
         isBackendConnected,
-        refreshBackendStatus
+        refreshBackendStatus,
+        isAuthenticated,
+        isAuthChecking,
+        sessionUser,
+        checkAuthStatus,
+        loginUser,
+        logoutUser,
       }}
     >
       {children}

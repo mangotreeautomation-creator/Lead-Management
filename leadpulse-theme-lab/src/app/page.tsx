@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useApp } from '../context/AppContext';
 import { Sidebar } from '../components/layout/Sidebar';
 import { TopHeader } from '../components/layout/TopHeader';
@@ -19,6 +20,8 @@ import { LeadDetailDrawer } from '../components/modules/leads/LeadDetailDrawer';
 import { CustomerDetailModal } from '../components/modules/customers/CustomerDetailModal';
 import { AuthModal } from '../components/modules/auth/AuthModal';
 import { OnboardingWizardModal } from '../components/modules/onboarding/OnboardingWizardModal';
+import { PublicAuthExperience } from '../components/modules/auth/PublicAuthExperience';
+import { CompanyWorkspaceHub } from '../components/modules/companies/CompanyWorkspaceHub';
 import { themeLabApi } from '../lib/api';
 import {
   NavigationModule,
@@ -99,7 +102,15 @@ export default function ThemeLabDashboardPage() {
     customDateRange,
     activeModule: contextActiveModule,
     setActiveModule: contextSetActiveModule,
+    isAuthenticated,
+    isAuthChecking,
+    sessionUser,
+    checkAuthStatus,
   } = useApp();
+
+  const searchParams = useSearchParams();
+  const urlHub = searchParams?.get('hub') === 'true';
+  const urlRegister = searchParams?.get('register') === 'true';
 
   const [activeModule, setActiveModuleState] = useState<NavigationModule>('dashboard');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -112,6 +123,7 @@ export default function ThemeLabDashboardPage() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isOnboardingModalOpen, setIsOnboardingModalOpen] = useState(false);
+  const [isWorkspaceHubOpen, setIsWorkspaceHubOpen] = useState<boolean>(false);
   const [availableLandingPages, setAvailableLandingPages] = useState<string[]>(['fb4', 'sales', 'fb1', 'main']);
   const [availableLanguages, setAvailableLanguages] = useState<string[]>([
     'Vastu Wheels English FB4',
@@ -330,6 +342,43 @@ export default function ThemeLabDashboardPage() {
     });
   }, [leads, searchQuery, dynamicFilter]);
 
+  // Auth Guard 1: Loading state while verifying credentials
+  if (isAuthChecking) {
+    return (
+      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center text-slate-800">
+        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#6366f1] to-[#7c3aed] flex items-center justify-center text-white font-black text-xl shadow-lg shadow-purple-500/20 mb-4 animate-bounce">
+          ⚡
+        </div>
+        <div className="text-sm font-black text-[#0f172a]">Connecting to LeadPulse Enterprise...</div>
+        <div className="text-xs text-slate-400 font-semibold mt-1">Verifying multi-tenant security credentials</div>
+      </div>
+    );
+  }
+
+  // Auth Guard 2: Public Visitor Landing & Authentication Stage
+  if (!isAuthenticated && !urlHub) {
+    return (
+      <PublicAuthExperience
+        initialMode={urlRegister ? 'REGISTER' : 'LOGIN'}
+        onAuthSuccess={async () => {
+          await checkAuthStatus();
+        }}
+      />
+    );
+  }
+
+  // Auth Guard 3: Guided Full-Screen Company Workspace Hub & Multi-Tier Setup (NO POPUPS)
+  if ((sessionUser && sessionUser.onboardingCompleted === false) || isWorkspaceHubOpen || urlHub) {
+    return (
+      <CompanyWorkspaceHub
+        onComplete={async () => {
+          setIsWorkspaceHubOpen(false);
+          await checkAuthStatus();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex min-h-screen bg-[#f4f5fa] overflow-hidden">
       {/* 1. Left Scrollable Sidebar */}
@@ -346,6 +395,7 @@ export default function ThemeLabDashboardPage() {
           liveRecordsCount={leads.length || 961}
           onOpenAuthModal={() => setIsAuthModalOpen(true)}
           onOpenOnboardingModal={() => setIsOnboardingModalOpen(true)}
+          onOpenWorkspaceHub={() => setIsWorkspaceHubOpen(true)}
           title={
             activeModule === 'dashboard'
               ? 'Dashboard'

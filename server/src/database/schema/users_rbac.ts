@@ -8,6 +8,7 @@ export const userAccounts = pgTable('user_accounts', {
   email: varchar('email', { length: 255 }).notNull().unique(),
   passwordHash: varchar('password_hash', { length: 255 }).notNull(),
   fullName: varchar('full_name', { length: 150 }).notNull(),
+  phoneNumber: varchar('phone_number', { length: 50 }),
   avatarUrl: text('avatar_url'),
   isActive: boolean('is_active').notNull().default(true),
   isEmailVerified: boolean('is_email_verified').notNull().default(false),

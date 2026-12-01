@@ -11,40 +11,47 @@ export class ApiClient {
 
   constructor(baseUrl: string = API_BASE_URL) {
     this.baseUrl = baseUrl;
-  }
-
-  setToken(token: string) {
-    this.token = token;
-  }
-
-  async autoLogin(): Promise<string | null> {
-    try {
-      const res = await fetch(`${this.baseUrl}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ email: 'admin@leadpulse.io', password: 'Admin@2026!' }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        this.token = data.token;
-        return data.token;
+    if (typeof window !== 'undefined') {
+      try {
+        this.token = localStorage.getItem('leadpulse_token');
+      } catch {
+        // ignore storage errors
       }
-    } catch {
-      // ignore
     }
-    return null;
+  }
+
+  setToken(token: string | null) {
+    this.token = token;
+    if (typeof window !== 'undefined') {
+      try {
+        if (token) {
+          localStorage.setItem('leadpulse_token', token);
+        } else {
+          localStorage.removeItem('leadpulse_token');
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  getToken(): string | null {
+    if (!this.token && typeof window !== 'undefined') {
+      try {
+        this.token = localStorage.getItem('leadpulse_token');
+      } catch {
+        // ignore
+      }
+    }
+    return this.token;
   }
 
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    if (!this.token && !endpoint.includes('/auth/login') && !endpoint.includes('/health')) {
-      await this.autoLogin();
-    }
-
+    const token = this.getToken();
     const url = `${this.baseUrl}${endpoint}`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...((options.headers as Record<string, string>) || {}),
     };
 
@@ -281,22 +288,67 @@ export class ApiClient {
   }
 
   // --- Multi-Tenant SaaS & Onboarding APIs ---
-  async register(body: { fullName: string; email: string; password: string; companyName?: string }): Promise<any> {
-    return this.request('/auth/register', { method: 'POST', body: JSON.stringify(body) });
+  async register(body: { fullName: string; email: string; password: string; phoneNumber?: string; companyName?: string }): Promise<any> {
+    const res = await this.request<any>('/auth/register', { method: 'POST', body: JSON.stringify(body) });
+    if (res.token) {
+      this.setToken(res.token);
+    }
+    return res;
   }
 
   async login(body: { email: string; password: string }): Promise<any> {
     const res = await this.request<any>('/auth/login', { method: 'POST', body: JSON.stringify(body) });
     if (res.token) {
-      this.token = res.token;
+      this.setToken(res.token);
     }
     return res;
   }
 
   async logout(): Promise<any> {
-    const res = await this.request('/auth/logout', { method: 'POST' });
-    this.token = null;
-    return res;
+    try {
+      await this.request('/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    this.setToken(null);
+    return { success: true };
+  }
+
+  // --- Companies & Multi-Company Management ---
+  async getCompanies(): Promise<{ success: boolean; companies: any[]; totalCount: number }> {
+    return this.request('/companies');
+  }
+
+  async getCompany(id: string): Promise<{ success: boolean; company: any }> {
+    return this.request(`/companies/${id}`);
+  }
+
+  async createCompany(body: any): Promise<{ success: boolean; company: any; message: string }> {
+    return this.request('/companies', { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  async updateCompany(id: string, body: any): Promise<{ success: boolean; company: any; message: string }> {
+    return this.request(`/companies/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+  }
+
+  async deleteCompany(id: string): Promise<any> {
+    return this.request(`/companies/${id}`, { method: 'DELETE' });
+  }
+
+  async getCategories(companyId: string): Promise<{ success: boolean; categories: any[] }> {
+    return this.request(`/companies/${companyId}/categories`);
+  }
+
+  async createCategory(companyId: string, body: any): Promise<{ success: boolean; category: any; message: string }> {
+    return this.request(`/companies/${companyId}/categories`, { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  async updateCategory(id: string, body: any): Promise<{ success: boolean; category: any; message: string }> {
+    return this.request(`/categories/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+  }
+
+  async deleteCategory(id: string): Promise<any> {
+    return this.request(`/categories/${id}`, { method: 'DELETE' });
   }
 
   async getMe(): Promise<any> {

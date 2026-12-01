@@ -71,9 +71,9 @@ export async function razorpayRoutes(app: FastifyInstance) {
 
   /**
    * Protected API: List Payments
-   * GET /api/v1/payments
+   * GET /api/v1/payments and GET /api/v1/razorpay/payments (alias)
    */
-  app.get('/api/v1/payments', { preHandler: [requireAuth, requirePermission('payments:view')] }, async (request, reply) => {
+  const listPaymentsHandler = async (request: FastifyRequest, reply: FastifyReply) => {
     const query = request.query as any;
     const page = parseInt(query.page || '1', 10);
     const limit = parseInt(query.limit || '25', 10);
@@ -81,7 +81,7 @@ export async function razorpayRoutes(app: FastifyInstance) {
     const result = await razorpayService.listPayments({
       page,
       limit,
-      tenantId: request.tenantId,
+      tenantId: (request as any).tenantId,
       status: query.status,
       startDate: query.startDate,
       endDate: query.endDate,
@@ -90,7 +90,10 @@ export async function razorpayRoutes(app: FastifyInstance) {
       companyCode: query.companyCode || query.company,
     });
     return reply.status(200).send(result);
-  });
+  };
+
+  app.get('/api/v1/payments', { preHandler: [requireAuth, requirePermission('payments:view')] }, listPaymentsHandler);
+  app.get('/api/v1/razorpay/payments', { preHandler: [requireAuth, requirePermission('payments:view')] }, listPaymentsHandler);
 
   /**
    * Protected API: Raw Webhook Audit Log

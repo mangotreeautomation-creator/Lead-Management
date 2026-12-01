@@ -20,6 +20,7 @@ import { attributionRoutes } from './modules/attribution/attribution.routes';
 import { onboardingRoutes } from './modules/onboarding/onboarding.routes';
 import { mappingRoutes } from './modules/mapping/mapping.routes';
 import { automationRoutes } from './modules/automation/automation.routes';
+import { companiesRoutes } from './modules/companies/companies.routes';
 
 export function buildApp(): FastifyInstance {
   const app = Fastify({
@@ -123,6 +124,7 @@ export function buildApp(): FastifyInstance {
   app.register(onboardingRoutes);
   app.register(mappingRoutes);
   app.register(automationRoutes);
+  app.register(companiesRoutes);
 
   return app;
 }

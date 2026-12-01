@@ -220,6 +220,35 @@ export class MappingService {
 
     return mapped;
   }
+
+  /**
+   * Unified mapping suggestions combining Razorpay payment notes and Meta campaign patterns
+   */
+  async getSuggestedMappings(tenantId: string): Promise<Array<MappingSuggestion & { suggestedTarget: string }>> {
+    const [rzp, meta] = await Promise.all([
+      this.analyzeRazorpaySuggestions(tenantId),
+      this.analyzeMetaSuggestions(tenantId),
+    ]);
+    return [...rzp, ...meta].map((s) => ({
+      ...s,
+      suggestedTarget: s.suggestedTargetValue || s.suggestedTargetField,
+    }));
+  }
+
+  /**
+   * Save mapping rule alias
+   */
+  async saveMappingRule(tenantId: string, rule: {
+    sourceType: 'RAZORPAY' | 'META_ADS';
+    ruleType: 'NOTE_KEY' | 'DESCRIPTION_MATCH' | 'CAMPAIGN_REGEX' | 'UTM_MATCH';
+    sourcePattern: string;
+    targetField: string;
+    targetValue: string;
+    confidence?: number;
+    isApproved?: boolean;
+  }) {
+    return this.saveRule(tenantId, rule);
+  }
 }
 
 export const mappingService = new MappingService();

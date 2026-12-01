@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CompanyCategoryDropdown } from './CompanyCategoryDropdown';
 import { EnterpriseDateRangePicker } from '../ui/EnterpriseDateRangePicker';
-import { Search, Bell, ChevronDown, Database, Sparkles, CheckCircle2, Shield } from 'lucide-react';
+import { Search, Bell, ChevronDown, Database, Sparkles, CheckCircle2, Shield, LogOut, Building2 } from 'lucide-react';
 
 interface TopHeaderProps {
   searchQuery?: string;
@@ -15,6 +15,7 @@ interface TopHeaderProps {
   liveRecordsCount?: number;
   onOpenAuthModal?: () => void;
   onOpenOnboardingModal?: () => void;
+  onOpenWorkspaceHub?: () => void;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -26,6 +27,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   liveRecordsCount = 961,
   onOpenAuthModal,
   onOpenOnboardingModal,
+  onOpenWorkspaceHub,
 }) => {
   const {
     globalSearch,
@@ -34,6 +36,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     notifications,
     currentUser,
     switchDemoRole,
+    sessionUser,
+    logoutUser,
   } = useApp();
 
   const [showNotifications, setShowNotifications] = useState(false);
@@ -67,7 +71,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     <header className="h-[80px] flex items-center justify-between px-7 bg-transparent select-none flex-shrink-0 gap-6">
       {/* Left: Operating Entity & Funnel Cascading Dropdown (Moved to Leftmost Position) */}
       <div className="flex items-center">
-        <CompanyCategoryDropdown />
+        <CompanyCategoryDropdown onOpenWorkspaceHub={onOpenWorkspaceHub} />
       </div>
 
       {/* Center: Search Input Capsule (Expansive & Prominent) */}
@@ -136,14 +140,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           className="relative flex items-center gap-2.5 cursor-pointer pl-1"
         >
           <div className="w-8.5 h-8.5 rounded-full bg-gradient-to-tr from-[#6366f1] to-[#7c3aed] text-white font-black text-xs flex items-center justify-center shadow-xs">
-            A
+            {(sessionUser?.fullName || 'A').charAt(0).toUpperCase()}
           </div>
           <div className="text-left hidden lg:block">
             <div className="text-xs font-black text-[#0f172a] leading-tight">
-              Alfaz Mansuri
+              {sessionUser?.fullName || 'Alfaz Mansuri'}
             </div>
             <div className="text-[9.5px] font-black text-[#7c3aed] tracking-wider uppercase leading-none mt-0.5">
-              SUPER ADMIN
+              {sessionUser?.roles?.[0] || 'SUPER ADMIN'}
             </div>
           </div>
           <ChevronDown className="w-3.5 h-3.5 text-[#0f172a]" />
@@ -151,7 +155,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           {showProfileMenu && (
             <div className="absolute right-0 top-12 z-50 w-64 bg-white rounded-2xl shadow-2xl border border-[#e2e8f0] p-2 text-xs font-bold text-[#0f172a] animate-in fade-in zoom-in-95 duration-150">
               <div className="px-3 py-2 border-b border-[#e2e8f0] text-[11px] text-[#475569] font-medium">
-                Signed in as <strong className="text-[#0f172a] font-black block text-xs">admin@leadpulse.io</strong>
+                <div>Signed in as <strong className="text-[#0f172a] font-black block text-xs truncate">{sessionUser?.email || 'admin@leadpulse.io'}</strong></div>
+                {sessionUser?.tenantName && (
+                  <div className="text-[10px] text-[#7c3aed] font-bold mt-0.5 truncate">Workspace: {sessionUser.tenantName}</div>
+                )}
               </div>
               <div className="py-1 border-b border-[#e2e8f0]">
                 <button
@@ -159,12 +166,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                   onClick={(e) => {
                     e.stopPropagation();
                     setShowProfileMenu(false);
-                    if (onOpenOnboardingModal) onOpenOnboardingModal();
+                    if (onOpenWorkspaceHub) onOpenWorkspaceHub();
+                    else if (onOpenOnboardingModal) onOpenOnboardingModal();
                   }}
                   className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left font-black text-[#7c3aed] bg-purple-50 hover:bg-purple-100 transition-colors"
                 >
-                  <Sparkles className="w-4 h-4 text-[#7c3aed]" />
-                  <span>Onboarding Setup Wizard</span>
+                  <Building2 className="w-4 h-4 text-[#7c3aed]" />
+                  <span>Company Hub & Hierarchy</span>
                 </button>
                 <button
                   type="button"
@@ -179,7 +187,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                   <span>Switch Account / Sign In</span>
                 </button>
               </div>
-              <div className="py-1">
+              <div className="py-1 border-b border-[#e2e8f0]">
                 <div className="px-3 py-1.5 text-[10px] uppercase font-black tracking-wider text-[#64748b]">
                   Switch Active Role
                 </div>
@@ -204,6 +212,20 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     {r.active && <CheckCircle2 className="w-3.5 h-3.5 text-[#7c3aed]" />}
                   </button>
                 ))}
+              </div>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    setShowProfileMenu(false);
+                    await logoutUser();
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left font-bold text-rose-600 hover:bg-rose-50 transition-colors"
+                >
+                  <LogOut className="w-4 h-4 text-rose-500" />
+                  <span>Log Out of Enterprise</span>
+                </button>
               </div>
             </div>
           )}
