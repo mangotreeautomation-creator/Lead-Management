@@ -1,4 +1,4 @@
-import { eq, desc, and, or, ilike, sql, gte, lte } from 'drizzle-orm';
+import { eq, desc, and, or, ilike, inArray, sql, gte, lte } from 'drizzle-orm';
 import { db } from '../../database/client';
 import {
   leads,
@@ -50,7 +50,14 @@ export class LeadsService {
     }
 
     if (options.status && options.status !== 'ALL') {
-      conditions.push(eq(leads.status, options.status));
+      const normalized = options.status.toUpperCase();
+      if (normalized === 'CAPTURED' || normalized === 'CONVERTED' || normalized === 'PAYMENT_COMPLETED') {
+        conditions.push(inArray(leads.status, ['CONVERTED', 'PAYMENT_COMPLETED', 'CAPTURED']));
+      } else if (normalized === 'FAILED' || normalized === 'FAILED_PAYMENT' || normalized === 'ABANDONED') {
+        conditions.push(inArray(leads.status, ['NEW', 'FAILED_PAYMENT', 'ABANDONED', 'FAILED']));
+      } else {
+        conditions.push(eq(leads.status, options.status));
+      }
     }
 
     let targetCatCode = options.categoryCode;

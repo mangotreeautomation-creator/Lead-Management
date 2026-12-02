@@ -17,10 +17,11 @@ import { customersRoutes } from './modules/customers/customers.routes';
 import { overviewRoutes } from './modules/overview/overview.routes';
 import { integrationsRoutes } from './modules/integrations/integrations.routes';
 import { attributionRoutes } from './modules/attribution/attribution.routes';
-import { onboardingRoutes } from './modules/onboarding/onboarding.routes';
-import { mappingRoutes } from './modules/mapping/mapping.routes';
 import { automationRoutes } from './modules/automation/automation.routes';
-import { companiesRoutes } from './modules/companies/companies.routes';
+import { journeysRoutes } from './modules/journeys/journeys.routes';
+import { usersRoutes } from './modules/users/users.routes';
+import { baileysRoutes } from './modules/whatsapp-baileys/baileys.routes';
+import { groqAgentRoutes } from './modules/groq-agent/groq-agent.routes';
 
 export function buildApp(): FastifyInstance {
   const app = Fastify({
@@ -121,10 +122,11 @@ export function buildApp(): FastifyInstance {
   app.register(overviewRoutes);
   app.register(integrationsRoutes);
   app.register(attributionRoutes);
-  app.register(onboardingRoutes);
-  app.register(mappingRoutes);
   app.register(automationRoutes);
-  app.register(companiesRoutes);
+  app.register(journeysRoutes);
+  app.register(usersRoutes);
+  app.register(baileysRoutes);
+  app.register(groqAgentRoutes);
 
   return app;
 }

@@ -43,7 +43,7 @@ export const FunnelCard: React.FC<FunnelCardProps> = ({
             <Info
               onMouseEnter={() => setShowInfo(true)}
               onMouseLeave={() => setShowInfo(false)}
-              className="w-4 h-4 text-[#94a3b8] cursor-pointer hover:text-[#64748b] transition-colors"
+              className="w-4 h-4 text-[#475569] cursor-pointer hover:text-[#334155] transition-colors"
             />
             {showInfo && (
               <div className="absolute left-6 -top-2 z-50 w-64 bg-[#0f172a] text-white text-xs p-3 rounded-xl shadow-xl border border-slate-700 pointer-events-none">
@@ -147,7 +147,7 @@ export const FunnelCard: React.FC<FunnelCardProps> = ({
           >
             <span className="w-1.5 h-7 rounded-full bg-[#7c3aed] flex-shrink-0 group-hover:scale-110 transition-transform" />
             <div>
-              <div className="text-[11.5px] font-semibold text-[#64748b]">
+              <div className="text-[11.5px] font-semibold text-[#334155]">
                 Lead → Order
               </div>
               <div className="text-[17px] font-extrabold text-[#111827] leading-none mt-0.5 group-hover:text-[#7c3aed] transition-colors">
@@ -163,7 +163,7 @@ export const FunnelCard: React.FC<FunnelCardProps> = ({
           >
             <span className="w-1.5 h-7 rounded-full bg-[#3b82f6] flex-shrink-0 group-hover:scale-110 transition-transform" />
             <div>
-              <div className="text-[11.5px] font-semibold text-[#64748b]">
+              <div className="text-[11.5px] font-semibold text-[#334155]">
                 Order → Payment
               </div>
               <div className="text-[17px] font-extrabold text-[#111827] leading-none mt-0.5 group-hover:text-[#3b82f6] transition-colors">
@@ -179,7 +179,7 @@ export const FunnelCard: React.FC<FunnelCardProps> = ({
           >
             <span className="w-1.5 h-7 rounded-full bg-[#10b981] flex-shrink-0 group-hover:scale-110 transition-transform" />
             <div>
-              <div className="text-[11.5px] font-semibold text-[#64748b]">
+              <div className="text-[11.5px] font-semibold text-[#334155]">
                 Lead → Payment
               </div>
               <div className="text-[17px] font-extrabold text-[#111827] leading-none mt-0.5 group-hover:text-emerald-600 transition-colors">

@@ -80,15 +80,15 @@ export const CustomerDetailModal: React.FC = () => {
         {/* Customer Header Banner */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-4 text-[#0f172a]">
           <div className="flex items-center gap-3.5">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-[#6366f1] to-[#7c3aed] text-xl font-black text-white shadow-md">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-[#6366f1] to-[#7c3aed] text-xl font-bold text-white shadow-md">
               {(customer.fullName || 'C').charAt(0).toUpperCase()}
             </div>
             <div>
-              <h3 className="text-lg font-black text-[#0f172a]">
+              <h3 className="text-lg font-bold text-[#0f172a]">
                 {customer.fullName}
               </h3>
               <div className="mt-1 flex flex-wrap items-center gap-3 text-xs font-semibold text-[#1e293b]">
-                <span className="flex items-center gap-1 font-mono text-[#0f172a] font-bold">
+                <span className="flex items-center gap-1 tabular-nums text-[#0f172a] font-bold">
                   <Phone className="h-3.5 w-3.5 text-[#7c3aed]" />
                   {customer.phone}
                 </span>
@@ -112,7 +112,7 @@ export const CustomerDetailModal: React.FC = () => {
 
           <div className="flex sm:flex-col items-start sm:items-end justify-between border-t border-[#e2e8f0] pt-2 sm:border-0 sm:pt-0">
             <span className="text-[10px] uppercase font-bold text-[#64748b]">Lifetime Captured Value</span>
-            <span className="text-xl font-black text-emerald-700">
+            <span className="text-xl font-bold text-emerald-700">
               {formatCurrency(totalLtv || 1499.0)}
             </span>
           </div>
@@ -122,25 +122,25 @@ export const CustomerDetailModal: React.FC = () => {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[#0f172a]">
           <div className="rounded-2xl border border-[#e2e8f0] bg-white p-3 text-center shadow-xs">
             <span className="text-[10px] font-bold uppercase text-[#64748b]">Total Leads</span>
-            <p className="mt-1 text-base font-black text-[#0f172a]">
+            <p className="mt-1 text-base font-bold text-[#0f172a]">
               {customerLeads.length || 1}
             </p>
           </div>
           <div className="rounded-2xl border border-[#e2e8f0] bg-white p-3 text-center shadow-xs">
             <span className="text-[10px] font-bold uppercase text-[#64748b]">Total Orders</span>
-            <p className="mt-1 text-base font-black text-[#0f172a]">
+            <p className="mt-1 text-base font-bold text-[#0f172a]">
               {customerOrders.length || 1}
             </p>
           </div>
           <div className="rounded-2xl border border-[#e2e8f0] bg-white p-3 text-center shadow-xs">
             <span className="text-[10px] font-bold uppercase text-[#64748b]">AI Voice Calls</span>
-            <p className="mt-1 text-base font-black text-[#7c3aed]">
+            <p className="mt-1 text-base font-bold text-[#7c3aed]">
               {customerCalls.length || 1}
             </p>
           </div>
           <div className="rounded-2xl border border-[#e2e8f0] bg-white p-3 text-center shadow-xs">
             <span className="text-[10px] font-bold uppercase text-[#64748b]">WhatsApp Messages</span>
-            <p className="mt-1 text-base font-black text-emerald-700">
+            <p className="mt-1 text-base font-bold text-emerald-700">
               {customerWati.length || 2}
             </p>
           </div>
@@ -148,7 +148,7 @@ export const CustomerDetailModal: React.FC = () => {
 
         {/* Linked Leads Section */}
         <div className="rounded-2xl border border-[#e2e8f0] bg-white p-4 text-[#0f172a] shadow-xs">
-          <h4 className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-[#0f172a]">
+          <h4 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#0f172a]">
             <User className="h-4 w-4 text-[#7c3aed]" />
             <span>Associated Lead Enquiries ({customerLeads.length || 1})</span>
           </h4>
@@ -165,7 +165,7 @@ export const CustomerDetailModal: React.FC = () => {
               <div key={l.id} className="flex items-center justify-between py-2.5">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-black text-[#0f172a]">
+                    <span className="text-xs font-semibold text-[#0f172a]">
                       /{l.landingPageSlug}
                     </span>
                     <Badge variant={l.status === 'CONVERTED' ? 'success' : 'primary'} size="sm">
@@ -196,7 +196,7 @@ export const CustomerDetailModal: React.FC = () => {
 
         {/* Orders & Payments Section */}
         <div className="rounded-2xl border border-[#e2e8f0] bg-white p-4 text-[#0f172a] shadow-xs">
-          <h4 className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-[#0f172a]">
+          <h4 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#0f172a]">
             <Receipt className="h-4 w-4 text-emerald-600" />
             <span>Financial Orders &amp; Captured Transactions ({customerOrders.length || 1})</span>
           </h4>
@@ -215,7 +215,7 @@ export const CustomerDetailModal: React.FC = () => {
                 <div key={ord.id} className="flex items-center justify-between py-2.5">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-black text-[#0f172a]">
+                      <span className="font-mono text-xs font-semibold text-[#0f172a]">
                         {ord.razorpayOrderId}
                       </span>
                       <Badge variant={captured ? 'success' : 'warning'} size="sm">
@@ -228,7 +228,7 @@ export const CustomerDetailModal: React.FC = () => {
                   </div>
 
                   <div className="text-right">
-                    <span className="text-xs font-black text-[#0f172a]">
+                    <span className="text-xs font-semibold text-[#0f172a]">
                       {formatCurrency(ord.amount)}
                     </span>
                     {captured && (

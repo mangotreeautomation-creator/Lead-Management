@@ -1,9 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { useApp } from '../../context/AppContext';
-import { LeadItem } from '../../lib/types';
-import { formatCurrency, formatDate } from '../../utils/formatters';
+import { CustomerJourneyItem } from '../../lib/types';
 import { exportToXLSX } from '../../utils/exportUtils';
 import {
   Download,
@@ -11,57 +9,65 @@ import {
   ChevronRight,
   Eye,
   ArrowUpDown,
-  ExternalLink,
   Phone,
   Mail,
   Globe,
-  Sparkles,
-  Bot,
-  Layers,
   Building2,
-  Tag,
-  ShieldCheck,
   Video,
+  Layers,
+  Sparkles,
+  AlertTriangle,
+  Bot,
+  PhoneCall,
 } from 'lucide-react';
 
 interface LeadsTableSectionProps {
-  leads: LeadItem[];
+  journeys: CustomerJourneyItem[];
+  visibleColumns: Record<string, boolean>;
+  onSelectJourney: (journey: CustomerJourneyItem) => void;
   isLoading?: boolean;
 }
 
 export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
-  leads,
+  journeys,
+  visibleColumns,
+  onSelectJourney,
   isLoading = false,
 }) => {
-  const {
-    setSelectedLeadId,
-    setSelectedCustomerId,
-    dynamicFilter,
-    db,
-  } = useApp();
-
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(15);
-  const [sortField, setSortField] = useState<keyof LeadItem>('createdAt');
+  const [sortField, setSortField] = useState<keyof CustomerJourneyItem>('last_attempt_at');
   const [sortAsc, setSortAsc] = useState<boolean>(false);
 
+  const isVis = (key: string) => visibleColumns[key] !== false;
+
   // Sorting
-  const sortedLeads = useMemo(() => {
-    return [...leads].sort((a, b) => {
-      const valA = a[sortField] || '';
-      const valB = b[sortField] || '';
+  const sortedJourneys = useMemo(() => {
+    return [...journeys].sort((a, b) => {
+      let valA: any = a[sortField] ?? '';
+      let valB: any = b[sortField] ?? '';
+      if (
+        sortField === 'total_captured_revenue_inr' ||
+        sortField === 'failed_attempts_count' ||
+        sortField === 'total_net_revenue_inr' ||
+        sortField === 'ad_day_spend_inr'
+      ) {
+        valA = Number(valA || 0);
+        valB = Number(valB || 0);
+      }
       if (valA < valB) return sortAsc ? -1 : 1;
       if (valA > valB) return sortAsc ? 1 : -1;
       return 0;
     });
-  }, [leads, sortField, sortAsc]);
+  }, [journeys, sortField, sortAsc]);
 
-  const totalPages = Math.ceil(sortedLeads.length / pageSize) || 1;
-  const pageLeads = useMemo(() => {
-    return sortedLeads.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  }, [sortedLeads, currentPage, pageSize]);
+  const totalPages = Math.ceil(sortedJourneys.length / pageSize) || 1;
+  const safePage = Math.min(currentPage, totalPages);
+  const pageRows = useMemo(() => {
+    return sortedJourneys.slice((safePage - 1) * pageSize, safePage * pageSize);
+  }, [sortedJourneys, safePage, pageSize]);
 
-  const toggleSort = (field: keyof LeadItem) => {
+  const toggleSort = (field: keyof CustomerJourneyItem) => {
     if (sortField === field) {
       setSortAsc(!sortAsc);
     } else {
@@ -71,45 +77,60 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
   };
 
   const handleExportXLSX = () => {
-    const rows = leads.map((l) => ({
-      'Lead Code': l.leadCode || l.id,
-      'Customer Name': l.customerName,
-      'Phone Number': l.customerPhone || 'N/A',
-      'Email Address': l.customerEmail || 'N/A',
-      'Operating Company': l.company,
-      'Business Unit': l.businessUnit,
-      'Landing Page Route': `/${l.landingPageSlug}`,
-      'Report Language': l.reportLanguage || 'Default',
-      'Meta Campaign': l.utmCampaign || 'Direct',
-      'Ad Placement / Medium': l.utmMedium || 'N/A',
-      'Ad Creative': l.adCreativeName || 'Default Creative',
-      'Payment Status': l.leadStatus,
-      'Order Amount (INR)': l.capturedRevenue || (l.leadStatus === 'CONVERTED' ? 1499.0 : 0),
-      'Created Date': l.createdAt ? new Date(l.createdAt).toLocaleString('en-IN') : 'N/A',
+    const rows = journeys.map((j) => ({
+      'Customer ID': j.unique_customer_id || 'N/A',
+      'Customer Name': j.customer_name,
+      'Phone Number': j.phone_number || 'N/A',
+      'Email Address': j.email_id || 'N/A',
+      'Landing Funnel': j.landing_funnel ? `/${j.landing_funnel}` : 'N/A',
+      'Report Language': j.report_language || 'N/A',
+      'Product Plan': j.product_plan || 'N/A',
+      'Upgrade Taken': j.upgrade_status,
+      'Failed Attempts': j.failed_attempts_count,
+      'Recovered After Fail': j.recovered_after_failure ? 'YES' : 'NO',
+      'Final Status': j.final_status,
+      'Captured Revenue (INR)': Number(j.total_captured_revenue_inr || 0),
+      'Net Settlement (INR)': Number(j.total_net_revenue_inr || 0),
+      'Payment Method': j.payment_method || 'N/A',
+      'Order ID': j.latest_razorpay_order_id || '',
+      'Payment ID': j.latest_razorpay_payment_id || '',
+      'Failure Reason': j.last_failure_reason || '',
+      'AI Telemate Status': j.ai_call_status || 'NOT_CALLED',
+      'AI Call Attempts': j.ai_call_attempts || 0,
+      'AI Call Duration (sec)': j.ai_call_duration_sec || 0,
+      'AI Call Outcome': j.ai_call_outcome || '',
+      'AI Recovery Link': j.ai_recovery_link_sent ? 'YES' : 'NO',
+      'AI Recovered Rev (INR)': Number(j.ai_recovered_revenue_inr || 0),
+      'Meta Campaign': j.meta_campaign_name || 'Direct / No UTM',
+      'Meta Ad Set': j.meta_adset_name || '',
+      'Meta Ad': j.meta_ad_name || '',
+      'Placement': j.placement || 'Direct',
+      'Attribution': j.attribution_status || '',
+      'Ad Day Spend (INR)': Number(j.ad_day_spend_inr || 0),
+      'Last Activity': j.last_attempt_at ? new Date(j.last_attempt_at).toLocaleString('en-IN') : '',
     }));
-    exportToXLSX(rows, `LeadPulse_Leads_Telemetry_${new Date().toISOString().slice(0, 10)}`);
+    exportToXLSX(rows, `LeadPulse_Customer_Journeys_${new Date().toISOString().slice(0, 10)}`);
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-[#e2e8f0] shadow-theme-card overflow-hidden">
+    <div className="w-full min-w-0 bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card overflow-hidden">
       {/* Table Header Controls */}
-      <div className="p-5 border-b border-[#e2e8f0] flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white">
+      <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-4 bg-white">
         <div>
           <div className="flex items-center gap-2.5">
-            <h3 className="text-[17px] font-black text-[#0f172a] tracking-tight">
-              Leads &amp; Captured Payment Flow
+            <h3 className="text-[17px] font-semibold text-[#0f172a] tracking-tight">
+              Customer Journeys &amp; Captured Payment Flow
             </h3>
-            <span className="text-xs font-black bg-[#ede9fe] text-[#7c3aed] px-3 py-1 rounded-full border border-purple-200">
-              {leads.length} Records
+            <span className="text-xs font-semibold bg-[#ede9fe] text-[#7c3aed] px-3 py-1 rounded-full border border-purple-200">
+              {journeys.length} Unique Customers
             </span>
           </div>
           <p className="text-xs font-semibold text-[#475569] mt-1">
-            Complete telemetry with Razorpay Notes, Meta UTM attribution, Ad Creatives, AI Voice status, and Customer 360 drilldown.
+            1 Row = 1 Customer Journey combining Razorpay Orders/Notes, Retries/Failed Attempts, Upgrades &amp; Meta Ads Attribution.
           </p>
         </div>
 
         <div className="flex items-center gap-3">
-          {/* Page size selector */}
           <div className="flex items-center gap-1.5 text-xs font-bold text-[#0f172a]">
             <span>Show:</span>
             <select
@@ -138,237 +159,478 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
         </div>
       </div>
 
-      {/* Horizontal Scrollable Table Canvas (Full Width & Unclipped) */}
-      <div className="overflow-x-auto scrollbar-thin">
-        <table className="w-full text-left text-xs border-collapse min-w-[1950px]">
-          <thead className="bg-[#f8fafc] text-[#0f172a] uppercase text-[11px] font-black tracking-wider border-b border-[#e2e8f0]">
+      {/* Horizontal Scrollable Table Canvas */}
+      <div className="w-full overflow-x-auto scrollbar-thin">
+        <table className="w-max min-w-full text-left text-xs border-collapse">
+          <thead className="bg-[#f8fafc] text-[#0f172a] uppercase text-[11px] font-semibold tracking-wider border-b border-[#e2e8f0]">
             <tr>
-              <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('customerName')}>
-                <div className="flex items-center gap-1 text-[#0f172a]">
-                  Customer Profile
-                  <ArrowUpDown className="w-3.5 h-3.5 text-[#64748b]" />
-                </div>
-              </th>
-              <th className="py-2.5 px-3.5 whitespace-nowrap">Phone Number</th>
-              <th className="py-2.5 px-3.5 whitespace-nowrap">Email Address</th>
-              <th className="py-2.5 px-3.5 whitespace-nowrap">Operating Entity &amp; Track</th>
-              <th className="py-2.5 px-3.5 whitespace-nowrap">Landing Funnel</th>
-              <th className="py-2.5 px-3.5 whitespace-nowrap">Report Language</th>
-              <th className="py-2.5 px-3.5 whitespace-nowrap">Meta Campaign</th>
-              <th className="py-2.5 px-3.5 whitespace-nowrap">Ad Set ID</th>
-              <th className="py-2.5 px-3.5 whitespace-nowrap">Placement / Medium</th>
-              <th className="py-2.5 px-3.5 whitespace-nowrap">Ad Creative</th>
-              <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('leadStatus')}>
-                <div className="flex items-center gap-1 text-[#0f172a]">
-                  Payment Status
-                  <ArrowUpDown className="w-3.5 h-3.5 text-[#64748b]" />
-                </div>
-              </th>
-              <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('capturedRevenue')}>
-                <div className="flex items-center gap-1 text-[#0f172a]">
-                  Order Revenue
-                  <ArrowUpDown className="w-3.5 h-3.5 text-[#64748b]" />
-                </div>
-              </th>
-              <th className="py-2.5 px-3.5 whitespace-nowrap">AI Telephony</th>
-              <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('createdAt')}>
-                <div className="flex items-center gap-1 text-[#0f172a]">
-                  Created Timestamp
-                  <ArrowUpDown className="w-3.5 h-3.5 text-[#64748b]" />
-                </div>
-              </th>
-              <th className="py-2.5 px-3.5 text-center border-l border-[#e2e8f0] whitespace-nowrap">
-                Action / 360
-              </th>
+              {isVis('customer') && (
+                <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('customer_name')}>
+                  <div className="flex items-center gap-1">
+                    Customer Profile
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#334155]" />
+                  </div>
+                </th>
+              )}
+              {isVis('phone') && <th className="py-2.5 px-3.5 whitespace-nowrap">Phone Number</th>}
+              {isVis('email') && <th className="py-2.5 px-3.5 whitespace-nowrap">Email Address</th>}
+              {isVis('funnel') && <th className="py-2.5 px-3.5 whitespace-nowrap">Landing Funnel</th>}
+              {isVis('language') && <th className="py-2.5 px-3.5 whitespace-nowrap">Report Language</th>}
+              {isVis('plan') && <th className="py-2.5 px-3.5 whitespace-nowrap">Product Plan</th>}
+              {isVis('upgrade') && <th className="py-2.5 px-3.5 whitespace-nowrap">Upgrade Taken</th>}
+              {isVis('failedCount') && (
+                <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('failed_attempts_count')}>
+                  <div className="flex items-center gap-1">
+                    Failed Attempts
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#334155]" />
+                  </div>
+                </th>
+              )}
+              {isVis('finalStatus') && (
+                <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('final_status')}>
+                  <div className="flex items-center gap-1">
+                    Final Status
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#334155]" />
+                  </div>
+                </th>
+              )}
+              {isVis('revenue') && (
+                <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('total_captured_revenue_inr')}>
+                  <div className="flex items-center gap-1">
+                    Captured Revenue
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#334155]" />
+                  </div>
+                </th>
+              )}
+              {isVis('netRevenue') && (
+                <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('total_net_revenue_inr')}>
+                  <div className="flex items-center gap-1">
+                    Net Settlement
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#334155]" />
+                  </div>
+                </th>
+              )}
+              {isVis('feeTax') && <th className="py-2.5 px-3.5 whitespace-nowrap">Fee &amp; Tax</th>}
+              {isVis('method') && <th className="py-2.5 px-3.5 whitespace-nowrap">Payment Method</th>}
+              {isVis('orderId') && <th className="py-2.5 px-3.5 whitespace-nowrap">Razorpay Order ID</th>}
+              {isVis('paymentId') && <th className="py-2.5 px-3.5 whitespace-nowrap">Razorpay Payment ID</th>}
+              {isVis('failureReason') && <th className="py-2.5 px-3.5 whitespace-nowrap">Failure Reason</th>}
+              {isVis('aiTelemateStatus') && (
+                <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('ai_call_status')}>
+                  <div className="flex items-center gap-1 text-[#7c3aed]">
+                    <Bot className="w-3.5 h-3.5" />
+                    <span>AI Telemate Status</span>
+                    <ArrowUpDown className="w-3 h-3 text-[#334155]" />
+                  </div>
+                </th>
+              )}
+              {isVis('aiCallAttempts') && (
+                <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('ai_call_attempts')}>
+                  <div className="flex items-center gap-1">
+                    <span>AI Calls</span>
+                    <ArrowUpDown className="w-3 h-3 text-[#334155]" />
+                  </div>
+                </th>
+              )}
+              {isVis('aiCallDuration') && <th className="py-2.5 px-3.5 whitespace-nowrap">AI Duration</th>}
+              {isVis('aiCallOutcome') && <th className="py-2.5 px-3.5 whitespace-nowrap">AI Call Outcome</th>}
+              {isVis('aiRecoveryLink') && <th className="py-2.5 px-3.5 whitespace-nowrap">AI Recovery</th>}
+              {isVis('metaCampaign') && <th className="py-2.5 px-3.5 whitespace-nowrap">Meta Campaign</th>}
+              {isVis('metaAdset') && <th className="py-2.5 px-3.5 whitespace-nowrap">Meta Ad Set</th>}
+              {isVis('metaAd') && <th className="py-2.5 px-3.5 whitespace-nowrap">Meta Ad &amp; Creative</th>}
+              {isVis('placement') && <th className="py-2.5 px-3.5 whitespace-nowrap">Placement</th>}
+              {isVis('attribution') && <th className="py-2.5 px-3.5 whitespace-nowrap">Attribution</th>}
+              {isVis('adSpend') && (
+                <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('ad_day_spend_inr')}>
+                  <div className="flex items-center gap-1">
+                    Ad Spend (Day)
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#334155]" />
+                  </div>
+                </th>
+              )}
+              {isVis('property') && <th className="py-2.5 px-3.5 whitespace-nowrap">Property &amp; Direction</th>}
+              {isVis('timestamp') && (
+                <th className="py-2.5 px-3.5 cursor-pointer select-none whitespace-nowrap" onClick={() => toggleSort('last_attempt_at')}>
+                  <div className="flex items-center gap-1">
+                    Last Activity (IST)
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#334155]" />
+                  </div>
+                </th>
+              )}
+              <th className="py-2.5 px-3.5 text-center border-l border-[#e2e8f0] whitespace-nowrap">Journey 360</th>
             </tr>
           </thead>
+
           <tbody className="divide-y divide-[#e2e8f0] text-[#0f172a] bg-white font-sans">
             {isLoading ? (
               <tr>
-                <td colSpan={15} className="py-12 text-center text-sm font-bold text-[#64748b]">
-                  Streaming live database records from PostgreSQL 16...
+                <td colSpan={30} className="py-12 text-center text-sm font-bold text-[#334155]">
+                  Loading correlated Customer Journeys from PostgreSQL...
                 </td>
               </tr>
-            ) : pageLeads.length === 0 ? (
+            ) : pageRows.length === 0 ? (
               <tr>
-                <td colSpan={15} className="py-12 text-center text-sm font-bold text-[#64748b]">
-                  No leads found matching current filter parameters.
+                <td colSpan={30} className="py-12 text-center text-sm font-bold text-[#334155]">
+                  No customer journeys match the selected parameters.
                 </td>
               </tr>
             ) : (
-              pageLeads.map((lead) => {
-                const isConverted = lead.leadStatus === 'CONVERTED' || lead.leadStatus === 'CAPTURED';
-                const isFailed = lead.leadStatus === 'FAILED' || lead.leadStatus === 'FAILED_PAYMENT';
-                const revenueAmount = isConverted ? 1499.0 : 0.0;
+              pageRows.map((j) => {
+                const isCaptured = j.final_status === 'CAPTURED';
+                const revenue = Number(j.total_captured_revenue_inr || 0);
+                const netRev = Number(j.total_net_revenue_inr || 0);
+                const feeTax = Number(j.total_fee_inr || 0) + Number(j.total_tax_inr || 0);
+                const adSpend = Number(j.ad_day_spend_inr || 0);
+                const hasUpgrade = j.upgrade_status === 'CAPTURED' || j.upgrade_status === 'BUMP_CAPTURED';
 
                 return (
                   <tr
-                    key={lead.id}
-                    onClick={() => setSelectedLeadId(lead.id)}
+                    key={j.id}
+                    onClick={() => onSelectJourney(j)}
                     className="hover:bg-[#f8faff] cursor-pointer transition-colors group h-10 border-b border-[#f1f5f9]"
                   >
-                    {/* 1. Customer Profile (Single Line) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <div className="flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-[#6366f1] to-[#7c3aed] text-white font-extrabold text-[11px] flex items-center justify-center shrink-0 shadow-xs">
-                          {lead.customerName.charAt(0).toUpperCase()}
+                    {isVis('customer') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        <div className="flex items-center gap-2">
+                          <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-[#6366f1] to-[#7c3aed] text-white font-extrabold text-[11px] flex items-center justify-center shrink-0">
+                            {(j.customer_name || 'C').charAt(0).toUpperCase()}
+                          </div>
+                          <span className="font-extrabold text-[#0f172a] text-[13px] group-hover:text-[#7c3aed]">
+                            {j.customer_name}
+                          </span>
+                          {j.unique_customer_id && (
+                            <span className="text-[11px] font-mono font-bold text-[#334155]">
+                              ({j.unique_customer_id})
+                            </span>
+                          )}
+                          {j.is_internal_test && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[#1e293b] text-[9.5px] font-semibold">
+                              TEST
+                            </span>
+                          )}
                         </div>
-                        <span className="font-extrabold text-[#0f172a] text-[13px] group-hover:text-[#7c3aed] transition-colors">
-                          {lead.customerName}
+                      </td>
+                    )}
+
+                    {isVis('phone') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5 tabular-nums font-bold text-[12px]">
+                          <Phone className="w-3.5 h-3.5 text-[#7c3aed] shrink-0" />
+                          <span>{j.phone_number || '—'}</span>
+                        </div>
+                      </td>
+                    )}
+
+                    {isVis('email') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5 font-medium text-[12px] text-[#1e293b]">
+                          <Mail className="w-3.5 h-3.5 text-[#334155] shrink-0" />
+                          <span>{j.email_id || '—'}</span>
+                        </div>
+                      </td>
+                    )}
+
+                    {isVis('funnel') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#ede9fe] text-[#7c3aed] font-extrabold text-[11px] border border-purple-200">
+                          <Globe className="w-3 h-3" />
+                          <span>/{j.landing_funnel || 'direct'}</span>
                         </span>
-                        <span className="text-[11px] font-mono font-bold text-[#64748b]">
-                          ({lead.leadCode || lead.id.slice(0, 8)})
-                        </span>
-                      </div>
-                    </td>
+                      </td>
+                    )}
 
-                    {/* 2. Phone Number (Single Line Mono) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5 text-[#0f172a] font-mono font-bold text-[12px]">
-                        <Phone className="w-3.5 h-3.5 text-[#7c3aed] shrink-0" />
-                        <span>{lead.customerPhone || '+91 98205 31413'}</span>
-                      </div>
-                    </td>
+                    {isVis('language') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap font-bold text-[12px]">
+                        {j.report_language || '—'}
+                      </td>
+                    )}
 
-                    {/* 3. Email Address (Single Line) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5 text-[#1e293b] font-medium text-[12px]">
-                        <Mail className="w-3.5 h-3.5 text-[#64748b] shrink-0" />
-                        <span>{lead.customerEmail || 'customer@gmail.com'}</span>
-                      </div>
-                    </td>
+                    {isVis('plan') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap font-bold text-[12px]">
+                        {j.product_plan || '—'}
+                      </td>
+                    )}
 
-                    {/* 4. Operating Entity & Track (Single Line) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-extrabold text-[#0f172a] text-[12px]">
-                          {lead.company}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-[#ede9fe] text-[#7c3aed] text-[10px] font-black uppercase tracking-wider">
-                          {lead.businessUnit}
-                        </span>
-                      </div>
-                    </td>
+                    {isVis('upgrade') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        {hasUpgrade ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-100 text-[#7c3aed] font-semibold text-[10.5px] border border-purple-200">
+                            <Sparkles className="w-3 h-3" />
+                            <span>
+                              {j.upgrade_status === 'BUMP_CAPTURED'
+                                ? `BUMP (${j.addon_name || '₹1,799'})`
+                                : `YES ₹${Number(j.upgrade_amount_inr || 1799).toLocaleString('en-IN')}`}
+                            </span>
+                          </span>
+                        ) : j.upgrade_status === 'FAILED' ? (
+                          <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold text-[10.5px] border border-rose-200">
+                            UPGRADE FAILED
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-semibold text-[#475569]">NO</span>
+                        )}
+                      </td>
+                    )}
 
-                    {/* 5. Landing Funnel (Single Line) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#ede9fe] text-[#7c3aed] font-extrabold text-[11px] border border-purple-200">
-                        <Globe className="w-3 h-3" />
-                        <span>/{lead.landingPageSlug || 'fb4'}</span>
-                      </span>
-                    </td>
+                    {isVis('failedCount') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center justify-center min-w-[26px] px-2 py-0.5 rounded-full font-mono font-semibold text-[11px] ${
+                              j.failed_attempts_count === 0
+                                ? 'bg-slate-100 text-[#1e293b]'
+                                : isCaptured
+                                ? 'bg-amber-50 text-amber-800 border border-amber-300'
+                                : 'bg-rose-100 text-rose-800 border border-rose-300'
+                            }`}
+                          >
+                            {j.failed_attempts_count}
+                          </span>
+                          {j.failed_attempts_count > 0 && (
+                            <span className="text-[10px] font-bold text-[#334155]">
+                              {isCaptured ? 'Failed → Recovered' : 'Failed'}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    )}
 
-                    {/* 6. Report Language (Single Line) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <span className="font-bold text-[#0f172a] text-[12px]">
-                        {lead.reportLanguage || 'Vastu Wheels Hindi FB4'}
-                      </span>
-                    </td>
-
-                    {/* 7. Meta Campaign (Single Line) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <span
-                        className="font-semibold text-[#0f172a] text-[12px]"
-                        title={lead.utmCampaign || 'VW_Report - Sales - ABO - Interest'}
-                      >
-                        {lead.utmCampaign || 'VW_Report - Sales - ABO - Interest'}
-                      </span>
-                    </td>
-
-                    {/* 8. Ad Set ID (Single Line Mono) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <span className="text-[11.5px] font-mono text-[#2563eb] font-bold">
-                        {lead.utmTerm || '120250160685460510'}
-                      </span>
-                    </td>
-
-                    {/* 9. Placement / Medium (Single Line) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <span className="inline-block px-2 py-0.5 rounded bg-slate-100 text-[#0f172a] font-mono font-bold text-[11px] border border-slate-200">
-                        {lead.utmMedium || 'Facebook_Mobile_Feed'}
-                      </span>
-                    </td>
-
-                    {/* 10. Ad Creative Attribution (Single Line) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5 text-[#0f172a] font-bold text-[12px]">
-                        <Video className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-                        <span>{lead.adCreativeName || 'VW_46 Dekhiye ab vastu'}</span>
-                      </div>
-                    </td>
-
-                    {/* 11. Payment Status (Single Line Pill) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-black text-[10.5px] uppercase tracking-wider ${
-                          isConverted
-                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-300'
-                            : isFailed
-                            ? 'bg-rose-50 text-rose-800 border border-rose-300'
-                            : 'bg-amber-50 text-amber-800 border border-amber-300'
-                          }`}
-                      >
+                    {isVis('finalStatus') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
                         <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            isConverted ? 'bg-emerald-600' : isFailed ? 'bg-rose-600' : 'bg-amber-500'
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold text-[10.5px] uppercase tracking-wider ${
+                            isCaptured
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-300'
+                              : 'bg-rose-50 text-rose-800 border border-rose-300'
                           }`}
-                        />
-                        {lead.leadStatus}
-                      </span>
-                    </td>
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${isCaptured ? 'bg-emerald-600' : 'bg-rose-600'}`} />
+                          {j.final_status}
+                        </span>
+                      </td>
+                    )}
 
-                    {/* 12. Order Value / Revenue (Single Line Mono Emerald) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <span
-                        className={`font-black font-mono text-[13px] ${
-                          isConverted ? 'text-emerald-700' : 'text-[#64748b]'
-                        }`}
-                      >
-                        {isConverted ? '₹1,499.00' : '₹0.00'}
-                      </span>
-                    </td>
+                    {isVis('revenue') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        <span className={`font-semibold tabular-nums text-[13px] ${isCaptured ? 'text-emerald-700' : 'text-[#334155]'}`}>
+                          ₹{revenue.toLocaleString('en-IN')}
+                        </span>
+                      </td>
+                    )}
 
-                    {/* 13. AI Telephony (Single Line) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <div className="flex items-center gap-1 font-mono font-bold text-[11px] text-[#0f172a]">
-                        <Bot className="w-3.5 h-3.5 text-[#7c3aed]" />
-                        <span>{isConverted ? 'RECOVERED (42s)' : 'CONNECTED (15s)'}</span>
-                      </div>
-                    </td>
+                    {isVis('netRevenue') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap tabular-nums font-bold text-[12px] text-[#0f172a]">
+                        ₹{netRev.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                      </td>
+                    )}
 
-                    {/* 14. Created Date (Single Line) */}
-                    <td className="py-2 px-3.5 whitespace-nowrap text-[#0f172a] text-[11.5px] font-semibold">
-                      {lead.createdAt
-                        ? `${new Date(lead.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}, ${new Date(lead.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
-                        : '20 Nov 2026, 14:32'}
-                    </td>
+                    {isVis('feeTax') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap tabular-nums text-[11.5px] text-[#334155]">
+                        ₹{feeTax.toFixed(2)}
+                      </td>
+                    )}
 
-                    {/* 15. Action / Customer 360 */}
+                    {isVis('method') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        <span className="font-bold uppercase text-[11px] text-[#0f172a]">
+                          {j.payment_method || '—'}
+                        </span>
+                        {j.payment_vpa_or_bank && (
+                          <span className="ml-1.5 text-[11px] font-mono text-[#334155]">
+                            ({j.payment_vpa_or_bank})
+                          </span>
+                        )}
+                      </td>
+                    )}
+
+                    {isVis('orderId') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap font-mono text-[11.5px] font-semibold text-[#334155]">
+                        {j.latest_razorpay_order_id || '—'}
+                      </td>
+                    )}
+
+                    {isVis('paymentId') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap font-mono text-[11.5px] font-bold text-[#2563eb]">
+                        {j.latest_razorpay_payment_id || '—'}
+                      </td>
+                    )}
+
+                    {isVis('failureReason') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        {j.last_failure_reason ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 max-w-[260px] truncate" title={j.last_failure_reason}>
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
+                            <span className="truncate">{j.last_failure_reason}</span>
+                          </span>
+                        ) : (
+                          <span className="text-[#475569]">—</span>
+                        )}
+                      </td>
+                    )}
+
+                    {isVis('aiTelemateStatus') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        {j.ai_call_status === 'RECOVERED_BY_AI' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-semibold text-[10.5px]">
+                            <Bot className="w-3 h-3" />
+                            RECOVERED BY AI
+                          </span>
+                        ) : j.ai_call_status === 'CONNECTED' || j.ai_call_status === 'PAYMENT_LINK_SENT' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold text-[10.5px]">
+                            <PhoneCall className="w-3 h-3" />
+                            {j.ai_call_status.replace(/_/g, ' ')}
+                          </span>
+                        ) : j.ai_call_status === 'NOT_REQUIRED' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-[#1e293b] font-bold text-[10.5px]">
+                            DIRECT PAID
+                          </span>
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-50 text-[#7c3aed] border border-purple-200 font-bold text-[10.5px]"
+                            title="AI Telemate voice calling pending integration — 0 calls triggered so far"
+                          >
+                            <Bot className="w-3 h-3" />
+                            {j.ai_call_status && j.ai_call_status !== 'NOT_CALLED'
+                              ? j.ai_call_status.replace(/_/g, ' ')
+                              : 'NOT CALLED YET'}
+                          </span>
+                        )}
+                      </td>
+                    )}
+
+                    {isVis('aiCallAttempts') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full font-mono font-semibold text-[11px] ${
+                            (j.ai_call_attempts || 0) > 0
+                              ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                              : 'bg-slate-100 text-[#334155]'
+                          }`}
+                        >
+                          {j.ai_call_attempts || 0}
+                        </span>
+                      </td>
+                    )}
+
+                    {isVis('aiCallDuration') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap tabular-nums text-[11.5px] font-semibold text-[#475569]">
+                        {(j.ai_call_duration_sec || 0) > 0
+                          ? `${Math.floor(j.ai_call_duration_sec / 60)}m ${j.ai_call_duration_sec % 60}s`
+                          : '—'}
+                      </td>
+                    )}
+
+                    {isVis('aiCallOutcome') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap text-[11.5px] font-semibold text-[#334155]">
+                        {j.ai_call_outcome || <span className="text-[#475569]">—</span>}
+                      </td>
+                    )}
+
+                    {isVis('aiRecoveryLink') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap tabular-nums text-[11.5px]">
+                        {Number(j.ai_recovered_revenue_inr || 0) > 0 ? (
+                          <span className="font-semibold text-emerald-700">
+                            ₹{Number(j.ai_recovered_revenue_inr).toLocaleString('en-IN')}
+                          </span>
+                        ) : j.ai_recovery_link_sent ? (
+                          <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[10px]">
+                            LINK SENT
+                          </span>
+                        ) : (
+                          <span className="text-[#475569]">—</span>
+                        )}
+                      </td>
+                    )}
+
+                    {isVis('metaCampaign') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap font-semibold text-[12px]" title={j.meta_campaign_name || j.raw_utm_campaign || ''}>
+                        {j.meta_campaign_name || (j.raw_utm_campaign ? `${j.raw_utm_campaign.slice(0, 40)}...` : 'Direct / No UTM')}
+                      </td>
+                    )}
+
+                    {isVis('metaAdset') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        {j.meta_adset_name ? (
+                          <div className="flex items-center gap-1.5">
+                            <Layers className="w-3.5 h-3.5 text-[#7c3aed] shrink-0" />
+                            <span className="font-semibold text-[12px]">{j.meta_adset_name}</span>
+                            {j.meta_adset_id && <span className="text-[10.5px] font-mono text-[#2563eb]">({j.meta_adset_id})</span>}
+                          </div>
+                        ) : (
+                          <span className="text-[#475569]">—</span>
+                        )}
+                      </td>
+                    )}
+
+                    {isVis('metaAd') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        {j.meta_ad_name ? (
+                          <div className="flex items-center gap-1.5 font-bold text-[12px]">
+                            <Video className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                            <span>{j.meta_ad_name}</span>
+                          </div>
+                        ) : (
+                          <span className="text-[#475569]">—</span>
+                        )}
+                      </td>
+                    )}
+
+                    {isVis('placement') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        <span className="inline-block px-2 py-0.5 rounded bg-slate-100 text-[#0f172a] font-mono font-bold text-[11px] border border-slate-200">
+                          {j.placement || 'Direct'}
+                        </span>
+                      </td>
+                    )}
+
+                    {isVis('attribution') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
+                            j.attribution_status === 'DIRECT_META_MATCH'
+                              ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                              : j.attribution_status === 'INHERITED_JOURNEY_MATCH'
+                              ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                              : 'bg-slate-100 text-[#1e293b]'
+                          }`}
+                        >
+                          {(j.attribution_status || 'UNKNOWN').replace(/_/g, ' ')}
+                        </span>
+                      </td>
+                    )}
+
+                    {isVis('adSpend') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap tabular-nums font-bold text-[12px]">
+                        {adSpend > 0 ? `₹${adSpend.toLocaleString('en-IN')}` : '—'}
+                      </td>
+                    )}
+
+                    {isVis('property') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap text-[11.5px] font-semibold text-[#334155]">
+                        {[j.property_type, j.entrance_direction].filter(Boolean).join(' · ') || '—'}
+                      </td>
+                    )}
+
+                    {isVis('timestamp') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap text-[#0f172a] text-[11.5px] font-semibold">
+                        {j.last_attempt_at
+                          ? `${new Date(j.last_attempt_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}, ${new Date(j.last_attempt_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
+                          : '—'}
+                      </td>
+                    )}
+
                     <td className="py-2 px-3.5 text-center border-l border-[#e2e8f0] whitespace-nowrap">
-                      <div className="flex items-center justify-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedLeadId(lead.id);
-                          }}
-                          className="p-1 rounded-lg text-[#7c3aed] bg-purple-50 hover:bg-[#ede9fe] border border-purple-200 transition-colors shadow-xs"
-                          title="Inspect Full Lead Telemetry & Timeline"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedCustomerId(lead.uniqueCustomerId || lead.id);
-                          }}
-                          className="px-2 py-0.5 rounded-lg text-[10.5px] font-bold text-white bg-[#7c3aed] hover:bg-[#6d28d9] transition-colors shadow-xs whitespace-nowrap"
-                          title="Open Customer 360 Profile"
-                        >
-                          360 CRM
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectJourney(j);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold text-white bg-[#7c3aed] hover:bg-[#6d28d9] transition-colors shadow-xs"
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>Timeline ({j.total_attempts_count})</span>
+                      </button>
                     </td>
                   </tr>
                 );
@@ -381,24 +643,24 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
       {/* Pagination Footer */}
       <div className="p-4 border-t border-[#e2e8f0] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#0f172a] bg-[#f8fafc]">
         <div className="font-bold">
-          Showing {sortedLeads.length > 0 ? (currentPage - 1) * pageSize + 1 : 0} to{' '}
-          {Math.min(currentPage * pageSize, sortedLeads.length)} of {sortedLeads.length} leads
+          Showing {sortedJourneys.length > 0 ? (safePage - 1) * pageSize + 1 : 0} to{' '}
+          {Math.min(safePage * pageSize, sortedJourneys.length)} of {sortedJourneys.length} customer journeys
         </div>
 
         <div className="flex items-center gap-2">
           <button
-            disabled={currentPage <= 1}
+            disabled={safePage <= 1}
             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
             className="flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[#cbd5e1] bg-white text-xs font-bold text-[#0f172a] disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-50 shadow-xs"
           >
             <ChevronLeft className="w-4 h-4" />
             <span>Previous</span>
           </button>
-          <span className="px-3 py-1 bg-white border border-[#cbd5e1] rounded-xl font-black text-[#0f172a] shadow-xs">
-            {currentPage} / {totalPages}
+          <span className="px-3 py-1 bg-white border border-[#cbd5e1] rounded-xl font-semibold text-[#0f172a] shadow-xs">
+            {safePage} / {totalPages}
           </span>
           <button
-            disabled={currentPage >= totalPages}
+            disabled={safePage >= totalPages}
             onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
             className="flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[#cbd5e1] bg-white text-xs font-bold text-[#0f172a] disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-50 shadow-xs"
           >

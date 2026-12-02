@@ -17,12 +17,14 @@ interface EnterpriseDateRangePickerProps {
   className?: string;
   align?: 'left' | 'right';
   compact?: boolean;
+  dark?: boolean;
 }
 
 export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps> = ({
   className = '',
   align = 'right',
-  compact = false
+  compact = false,
+  dark = false
 }) => {
   const { dateRange, setDateRange, customDateRange, setCustomDateRange } = useApp();
 
@@ -87,7 +89,7 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
     },
     {
       id: 'LAST_7_DAYS',
-      label: 'Last 7 Days',
+      label: 'Last 7d',
       getRange: () => {
         const s = new Date(2026, 10, 18);
         const e = new Date(2026, 10, 24);
@@ -96,7 +98,7 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
     },
     {
       id: 'LAST_30_DAYS',
-      label: 'Last 30 Days',
+      label: 'Last 30d',
       getRange: () => {
         const s = new Date(2026, 9, 25);
         const e = new Date(2026, 10, 24);
@@ -105,17 +107,17 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
     },
     {
       id: 'THIS_MONTH',
-      label: 'November 2026',
+      label: 'Nov 2026',
       getRange: () => ({ start: new Date(2026, 10, 1), end: new Date(2026, 10, 30) })
     },
     {
       id: 'LAST_MONTH',
-      label: 'October 2026',
+      label: 'Oct 2026',
       getRange: () => ({ start: new Date(2026, 9, 1), end: new Date(2026, 9, 31) })
     },
     {
       id: 'ALL_TIME',
-      label: 'All Time (Oct 1 - Present)',
+      label: 'All Time',
       getRange: () => ({ start: new Date(2026, 9, 1), end: new Date(2026, 10, 24) })
     }
   ];
@@ -128,7 +130,19 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
   };
 
   const formatDisplay = (d: Date) => {
-    return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+  };
+
+  const formatShortRange = (start: Date, end: Date) => {
+    const sDay = String(start.getDate()).padStart(2, '0');
+    const eDay = String(end.getDate()).padStart(2, '0');
+    const sMon = start.toLocaleDateString('en-GB', { month: 'short' });
+    const eMon = end.toLocaleDateString('en-GB', { month: 'short' });
+    if (start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()) {
+      if (start.getDate() === end.getDate()) return `${sDay} ${sMon}`;
+      return `${sDay}–${eDay} ${sMon}`;
+    }
+    return `${sDay} ${sMon} – ${eDay} ${eMon}`;
   };
 
   const monthNames = [
@@ -214,7 +228,14 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
     setViewYear(range.start.getFullYear());
     setViewMonth(range.start.getMonth());
     setDateRange(preset.id);
-    const label = preset.id === 'TODAY' ? 'Today' : preset.id === 'YESTERDAY' ? 'Yesterday' : `${formatDisplay(range.start)} — ${formatDisplay(range.end)}`;
+    const label =
+      preset.id === 'TODAY'
+        ? 'Today'
+        : preset.id === 'YESTERDAY'
+        ? 'Yesterday'
+        : preset.id === 'ALL_TIME'
+        ? 'All Time'
+        : formatShortRange(range.start, range.end);
     setCustomDateRange({
       startDate: formatDateStr(range.start),
       endDate: formatDateStr(range.end),
@@ -229,7 +250,7 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
       setCustomDateRange({
         startDate: formatDateStr(selectedStart),
         endDate: formatDateStr(selectedEnd),
-        label: `${formatDisplay(selectedStart)} — ${formatDisplay(selectedEnd)}`
+        label: formatShortRange(selectedStart, selectedEnd)
       });
     } else if (selectedStart) {
       setCustomDateRange({
@@ -247,6 +268,7 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
   };
 
   const getTriggerLabel = () => {
+    if (dateRange === 'ALL_TIME') return 'All Time';
     if (dateRange === 'CUSTOM' && customDateRange?.label) {
       return customDateRange.label;
     }
@@ -257,7 +279,7 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
       return found.label;
     }
     if (customDateRange?.label) return customDateRange.label;
-    return 'All Time (Oct 1 - Present)';
+    return 'All Time';
   };
 
   const renderCalendarMonth = (
@@ -322,23 +344,20 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
             return (
               <div
                 key={item.date.toISOString()}
-                className={`relative flex h-7 w-7 items-center justify-center ${
-                  inRange ? 'bg-purple-50 text-[#7c3aed]' : ''
-                } ${isStart && selectedEnd ? 'rounded-l-full' : ''} ${
-                  isEnd ? 'rounded-r-full' : ''
-                }`}
+                className={`relative flex h-7 w-7 items-center justify-center ${inRange ? 'bg-purple-50 text-[#7c3aed]' : ''
+                  } ${isStart && selectedEnd ? 'rounded-l-full' : ''} ${isEnd ? 'rounded-r-full' : ''
+                  }`}
               >
                 <button
                   onClick={() => handleDayClick(item.date!)}
                   onMouseEnter={() => setHoverDate(item.date)}
                   onMouseLeave={() => setHoverDate(null)}
-                  className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold transition-all ${
-                    isStart || isEnd
-                      ? 'bg-[#7c3aed] text-white font-bold shadow-sm'
-                      : inRange
+                  className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold transition-all ${isStart || isEnd
+                    ? 'bg-[#7c3aed] text-white font-bold shadow-sm'
+                    : inRange
                       ? 'text-[#7c3aed] font-bold'
                       : 'text-[#1e293b] hover:bg-purple-100/70 hover:text-[#7c3aed]'
-                  }`}
+                    }`}
                 >
                   {item.day}
                 </button>
@@ -356,16 +375,24 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className={`flex items-center gap-2 rounded-xl border border-[#eef0f6] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e293b] hover:border-purple-300 hover:bg-slate-50 transition-all shadow-sm ${
-          isOpen ? 'ring-2 ring-purple-200 border-purple-400' : ''
-        }`}
-      >
-        <CalendarIcon className="w-3.5 h-3.5 text-[#7c3aed] shrink-0" />
-        <span className="font-bold text-[#111827]">{getTriggerLabel()}</span>
-        <ChevronDown
-          className={`w-3 h-3 text-[#64748b] transition-transform duration-200 ml-0.5 ${
-            isOpen ? 'rotate-180 text-[#7c3aed]' : ''
+        className={`h-[36px] flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all whitespace-nowrap ${
+          dark
+            ? 'border-white/20 bg-white/[0.10] text-white hover:bg-white/[0.16] hover:border-violet-400/60'
+            : 'border-[#eef0f6] bg-white text-[#1e293b] hover:border-purple-300 hover:bg-slate-50 shadow-sm'
+        } ${
+          isOpen
+            ? dark
+              ? 'ring-2 ring-violet-400/35 border-violet-400'
+              : 'ring-2 ring-purple-200 border-purple-400'
+            : ''
           }`}
+      >
+        <CalendarIcon className={`w-3.5 h-3.5 shrink-0 ${dark ? 'text-violet-300' : 'text-[#7c3aed]'}`} />
+        <span className={`font-bold ${dark ? 'text-white' : 'text-[#111827]'}`}>{getTriggerLabel()}</span>
+        <ChevronDown
+          className={`w-3 h-3 transition-transform duration-200 ml-0.5 ${dark ? 'text-slate-300' : 'text-[#64748b]'
+            } ${isOpen ? (dark ? 'rotate-180 text-violet-300' : 'rotate-180 text-[#7c3aed]') : ''
+            }`}
         />
       </button>
 
@@ -401,11 +428,10 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
                   <button
                     key={p.id}
                     onClick={() => handlePresetSelect(p)}
-                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left transition-all ${
-                      isSelected
-                        ? 'bg-[#ede9fe] text-[#7c3aed] font-bold'
-                        : 'text-[#0f172a] font-bold hover:bg-purple-50 hover:text-[#7c3aed]'
-                    }`}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left transition-all ${isSelected
+                      ? 'bg-[#ede9fe] text-[#7c3aed] font-bold'
+                      : 'text-[#0f172a] font-bold hover:bg-purple-50 hover:text-[#7c3aed]'
+                      }`}
                   >
                     <span>{p.label}</span>
                     {isSelected && <Check className="w-3 h-3 text-[#7c3aed]" />}

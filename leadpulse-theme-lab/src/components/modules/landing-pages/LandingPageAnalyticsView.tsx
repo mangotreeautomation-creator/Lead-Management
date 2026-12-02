@@ -1,271 +1,167 @@
 'use client';
 
-import React, { useMemo } from 'react';
-import { useApp } from '../../../context/AppContext';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
-import { Button } from '../../ui/Button';
-import { MetricCard } from '../../ui/MetricCard';
-import { formatCurrency, formatPercent, formatNumber } from '../../../utils/formatters';
+import React, { useState, useEffect, useCallback } from 'react';
+import { themeLabApi } from '../../../lib/api';
 import { exportToXLSX } from '../../../utils/exportUtils';
-import {
-  Globe,
-  Download,
-  ExternalLink,
-  DollarSign,
-  Users,
-  CreditCard,
-  PhoneCall,
-  Sparkles,
-  AlertTriangle,
-  ArrowRight
-} from 'lucide-react';
+import { Globe, Download, RefreshCw, Sparkles, CheckCircle2, XCircle } from 'lucide-react';
 
 export const LandingPageAnalyticsView: React.FC = () => {
-  const {
-    db,
-    setSelectedLeadId,
-    setActiveModule
-  } = useApp();
+  const [funnels, setFunnels] = useState<any[]>([]);
+  const [languages, setLanguages] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
-  // Aggregate metrics per landing page slug
-  const lpAnalytics = useMemo(() => {
-    const slugMap: Record<string, {
-      slug: string;
-      vertical: string;
-      leadsCount: number;
-      ordersCount: number;
-      attemptCount: number;
-      failedAttemptCount: number;
-      failedCustomers: Set<string>;
-      aiCallsCount: number;
-      aiConnectedCount: number;
-      capturedCount: number;
-      capturedRevenue: number;
-      aiAssistedRevenue: number;
-    }> = {};
+  const loadData = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await themeLabApi.getJourneyAnalytics({ excludeTests: true });
+      setFunnels(Array.isArray(res?.funnels) ? res.funnels : []);
+      setLanguages(Array.isArray(res?.languages) ? res.languages : []);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
-    // Group leads
-    db.leads.forEach(lead => {
-      const slug = lead.landingPageSlug || 'direct';
-      if (!slugMap[slug]) {
-        slugMap[slug] = {
-          slug,
-          vertical: lead.businessUnit || 'PALMISTRY',
-          leadsCount: 0,
-          ordersCount: 0,
-          attemptCount: 0,
-          failedAttemptCount: 0,
-          failedCustomers: new Set(),
-          aiCallsCount: 0,
-          aiConnectedCount: 0,
-          capturedCount: 0,
-          capturedRevenue: 0,
-          aiAssistedRevenue: 0
-        };
-      }
-      slugMap[slug].leadsCount += 1;
-    });
-
-    // Group orders & payments
-    db.orders.forEach(order => {
-      const lead = db.leads.find(l => l.id === order.leadId);
-      if (!lead) return;
-      const slug = lead.landingPageSlug || 'direct';
-      const data = slugMap[slug];
-      if (!data) return;
-
-      data.ordersCount += 1;
-
-      // Find attempts
-      const attempts = db.paymentAttempts.filter(pa => pa.orderId === order.id);
-      data.attemptCount += attempts.length;
-      attempts.forEach(a => {
-        if (a.status === 'FAILED') {
-          data.failedAttemptCount += 1;
-          data.failedCustomers.add(order.customerId);
-        }
-      });
-
-      // Find captured payments
-      const captured = db.capturedPayments.filter(cp => cp.orderId === order.id);
-      data.capturedCount += captured.length;
-      captured.forEach(cp => {
-        data.capturedRevenue += (cp.amount || cp.capturedAmount || 0);
-
-        // Check if there was an AI Element connected call for this lead
-        const hadConnectedCall = db.aiCalls.some(call => call.leadId === lead.id && call.status === 'CONNECTED');
-        if (hadConnectedCall) {
-          data.aiAssistedRevenue += (cp.amount || cp.capturedAmount || 0);
-        }
-      });
-    });
-
-    // AI calls per LP
-    db.aiCalls.forEach(call => {
-      if (!call.leadId) return;
-      const lead = db.leads.find(l => l.id === call.leadId);
-      if (lead) {
-        const slug = lead.landingPageSlug || 'direct';
-        if (slugMap[slug]) {
-          slugMap[slug].aiCallsCount += 1;
-          if (call.status === 'CONNECTED') {
-            slugMap[slug].aiConnectedCount += 1;
-          }
-        }
-      }
-    });
-
-    return Object.values(slugMap).map(item => ({
-      ...item,
-      failedCustomerCount: item.failedCustomers.size,
-      successRate: item.attemptCount > 0 ? (item.capturedCount / item.attemptCount) * 100 : 0
-    }));
-  }, [db.leads, db.orders, db.paymentAttempts, db.capturedPayments, db.aiCalls]);
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
   const handleExport = () => {
-    const rows = lpAnalytics.map(lp => ({
-      'Landing Page Slug': lp.slug,
-      'Vertical': lp.vertical,
-      'Total Leads': lp.leadsCount,
-      'Total Orders': lp.ordersCount,
-      'Payment Attempts': lp.attemptCount,
-      'Failed Attempts': lp.failedAttemptCount,
-      'Customers with Failures': lp.failedCustomerCount,
-      'AI Calls Triggered': lp.aiCallsCount,
-      'AI Calls Connected': lp.aiConnectedCount,
-      'Captured Payments': lp.capturedCount,
-      'Total Captured Revenue (INR)': lp.capturedRevenue,
-      'AI-Assisted Revenue (INR)': lp.aiAssistedRevenue,
-      'Payment Success Rate': `${lp.successRate.toFixed(1)}%`
-    }));
-    exportToXLSX(rows, 'Landing_Page_Comparative_Analytics');
+    exportToXLSX(
+      funnels.map((f) => ({
+        'Landing Route': `/${f.funnel}`,
+        'Total Customers': f.journeys,
+        Captured: f.captured,
+        'Failed Only': f.failed_only,
+        'Conversion Rate (%)': f.journeys > 0 ? ((f.captured / f.journeys) * 100).toFixed(1) : '0.0',
+        'Upgraded Buyers': f.upgraded,
+        'Revenue (INR)': Math.round(f.revenue || 0),
+        'AOV (INR)': f.captured > 0 ? Math.round(f.revenue / f.captured) : 0,
+      })),
+      'Landing_Page_Funnel_Analytics',
+    );
   };
 
   return (
-    <div className="space-y-6 p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto animate-in fade-in duration-300">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="space-y-5">
+      <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-black tracking-tight text-[#0f172a] font-extrabold">
-              Landing Page Conversion & Recovery Matrix
-            </h1>
-            <Badge variant="primary" size="sm">
-              CROSS-VERTICAL
-            </Badge>
-          </div>
-          <p className="mt-1 text-xs text-[#334155] font-semibold">
-            Compare conversion efficiency, payment drop-offs, AI voice call recoveries, and recovered revenue by landing page variant.
+          <h3 className="text-base font-bold text-[#0f172a]">
+            Active Landing Page Funnels ({funnels.length})
+          </h3>
+          <p className="text-xs text-[#334155]">
+            Live conversion, upgrade attach rate, and ticket size across every Razorpay notes route
           </p>
         </div>
-
-        <Button variant="outline" size="sm" onClick={handleExport} className="flex items-center gap-1.5">
-          <Download className="h-4 w-4" />
-          <span>Export LP Matrix (XLSX)</span>
-        </Button>
-      </div>
-
-      {/* Ravi Scenario Verification Callout */}
-      <div className="rounded-xl border border-violet-200 bg-violet-50/70 p-4 dark:border-violet-900/40 dark:bg-violet-950/20">
-        <div className="flex items-start gap-3">
-          <Sparkles className="h-5 w-5 text-violet-600 dark:text-violet-400 mt-0.5 shrink-0" />
-          <div>
-            <h4 className="text-xs font-bold text-violet-900 dark:text-violet-200 uppercase tracking-wider">
-              Verification Landmark: <code>palmistry-report-v1</code> (Ravi Kumar Case Study)
-            </h4>
-            <p className="mt-1 text-xs text-violet-800 dark:text-violet-300">
-              Notice in the table below: <strong>palmistry-report-v1</strong> contains Ravi's 2 failed attempts, 1 connected AI voice call, and 1 final captured payment of ₹999.00. The AI-Assisted Revenue metric cleanly accounts for this ₹999.00 without multiplying or double-counting.
-            </p>
-          </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={loadData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#f8fafc] border border-[#cbd5e1] text-xs font-bold"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExport}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0f172a] text-white text-xs font-bold"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export Funnel Report (.xlsx)</span>
+          </button>
         </div>
       </div>
 
-      {/* Landing Pages Table */}
-      <Card
-        title="Landing Page Variants Comparison"
-        subtitle="Full financial and recovery funnel by slug"
-      >
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {funnels.map((f) => {
+          const conv = f.journeys > 0 ? ((f.captured / f.journeys) * 100).toFixed(1) : '0.0';
+          const upgRate = f.captured > 0 ? ((f.upgraded / f.captured) * 100).toFixed(1) : '0.0';
+          const aov = f.captured > 0 ? Math.round(f.revenue / f.captured) : 0;
+          return (
+            <div
+              key={f.funnel}
+              className="bg-white rounded-2xl border border-[#e2e8f0] p-5 shadow-xs space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#ede9fe] text-[#7c3aed] font-semibold text-sm">
+                  <Globe className="w-4 h-4" />/{f.funnel}
+                </span>
+                <span className="tabular-nums font-bold text-lg text-[#0f172a]">
+                  ₹{Math.round(f.revenue || 0).toLocaleString('en-IN')}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-xs pt-1">
+                <div className="p-2.5 rounded-xl bg-[#f8fafc] border border-[#f1f5f9]">
+                  <span className="text-[10px] font-bold text-[#334155] block">Customers</span>
+                  <span className="tabular-nums font-semibold text-[#0f172a]">{f.journeys}</span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-100">
+                  <span className="text-[10px] font-bold text-emerald-700 block">Conv %</span>
+                  <span className="tabular-nums font-semibold text-emerald-800">{conv}%</span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-purple-50/70 border border-purple-100">
+                  <span className="text-[10px] font-bold text-[#7c3aed] block">AOV</span>
+                  <span className="tabular-nums font-semibold text-[#7c3aed]">
+                    ₹{aov.toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] font-semibold text-[#475569] pt-1 border-t border-[#f1f5f9]">
+                <span className="inline-flex items-center gap-1 text-emerald-700">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> {f.captured} Paid
+                </span>
+                <span className="inline-flex items-center gap-1 text-rose-700">
+                  <XCircle className="w-3.5 h-3.5" /> {f.failed_only} Failed
+                </span>
+                <span className="inline-flex items-center gap-1 text-[#7c3aed]">
+                  <Sparkles className="w-3.5 h-3.5" /> {f.upgraded} Upgrades ({upgRate}%)
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Report Language Table */}
+      <div className="bg-white rounded-2xl border border-[#e2e8f0] p-5 shadow-xs">
+        <h4 className="text-sm font-semibold text-[#0f172a] mb-3">
+          Report Language Performance Breakdown
+        </h4>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs whitespace-nowrap min-w-[1000px]">
-            <thead className="border-b border-slate-200 bg-slate-50 text-[#334155] font-semibold ">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#f8fafc] uppercase text-[10.5px] font-semibold text-[#475569] border-b border-[#e2e8f0]">
               <tr>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold">Landing Page Slug</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold">Vertical</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">Leads</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">Orders</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">Attempts</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">Failed Attempts</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">AI Calls (Conn.)</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">Captured Rev.</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">AI-Assisted Rev.</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">Success Rate</th>
+                <th className="py-2.5 px-4">Language</th>
+                <th className="py-2.5 px-4 text-right">Journeys</th>
+                <th className="py-2.5 px-4 text-right">Captured</th>
+                <th className="py-2.5 px-4 text-right">Upgrades</th>
+                <th className="py-2.5 px-4 text-right">Conversion %</th>
+                <th className="py-2.5 px-4 text-right">Revenue</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 ">
-              {lpAnalytics.map(lp => (
-                <tr
-                  key={lp.slug}
-                  className={`hover:bg-slate-50  transition-colors ${
-                    lp.slug === 'palmistry-report-v1' ? 'bg-violet-50/40 dark:bg-violet-950/10 font-medium' : ''
-                  }`}
-                >
-                  <td className="py-3.5 px-3">
-                    <div className="flex items-center gap-2">
-                      <Globe className="h-4 w-4 text-brand-500" />
-                      <span className="font-bold text-[#0f172a] font-extrabold">/{lp.slug}</span>
-                      {lp.slug === 'palmistry-report-v1' && (
-                        <span className="rounded bg-violet-600 text-white text-[9px] px-1.5 py-0.5 font-bold uppercase">
-                          Verified
-                        </span>
-                      )}
-                    </div>
+            <tbody className="divide-y divide-[#f1f5f9]">
+              {languages.map((l) => (
+                <tr key={l.language} className="hover:bg-[#f8faff]">
+                  <td className="py-2.5 px-4 font-bold text-[#0f172a]">{l.language}</td>
+                  <td className="py-2.5 px-4 text-right tabular-nums">{l.journeys}</td>
+                  <td className="py-2.5 px-4 text-right tabular-nums font-bold text-emerald-700">
+                    {l.captured}
                   </td>
-
-                  <td className="py-3.5 px-3">
-                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                      {lp.vertical.replace(/_/g, ' ')}
-                    </span>
+                  <td className="py-2.5 px-4 text-right tabular-nums text-[#7c3aed]">{l.upgraded}</td>
+                  <td className="py-2.5 px-4 text-right tabular-nums font-bold">
+                    {l.journeys > 0 ? ((l.captured / l.journeys) * 100).toFixed(1) : '0.0'}%
                   </td>
-
-                  <td className="py-3.5 px-3 text-right font-medium text-slate-800 dark:text-slate-200">
-                    {formatNumber(lp.leadsCount)}
-                  </td>
-
-                  <td className="py-3.5 px-3 text-right font-medium text-slate-800 dark:text-slate-200">
-                    {formatNumber(lp.ordersCount)}
-                  </td>
-
-                  <td className="py-3.5 px-3 text-right font-medium text-slate-800 dark:text-slate-200">
-                    {formatNumber(lp.attemptCount)}
-                  </td>
-
-                  <td className="py-3.5 px-3 text-right font-bold text-rose-600 dark:text-rose-400">
-                    {formatNumber(lp.failedAttemptCount)}
-                  </td>
-
-                  <td className="py-3.5 px-3 text-right text-violet-600 dark:text-violet-400 font-medium">
-                    {lp.aiCallsCount} ({lp.aiConnectedCount})
-                  </td>
-
-                  <td className="py-3.5 px-3 text-right font-bold text-emerald-600 dark:text-emerald-400">
-                    {formatCurrency(lp.capturedRevenue)}
-                  </td>
-
-                  <td className="py-3.5 px-3 text-right font-bold text-amber-500">
-                    {formatCurrency(lp.aiAssistedRevenue)}
-                  </td>
-
-                  <td className="py-3.5 px-3 text-right">
-                    <Badge variant={lp.successRate > 60 ? 'success' : 'warning'} size="sm">
-                      {lp.successRate.toFixed(1)}%
-                    </Badge>
+                  <td className="py-2.5 px-4 text-right tabular-nums font-semibold">
+                    ₹{Math.round(l.revenue || 0).toLocaleString('en-IN')}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-      </Card>
+      </div>
     </div>
   );
 };

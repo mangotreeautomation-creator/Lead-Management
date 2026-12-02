@@ -1,321 +1,679 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useApp } from '../../../context/AppContext';
-import { UserAccount, DemoRole } from '../../../data/types';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
-import { Button } from '../../ui/Button';
+import { themeLabApi } from '../../../lib/api';
 import { Modal } from '../../ui/Modal';
 import { formatDate } from '../../../utils/formatters';
 import {
   Users,
   ShieldCheck,
   UserPlus,
-  Key,
   CheckCircle2,
   XCircle,
-  Mail,
-  User,
   Shield,
-  Clock,
-  Sparkles
+  RefreshCw,
+  Search,
+  Trash2,
+  KeyRound,
+  Lock,
 } from 'lucide-react';
 
-export const UserManagementView: React.FC = () => {
-  const {
-    demoUsers,
-    currentUser,
-    switchDemoRole,
-    addDemoUser,
-    toggleUserStatus
-  } = useApp();
+interface TeamUser {
+  id: string;
+  fullName: string;
+  email: string;
+  isActive: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+  roleCode: string;
+  roleName: string;
+}
 
+interface RbacRole {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  isSystemRole: boolean;
+  memberCount: number;
+}
+
+const ROLE_STYLES: Record<
+  string,
+  { border: string; badge: string; iconBg: string; scope: string; capabilities: string[] }
+> = {
+  SUPER_ADMIN: {
+    border: 'border-violet-200 border-t-[3px] border-t-[#7c3aed]',
+    badge: 'bg-violet-50 text-[#6d28d9] border-violet-200',
+    iconBg: 'bg-violet-50 text-[#7c3aed]',
+    scope: 'Full Read, Write & Billing Control',
+    capabilities: ['All Dashboards', 'Meta API & Spend', 'Razorpay Settlements', 'Team RBAC', 'API Keys'],
+  },
+  ADMIN: {
+    border: 'border-indigo-200 border-t-[3px] border-t-[#4f46e5]',
+    badge: 'bg-indigo-50 text-[#4338ca] border-indigo-200',
+    iconBg: 'bg-indigo-50 text-[#4f46e5]',
+    scope: 'GlobalInch · VastuWheel Operations',
+    capabilities: ['Analytics & War Room', 'Lead Management', 'CRM & Exports', 'Meta & Funnels'],
+  },
+  MANAGER: {
+    border: 'border-emerald-200 border-t-[3px] border-t-[#10b981]',
+    badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    iconBg: 'bg-emerald-50 text-emerald-600',
+    scope: 'Growth, Pipeline & Team Oversight',
+    capabilities: ['Lead Management', 'Customer 360', 'Meta Video Ads', 'AI Recovery Hub'],
+  },
+  AGENT: {
+    border: 'border-amber-200 border-t-[3px] border-t-[#f59e0b]',
+    badge: 'bg-amber-50 text-amber-800 border-amber-200',
+    iconBg: 'bg-amber-50 text-amber-700',
+    scope: 'Lead Calling & Recovery Follow-ups',
+    capabilities: ['Lead Recovery Queue', 'AI Telemate Logs', 'WATI WhatsApp', '360° Timeline'],
+  },
+  AUDITOR: {
+    border: 'border-teal-200 border-t-[3px] border-t-[#0d9488]',
+    badge: 'bg-teal-50 text-teal-700 border-teal-200',
+    iconBg: 'bg-teal-50 text-teal-700',
+    scope: 'Financial & Gateway Reconciliation',
+    capabilities: ['Razorpay Ledger', 'Fee & GST Audit', 'Revenue Exports', 'Read-Only Analytics'],
+  },
+  READ_ONLY: {
+    border: 'border-slate-200 border-t-[3px] border-t-slate-400',
+    badge: 'bg-slate-100 text-[#334155] border-slate-200',
+    iconBg: 'bg-slate-100 text-[#475569]',
+    scope: 'Executive View-Only Access',
+    capabilities: ['Dashboard Overview', 'Analytics View', 'No Exports / Edits'],
+  },
+};
+
+export const UserManagementView: React.FC = () => {
+  const { currentUser } = useApp();
+  const [users, setUsers] = useState<TeamUser[]>([]);
+  const [roles, setRoles] = useState<RbacRole[]>([]);
+  const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('ALL');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Add Member Modal State
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [newFullName, setNewFullName] = useState('');
   const [newEmail, setNewEmail] = useState('');
-  const [newRole, setNewRole] = useState<DemoRole>('PERFORMANCE_MARKETER');
+  const [newPassword, setNewPassword] = useState('');
+  const [newRoleCode, setNewRoleCode] = useState('MANAGER');
+  const [isCreating, setIsCreating] = useState(false);
 
-  const handleCreateUser = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newFullName.trim() || !newEmail.trim()) return;
+  const loadUsers = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await themeLabApi.getTeamUsers();
+      setUsers(Array.isArray(res?.users) ? res.users : []);
+      setRoles(Array.isArray(res?.roles) ? res.roles : []);
+    } catch (err: any) {
+      setBanner({
+        type: 'error',
+        text: err?.message || 'Unable to load team members from PostgreSQL.',
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
-    const newUser: UserAccount = {
-      id: `usr_${Date.now()}`,
-      fullName: newFullName.trim(),
-      email: newEmail.trim(),
-      role: newRole,
-      isActive: true,
-      lastLoginAt: new Date().toISOString(),
-      createdAt: new Date().toISOString()
-    };
+  useEffect(() => {
+    loadUsers();
+  }, [loadUsers]);
 
-    addDemoUser(newUser);
-    setIsAddModalOpen(false);
-    setNewFullName('');
-    setNewEmail('');
+  const showToast = (type: 'success' | 'error', text: string) => {
+    setBanner({ type, text });
+    setTimeout(() => {
+      setBanner((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
   };
 
-  const rolesList: { role: DemoRole; title: string; desc: string; access: string }[] = [
-    {
-      role: 'SUPER_ADMIN',
-      title: 'Super Administrator',
-      desc: 'Complete unfettered access across all 4 verticals, 3 Razorpay accounts, users, and audit logs.',
-      access: 'Full Read & Write'
-    },
-    {
-      role: 'EXECUTIVE_LEADERSHIP',
-      title: 'Executive Leadership (CEO / CMO / CFO)',
-      desc: 'High-level business telemetry, gross & net margins, ROAS, and executive export reports.',
-      access: 'Executive Analytics & Reports'
-    },
-    {
-      role: 'PERFORMANCE_MARKETER',
-      title: 'Performance Marketer',
-      desc: 'Meta ad campaigns, landing page conversion funnels, and UTM source attribution.',
-      access: 'Marketing, Leads & LPs'
-    },
-    {
-      role: 'SALES_CALLING_TEAM',
-      title: 'Sales & Calling Team',
-      desc: 'Lead contact info, payment drop-off recovery, AI voice call transcripts, and manual calling.',
-      access: 'Leads, Calls & WhatsApp'
-    },
-    {
-      role: 'CUSTOMER_SUPPORT',
-      title: 'Customer Support Representative',
-      desc: 'Customer 360 profile, lead history, order status, report download status, and dispute triage.',
-      access: 'Customer 360 & Orders'
-    },
-    {
-      role: 'FINANCE_RECONCILIATION',
-      title: 'Finance & Reconciliation Specialist',
-      desc: 'Razorpay settlement ledgers, refunds, payment attempts, MDR fees, and GST tax reports.',
-      access: 'Razorpay & Financial Reports'
-    },
-    {
-      role: 'TECHNICAL_ADMIN',
-      title: 'Technical Admin & Data Engineer',
-      desc: 'Database schema, webhook health monitoring, raw JSON payload inspector, and ngrok tunnels.',
-      access: 'Integrations & System Health'
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFullName.trim() || !newEmail.trim() || newPassword.length < 6) {
+      showToast('error', 'Please fill full name, valid email, and password (min 6 chars).');
+      return;
     }
-  ];
+    setIsCreating(true);
+    try {
+      await themeLabApi.createTeamUser({
+        fullName: newFullName.trim(),
+        email: newEmail.trim(),
+        password: newPassword,
+        roleCode: newRoleCode,
+      });
+      setIsAddModalOpen(false);
+      setNewFullName('');
+      setNewEmail('');
+      setNewPassword('');
+      showToast('success', `Team account created & saved to PostgreSQL.`);
+      await loadUsers();
+    } catch (err: any) {
+      showToast('error', err?.message || 'Failed to create team member.');
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
+  const handleRoleChange = async (userId: string, roleCode: string) => {
+    setBusyUserId(userId);
+    try {
+      await themeLabApi.updateTeamUser(userId, { roleCode });
+      showToast('success', `Updated role to ${roleCode.replace(/_/g, ' ')}.`);
+      await loadUsers();
+    } catch (err: any) {
+      showToast('error', err?.message || 'Could not update role.');
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleToggleActive = async (u: TeamUser) => {
+    setBusyUserId(u.id);
+    try {
+      await themeLabApi.updateTeamUser(u.id, { isActive: !u.isActive });
+      showToast(
+        'success',
+        `${u.fullName} is now ${!u.isActive ? 'Active' : 'Suspended'}.`,
+      );
+      await loadUsers();
+    } catch (err: any) {
+      showToast('error', err?.message || 'Could not change account status.');
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleDeleteUser = async (u: TeamUser) => {
+    setBusyUserId(u.id);
+    try {
+      await themeLabApi.deleteTeamUser(u.id);
+      setConfirmDeleteId(null);
+      showToast('success', `Removed ${u.fullName} (${u.email}).`);
+      await loadUsers();
+    } catch (err: any) {
+      showToast('error', err?.message || 'Could not remove team member.');
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const filteredUsers = useMemo(() => {
+    const q = searchTerm.toLowerCase().trim();
+    return users.filter((u) => {
+      if (selectedRoleFilter !== 'ALL' && u.roleCode !== selectedRoleFilter) return false;
+      if (!q) return true;
+      return (
+        (u.fullName || '').toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q) ||
+        (u.roleCode || '').toLowerCase().includes(q)
+      );
+    });
+  }, [users, selectedRoleFilter, searchTerm]);
+
+  const activeCount = users.filter((u) => u.isActive).length;
+  const suspendedCount = users.length - activeCount;
 
   return (
-    <div className="space-y-6 p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto animate-in fade-in duration-300">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-black tracking-tight text-[#0f172a] font-extrabold">
-              User Access & Role-Based Permissions (RBAC)
-            </h1>
-            <Badge variant="primary" size="sm">
-              7 DEMO ROLES
-            </Badge>
+    <div className="space-y-6 min-w-0 w-full">
+      {/* Live Feedback Banner */}
+      {banner && (
+        <div
+          className={`px-4 py-3 rounded-2xl border text-xs font-semibold flex items-center justify-between ${
+            banner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <span>{banner.text}</span>
+          <button type="button" onClick={() => setBanner(null)} className="font-bold opacity-70 hover:opacity-100">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Row 1: 4-Card Color-Coded Team & RBAC KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+        <div className="bg-white rounded-2xl border border-indigo-100/90 border-t-[3px] border-t-[#4f46e5] p-5 shadow-theme-card">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#334155]">
+              <span className="w-6 h-6 rounded-lg bg-indigo-50 text-[#4f46e5] flex items-center justify-center">
+                <Users className="w-3.5 h-3.5" />
+              </span>
+              Team Directory
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-[#4338ca] text-[11px] font-semibold">
+              PostgreSQL
+            </span>
           </div>
-          <p className="mt-1 text-xs text-[#334155] font-semibold">
-            Manage administrative personnel, switch live viewing roles, and evaluate permissions enforcement.
-          </p>
+          <div className="mt-3 text-[28px] leading-none font-bold tabular-nums text-[#3730a3]">
+            {users.length}
+          </div>
+          <div className="mt-3 text-[11.5px] text-[#475569]">
+            Scoped to GlobalInch · VastuWheel
+          </div>
         </div>
 
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => setIsAddModalOpen(true)}
-          className="flex items-center gap-1.5"
-        >
-          <UserPlus className="h-4 w-4" />
-          <span>Add Demo User</span>
-        </Button>
+        <div className="bg-white rounded-2xl border border-emerald-100/90 border-t-[3px] border-t-[#10b981] p-5 shadow-theme-card">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#334155]">
+              <span className="w-6 h-6 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+              </span>
+              Active Seats
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold tabular-nums">
+              {suspendedCount} Suspended
+            </span>
+          </div>
+          <div className="mt-3 text-[28px] leading-none font-bold tabular-nums text-emerald-700">
+            {activeCount}
+          </div>
+          <div className="mt-3 text-[11.5px] text-[#475569]">
+            Verified login sessions enabled
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-violet-100/90 border-t-[3px] border-t-[#7c3aed] p-5 shadow-theme-card">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#334155]">
+              <span className="w-6 h-6 rounded-lg bg-violet-50 text-[#7c3aed] flex items-center justify-center">
+                <ShieldCheck className="w-3.5 h-3.5" />
+              </span>
+              RBAC Roles
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-violet-50 text-[#6d28d9] text-[11px] font-semibold">
+              System Enforced
+            </span>
+          </div>
+          <div className="mt-3 text-[28px] leading-none font-bold tabular-nums text-[#6d28d9]">
+            {roles.length}
+          </div>
+          <div className="mt-3 text-[11.5px] text-[#475569]">
+            Click any role below to filter
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-amber-100/90 border-t-[3px] border-t-[#f59e0b] p-5 shadow-theme-card flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#334155]">
+                <span className="w-6 h-6 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
+                  <Lock className="w-3.5 h-3.5" />
+                </span>
+                Your Access Level
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-semibold">
+                {currentUser?.role || 'SUPER_ADMIN'}
+              </span>
+            </div>
+            <div className="mt-3 text-sm font-bold text-[#0f172a] truncate">
+              {currentUser?.email || 'admin@leadpulse.io'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsAddModalOpen(true)}
+            className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#6d28d9] hover:bg-[#5b21b6] text-white text-xs font-semibold shadow-xs transition-colors"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>Invite Team Member</span>
+          </button>
+        </div>
       </div>
 
-      {/* Role Switcher Matrix */}
-      <Card title="RBAC Role Matrix & Fast Impersonation" subtitle="Click any role to test view permissions instantly">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {rolesList.map(r => {
-            const isCurrent = currentUser.role === r.role;
+      {/* Row 2: Live RBAC Role Architecture Grid (High Contrast, Click to Filter) */}
+      <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[17px] font-bold text-[#1e1b4b]">
+              RBAC Roles &amp; Module Permissions
+            </h2>
+            <p className="text-xs font-medium text-[#475569] mt-0.5">
+              Live database roles scoped to GlobalInch · VastuWheel — click any role card to filter members below
+            </p>
+          </div>
+          {selectedRoleFilter !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => setSelectedRoleFilter('ALL')}
+              className="px-3 py-1 rounded-lg bg-violet-50 text-[#6d28d9] text-xs font-semibold hover:bg-violet-100"
+            >
+              Show All Roles
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {roles.map((r) => {
+            const st = ROLE_STYLES[r.code] || ROLE_STYLES.READ_ONLY;
+            const isSelected = selectedRoleFilter === r.code;
             return (
-              <div
-                key={r.role}
-                onClick={() => switchDemoRole(r.role)}
-                className={`p-4 rounded-xl border cursor-pointer transition-all ${
-                  isCurrent
-                    ? 'border-purple-500 bg-purple-50/80 shadow-md dark:border-purple-500/80 dark:bg-brand-950/30'
-                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50  dark:hover:bg-slate-800/60'
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setSelectedRoleFilter(isSelected ? 'ALL' : r.code)}
+                className={`text-left bg-white rounded-2xl border p-4 shadow-xs hover:shadow-md transition-all flex flex-col justify-between ${st.border} ${
+                  isSelected ? 'ring-2 ring-[#7c3aed]/35 bg-violet-50/20' : ''
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Shield className={`h-4 w-4 ${isCurrent ? 'text-[#7c3aed]' : 'text-[#475569]'}`} />
-                    <span className="font-bold text-xs text-[#0f172a] font-extrabold">
-                      {r.title}
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${st.iconBg}`}>
+                        <Shield className="w-3.5 h-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-bold text-[#1e1b4b] truncate">
+                          {r.name}
+                        </div>
+                        <div className="text-[10.5px] font-mono text-[#475569]">{r.code}</div>
+                      </div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full border text-[10.5px] font-bold shrink-0 tabular-nums ${st.badge}`}>
+                      {r.memberCount} {r.memberCount === 1 ? 'User' : 'Users'}
                     </span>
                   </div>
-                  {isCurrent && (
-                    <span className="rounded-full bg-[#7c3aed] text-white text-[9px] px-2 py-0.5 font-bold uppercase tracking-wider">
-                      ACTIVE ROLE
-                    </span>
-                  )}
+
+                  <p className="mt-2.5 text-xs text-[#334155] leading-relaxed">
+                    {r.description || st.scope}
+                  </p>
+
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {st.capabilities.map((cap) => (
+                      <span
+                        key={cap}
+                        className="px-2 py-0.5 rounded-md bg-[#f8fafc] border border-slate-200/80 text-[10.5px] font-medium text-[#334155]"
+                      >
+                        {cap}
+                      </span>
+                    ))}
+                  </div>
                 </div>
 
-                <p className="mt-2 text-xs text-[#334155] font-semibold dark:text-[#475569] leading-snug">
-                  {r.desc}
-                </p>
-
-                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
-                  <span className="text-[#475569]">Access Scope:</span>
-                  <span className="font-semibold text-[#1e293b] font-bold">{r.access}</span>
+                <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                  <span className="text-[#475569]">Scope</span>
+                  <span className="font-semibold text-[#1e1b4b]">{st.scope}</span>
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
-      </Card>
+      </div>
 
-      {/* Demo Users Table */}
-      <Card title="Active User Accounts" subtitle="Configured demo profiles with role assignments">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs whitespace-nowrap min-w-[900px]">
-            <thead className="border-b border-slate-200 bg-slate-50 text-[#334155] font-semibold ">
+      {/* Row 3: Live Team Accounts Table with Inline Role Edit, Status Toggle & Remove */}
+      <div className="w-full min-w-0 bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card overflow-hidden">
+        <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-[16px] font-bold text-[#1e1b4b]">
+              Active Team Members ({filteredUsers.length})
+            </h3>
+            <p className="text-xs text-[#475569] mt-0.5">
+              Changes persist live in PostgreSQL (`user_accounts` &amp; `user_role_assignments`)
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#475569] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search name, email, role..."
+                className="pl-8 pr-3 py-1.5 w-56 rounded-xl bg-[#f8fafc] border border-slate-200 text-xs font-medium text-[#0f172a] focus:outline-none focus:border-[#7c3aed]"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={loadUsers}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#f8fafc] border border-slate-200 text-xs font-semibold text-[#1e1b4b] hover:bg-slate-100"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-[#7c3aed]' : ''}`} />
+              <span>Refresh</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsAddModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#6d28d9] hover:bg-[#5b21b6] text-white text-xs font-semibold shadow-xs"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>+ Invite Member</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="w-full overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#f8fafc] text-[#1e1b4b] uppercase text-[10.5px] font-semibold border-b border-slate-200">
               <tr>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold">User</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold">Assigned Role</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold">Status</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold">Last Active</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold">Created Date</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">Actions</th>
+                <th className="py-3 px-5">Member</th>
+                <th className="py-3 px-4">Assigned Role</th>
+                <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4">Last Login</th>
+                <th className="py-3 px-4">Created</th>
+                <th className="py-3 px-5 text-right">Manage</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 ">
-              {demoUsers.map(u => {
-                const isCurrent = currentUser.id === u.id;
-                return (
-                  <tr key={u.id} className="hover:bg-slate-50/80  transition-colors">
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <div className="flex items-center gap-2.5">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#7c3aed] font-bold text-white text-xs">
-                          {(u.fullName || u.name || 'U').charAt(0)}
+            <tbody className="divide-y divide-[#f1f5f9]">
+              {isLoading ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center font-semibold text-[#475569]">
+                    Loading live PostgreSQL team accounts...
+                  </td>
+                </tr>
+              ) : filteredUsers.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center font-semibold text-[#475569]">
+                    No team accounts match the selected role or search.
+                  </td>
+                </tr>
+              ) : (
+                filteredUsers.map((u) => {
+                  const isSelf =
+                    currentUser?.email?.toLowerCase() === u.email?.toLowerCase();
+                  const isBusy = busyUserId === u.id;
+                  const roleStyle = ROLE_STYLES[u.roleCode] || ROLE_STYLES.READ_ONLY;
+                  return (
+                    <tr key={u.id} className="hover:bg-[#f5f3ff]/35 transition-colors">
+                      <td className="py-3 px-5 whitespace-nowrap">
+                        <div className="flex items-center gap-3">
+                          <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#4f46e5] to-[#7c3aed] text-white font-semibold text-xs flex items-center justify-center shrink-0">
+                            {(u.fullName || 'U').charAt(0).toUpperCase()}
+                          </div>
+                          <div>
+                            <div className="font-semibold text-[#1e1b4b] flex items-center gap-1.5">
+                              <span>{u.fullName}</span>
+                              {isSelf && (
+                                <span className="px-1.5 py-0.5 rounded bg-violet-100 text-[#6d28d9] text-[10px] font-bold">
+                                  YOU
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-[#475569]">{u.email}</div>
+                          </div>
                         </div>
-                        <div>
-                          <p className="font-bold text-[#0f172a] font-extrabold flex items-center gap-1.5">
-                            <span>{u.fullName || u.name || 'User'}</span>
-                            {isCurrent && (
-                              <span className="rounded bg-purple-500/10 text-[#7c3aed] text-[9px] px-1.5 py-0.5 font-bold uppercase">
-                                You
-                              </span>
-                            )}
-                          </p>
-                          <p className="text-[11px] text-[#475569]">{u.email}</p>
-                        </div>
-                      </div>
-                    </td>
+                      </td>
 
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <Badge variant="primary" size="sm">
-                        {u.role.replace(/_/g, ' ')}
-                      </Badge>
-                    </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <select
+                          disabled={isBusy}
+                          value={u.roleCode}
+                          onChange={(e) => handleRoleChange(u.id, e.target.value)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer focus:outline-none ${roleStyle.badge}`}
+                        >
+                          {roles.map((r) => (
+                            <option key={r.code} value={r.code}>
+                              {r.name} ({r.code})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
 
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <Badge variant={u.isActive ? 'success' : 'danger'} size="sm">
-                        {u.isActive ? 'ACTIVE' : 'SUSPENDED'}
-                      </Badge>
-                    </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <button
+                          type="button"
+                          disabled={isBusy || isSelf}
+                          onClick={() => handleToggleActive(u)}
+                          title={isSelf ? 'Cannot suspend your own active session' : 'Click to toggle Active/Suspended'}
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10.5px] font-semibold transition-all ${
+                            u.isActive
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                              : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                          } disabled:opacity-60 disabled:cursor-not-allowed`}
+                        >
+                          {u.isActive ? (
+                            <CheckCircle2 className="w-3 h-3" />
+                          ) : (
+                            <XCircle className="w-3 h-3" />
+                          )}
+                          <span>{u.isActive ? 'ACTIVE' : 'SUSPENDED'}</span>
+                        </button>
+                      </td>
 
-                    <td className="py-2 px-3.5 whitespace-nowrap text-[#334155] font-semibold">
-                      {formatDate(u.lastLoginAt || u.lastLogin)}
-                    </td>
+                      <td className="py-3 px-4 whitespace-nowrap text-[#334155] font-medium tabular-nums">
+                        {u.lastLoginAt ? formatDate(u.lastLoginAt) : 'Never'}
+                      </td>
 
-                    <td className="py-2 px-3.5 whitespace-nowrap text-[#334155] font-semibold">
-                      {formatDate(u.createdAt || u.createdDate)}
-                    </td>
+                      <td className="py-3 px-4 whitespace-nowrap text-[#475569] tabular-nums">
+                        {formatDate(u.createdAt)}
+                      </td>
 
-                    <td className="py-2 px-3.5 whitespace-nowrap text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        {!isCurrent && (
+                      <td className="py-3 px-5 whitespace-nowrap text-right">
+                        {isSelf ? (
+                          <span className="text-[11px] text-[#475569] font-medium">
+                            Primary Owner
+                          </span>
+                        ) : confirmDeleteId === u.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleDeleteUser(u)}
+                              className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-700"
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 rounded-lg bg-slate-100 text-[#334155] text-[11px] font-semibold"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
                           <button
-                            onClick={() => switchDemoRole(u.role)}
-                            className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-[#7c3aed] hover:text-white dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-[#7c3aed] transition-colors"
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteId(u.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white text-[11px] font-semibold transition-colors"
                           >
-                            Switch to Role
+                            <Trash2 className="w-3 h-3" />
+                            <span>Remove</span>
                           </button>
                         )}
-                        <button
-                          onClick={() => toggleUserStatus(u.id)}
-                          className="text-xs font-semibold text-[#334155] font-semibold hover:text-slate-700 dark:hover:text-slate-300"
-                        >
-                          {u.isActive ? 'Suspend' : 'Activate'}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
-      </Card>
+      </div>
 
-      {/* Add User Modal */}
+      {/* Invite Team Member Modal (Saves Directly to PostgreSQL) */}
       <Modal
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
-        title="Add New Demo User"
-        subtitle="Create a new administrative demo profile"
+        title="Invite Team Member"
+        subtitle="Create a real GlobalInch · VastuWheel workspace account with hashed password & RBAC role"
       >
         <form onSubmit={handleCreateUser} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-[#1e293b] font-bold">
+            <label className="block text-xs font-semibold text-[#1e1b4b]">
               Full Name
             </label>
             <input
               type="text"
               required
               value={newFullName}
-              onChange={e => setNewFullName(e.target.value)}
+              onChange={(e) => setNewFullName(e.target.value)}
               placeholder="e.g. Rahul Verma"
-              className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-purple-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#f8fafc] px-3.5 py-2 text-xs font-medium text-[#0f172a] focus:border-[#7c3aed] focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#1e293b] font-bold">
-              Email Address
+            <label className="block text-xs font-semibold text-[#1e1b4b]">
+              Work Email Address
             </label>
             <input
               type="email"
               required
               value={newEmail}
-              onChange={e => setNewEmail(e.target.value)}
-              placeholder="e.g. rahul@mangotree.com"
-              className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-purple-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              onChange={(e) => setNewEmail(e.target.value)}
+              placeholder="e.g. rahul@vastuwheel.com"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#f8fafc] px-3.5 py-2 text-xs font-medium text-[#0f172a] focus:border-[#7c3aed] focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#1e293b] font-bold">
-              Assigned Demo Role
+            <label className="block text-xs font-semibold text-[#1e1b4b] flex items-center gap-1.5">
+              <KeyRound className="w-3.5 h-3.5 text-[#7c3aed]" />
+              <span>Initial Password (min 6 characters)</span>
+            </label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Set secure login password"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#f8fafc] px-3.5 py-2 text-xs font-medium text-[#0f172a] focus:border-[#7c3aed] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#1e1b4b]">
+              Assign RBAC Role
             </label>
             <select
-              value={newRole}
-              onChange={e => setNewRole(e.target.value as DemoRole)}
-              className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-purple-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              value={newRoleCode}
+              onChange={(e) => setNewRoleCode(e.target.value)}
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#f8fafc] px-3.5 py-2 text-xs font-semibold text-[#1e1b4b] focus:border-[#7c3aed] focus:outline-none"
             >
-              {rolesList.map(r => (
-                <option key={r.role} value={r.role}>
-                  {r.title}
+              {roles.map((r) => (
+                <option key={r.code} value={r.code}>
+                  {r.name} ({r.code})
                 </option>
               ))}
             </select>
           </div>
 
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2">
-            <Button variant="outline" size="sm" type="button" onClick={() => setIsAddModalOpen(false)}>
+          <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setIsAddModalOpen(false)}
+              className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-[#334155] hover:bg-slate-50"
+            >
               Cancel
-            </Button>
-            <Button variant="primary" size="sm" type="submit">
-              Create User Profile
-            </Button>
+            </button>
+            <button
+              type="submit"
+              disabled={isCreating}
+              className="px-4 py-2 rounded-xl bg-[#6d28d9] hover:bg-[#5b21b6] text-white text-xs font-semibold shadow-xs disabled:opacity-60"
+            >
+              {isCreating ? 'Creating...' : 'Create Account'}
+            </button>
           </div>
         </form>
       </Modal>

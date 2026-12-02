@@ -1,281 +1,272 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useApp } from '../../../context/AppContext';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
-import { Button } from '../../ui/Button';
-import { MetricCard } from '../../ui/MetricCard';
-import { formatNumber } from '../../../utils/formatters';
+import React, { useState, useEffect, useCallback } from 'react';
+import { themeLabApi } from '../../../lib/api';
+import { CustomerJourneyItem } from '../../../lib/types';
+import { JourneyDetailDrawer } from '../../journeys/JourneyDetailDrawer';
+import { exportToXLSX } from '../../../utils/exportUtils';
 import {
   Bot,
-  MessageSquare,
-  Sparkles,
-  User,
-  ArrowRight,
-  Send,
-  CheckCircle2,
   PhoneCall,
-  Flame,
-  Clock
+  Download,
+  RefreshCw,
+  AlertTriangle,
+  Eye,
+  Clock,
+  IndianRupee,
+  ShieldCheck,
 } from 'lucide-react';
 
 export const WhatsAppAiView: React.FC = () => {
-  const { db, setSelectedLeadId } = useApp();
+  const [failedJourneys, setFailedJourneys] = useState<CustomerJourneyItem[]>([]);
+  const [summary, setSummary] = useState<any>({});
+  const [selectedJourney, setSelectedJourney] = useState<CustomerJourneyItem | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
-  // Simulated active conversations
-  const sampleConversations = [
-    {
-      id: 'chat_01',
-      customerName: 'Priya Sharma',
-      phone: '+91 98112 34567',
-      vertical: 'Palmistry Reports',
-      leadId: 'lead_002',
-      intent: 'PAYMENT_ASSISTANCE',
-      status: 'RESOLVED_CONVERTED',
-      messages: [
-        { sender: 'user', text: 'Hi, I was trying to pay ₹999 for the palmistry report but my UPI timed out. Is the link still valid?', time: '10:14 AM' },
-        { sender: 'bot', text: 'Namaste Priya ji! Yes, your Kundali & Palmistry session order is reserved. Here is your instant 1-click Razorpay recovery link with 10% special discount applied: https://mangotreetechnology.com/pay/rec_8912', time: '10:15 AM' },
-        { sender: 'user', text: 'Great, done! It says captured. When will the PDF be ready?', time: '10:17 AM' },
-        { sender: 'bot', text: 'Payment of ₹999 captured successfully! Your automated Astro-Vastu analysis is now generating and will arrive on WhatsApp in 2 minutes.', time: '10:17 AM' }
-      ]
-    },
-    {
-      id: 'chat_02',
-      customerName: 'Vikram Mehta',
-      phone: '+91 99200 45890',
-      vertical: 'Vastu Consultancy',
-      leadId: 'lead_008',
-      intent: 'SCHEDULE_CONSULT',
-      status: 'HANDOFF_TO_HUMAN',
-      messages: [
-        { sender: 'user', text: 'I need an urgent physical on-site audit for a 4BHK duplex in South Delhi. What are the consultation charges?', time: '11:02 AM' },
-        { sender: 'bot', text: 'Namaste Vikram ji! On-site residential evaluations by our senior acharya start from ₹21,000 including full magnetic energy mapping. Shall I connect you with our lead consultant directly?', time: '11:03 AM' },
-        { sender: 'user', text: 'Yes please connect me right away.', time: '11:04 AM' },
-        { sender: 'bot', text: 'Routing conversation to Senior Acharya Manish. A human specialist is joining this chat now.', time: '11:04 AM' }
-      ]
-    },
-    {
-      id: 'chat_03',
-      customerName: 'Amit Saxena',
-      phone: '+91 98450 12345',
-      vertical: 'Vastu Webinar',
-      leadId: 'lead_015',
-      intent: 'GENERAL_INQUIRY',
-      status: 'BOT_ENGAGED',
-      messages: [
-        { sender: 'user', text: 'Will a recording of the Sunday live masterclass be provided if I miss the first 30 minutes?', time: '11:30 AM' },
-        { sender: 'bot', text: 'Yes Amit ji! All registered attendees receive lifetime access to the full HD recording, workbook PDF, and energy remedies cheatsheet within 24 hours of webinar completion.', time: '11:31 AM' }
-      ]
+  const loadQueue = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await themeLabApi.getJourneys({
+        limit: 500,
+        finalStatus: 'FAILED',
+        excludeTests: true,
+      });
+      setFailedJourneys(Array.isArray(res?.data) ? res.data : []);
+      setSummary(res?.summary || {});
+    } finally {
+      setIsLoading(false);
     }
-  ];
+  }, []);
 
-  const [activeChat, setActiveChat] = useState(sampleConversations[0]);
-  const [replyText, setReplyText] = useState('');
+  useEffect(() => {
+    loadQueue();
+  }, [loadQueue]);
 
-  const handleSendTestReply = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!replyText.trim()) return;
+  const recoverablePipeline = failedJourneys.length * 1499;
 
-    setActiveChat(prev => ({
-      ...prev,
-      messages: [
-        ...prev.messages,
-        { sender: 'bot', text: replyText, time: 'Just now' }
-      ]
-    }));
-    setReplyText('');
+  const handleExportQueue = () => {
+    exportToXLSX(
+      failedJourneys.map((j) => ({
+        'Customer Name': j.customer_name,
+        Phone: j.phone_number || '',
+        Email: j.email_id || '',
+        Funnel: j.landing_funnel ? `/${j.landing_funnel}` : 'direct',
+        Language: j.report_language || '',
+        'Failed Attempts': j.failed_attempts_count,
+        'Failure Reason': j.last_failure_reason || '',
+        'AI Telemate Status': j.ai_call_status || 'NOT_CALLED',
+        'AI Call Attempts': j.ai_call_attempts || 0,
+        'Meta Campaign': j.meta_campaign_name || 'Direct',
+        'Last Checkout Attempt': j.last_attempt_at
+          ? new Date(j.last_attempt_at).toLocaleString('en-IN')
+          : '',
+      })),
+      `AI_Telemate_Recovery_Queue_${new Date().toISOString().slice(0, 10)}`,
+    );
   };
 
   return (
-    <div className="space-y-6 p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto animate-in fade-in duration-300">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-black tracking-tight text-[#0f172a] font-extrabold">
-              WhatsApp Conversational AI Bot Agent
-            </h1>
-            <Badge variant="primary" size="sm">
-              MULTI-TURN LLM AGENT
-            </Badge>
+    <div className="space-y-5">
+      {/* Integration Status Banner */}
+      <div className="rounded-2xl bg-gradient-to-r from-[#0f172a] via-[#1e1b4b] to-[#312e81] text-white p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-md">
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-[#7c3aed] flex items-center justify-center shrink-0">
+            <Bot className="w-6 h-6 text-white" />
           </div>
-          <p className="mt-1 text-xs text-[#334155] font-semibold">
-            Autonomous conversational agent engaging leads 24/7 across all accounts, handling payment links, objections, and consultations.
-          </p>
-        </div>
-      </div>
-
-      {/* KPI Metrics */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <MetricCard
-          title="Active Bot Sessions"
-          value="184"
-          trend={{ value: 18.2, isPositive: true }}
-          icon={<Bot className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />}
-          subtitle="Currently conversing"
-        />
-        <MetricCard
-          title="Automated Resolution Rate"
-          value="87.4%"
-          trend={{ value: 5.1, isPositive: true }}
-          icon={<CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />}
-          subtitle="Resolved without human"
-        />
-        <MetricCard
-          title="Payment Link Recoveries"
-          value="54"
-          trend={{ value: 24.0, isPositive: true }}
-          icon={<Sparkles className="h-5 w-5 text-amber-500" />}
-          subtitle="Paid directly in chat"
-        />
-        <MetricCard
-          title="Human Handoffs"
-          value="23"
-          icon={<PhoneCall className="h-5 w-5 text-violet-600 dark:text-violet-400" />}
-          subtitle="Routed to sales team"
-        />
-      </div>
-
-      {/* Interactive Two-Column Chat Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left: Chat Sessions List */}
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm  overflow-hidden">
-          <div className="p-4 border-b border-slate-100 dark:border-slate-800">
-            <h3 className="font-bold text-xs uppercase tracking-wider text-[#1e293b] font-bold">
-              Recent Live Conversations
-            </h3>
-            <span className="text-[11px] text-[#475569]">Click to inspect multi-turn dialogue</span>
-          </div>
-
-          <div className="divide-y divide-slate-100 ">
-            {sampleConversations.map(chat => {
-              const isSelected = activeChat.id === chat.id;
-              return (
-                <div
-                  key={chat.id}
-                  onClick={() => setActiveChat(chat)}
-                  className={`p-3.5 cursor-pointer transition-colors ${
-                    isSelected
-                      ? 'bg-brand-50/70 border-l-4 border-brand-600 dark:bg-brand-950/20'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-xs text-[#0f172a] font-extrabold">
-                      {chat.customerName}
-                    </span>
-                    <span className="text-[10px] text-[#475569]">
-                      {chat.messages[chat.messages.length - 1].time}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-[#334155] font-semibold truncate">
-                    {chat.messages[chat.messages.length - 1].text}
-                  </p>
-                  <div className="mt-2 flex items-center justify-between">
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                      {chat.vertical}
-                    </span>
-                    <Badge
-                      variant={
-                        chat.status === 'RESOLVED_CONVERTED'
-                          ? 'success'
-                          : chat.status === 'HANDOFF_TO_HUMAN'
-                          ? 'warning'
-                          : 'primary'
-                      }
-                      size="sm"
-                    >
-                      {chat.intent}
-                    </Badge>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Right: Active Chat Multi-turn Inspector */}
-        <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white shadow-sm  flex flex-col h-[520px]">
-          {/* Chat Header */}
-          <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-white font-bold text-sm">
-                {(activeChat.customerName || 'U').charAt(0)}
-              </div>
-              <div>
-                <h3 className="font-bold text-sm text-[#0f172a] font-extrabold">
-                  {activeChat.customerName}
-                </h3>
-                <p className="text-xs text-[#334155] font-semibold">
-                  {activeChat.phone} • {activeChat.vertical}
-                </p>
-              </div>
-            </div>
-
+          <div>
             <div className="flex items-center gap-2">
-              <button
-                onClick={() => setSelectedLeadId(activeChat.leadId)}
-                className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <span>Lead Journey</span>
-                <ArrowRight className="h-3 w-3" />
-              </button>
+              <h3 className="text-base font-bold">AI Telemate Outbound Voice Recovery Engine</h3>
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/30 text-[10px] font-semibold uppercase">
+                Ready · Awaiting Telephony Hook
+              </span>
             </div>
+            <p className="text-xs text-slate-300 mt-1">
+              Automatically places personalized AI recovery calls when a Razorpay payment fails without subsequent capture. No historical November calls have been placed yet (0 executed).
+            </p>
           </div>
+        </div>
 
-          {/* Chat Messages Body */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50/50 dark:bg-slate-950/20">
-            {activeChat.messages.map((m, idx) => {
-              const isBot = m.sender === 'bot';
-              return (
-                <div key={idx} className={`flex ${isBot ? 'justify-start' : 'justify-end'}`}>
-                  <div
-                    className={`max-w-md rounded-2xl p-3 text-xs leading-relaxed shadow-sm ${
-                      isBot
-                        ? 'bg-white border border-slate-200 text-slate-800 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 rounded-tl-sm'
-                        : 'bg-brand-600 text-white rounded-tr-sm'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5 mb-1">
-                      {isBot ? (
-                        <>
-                          <Bot className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" />
-                          <span className="font-bold text-[10px] text-brand-600 dark:text-brand-400 uppercase">
-                            AI WhatsApp Bot
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <User className="h-3.5 w-3.5 text-white/80" />
-                          <span className="font-bold text-[10px] text-white/80 uppercase">
-                            Customer
-                          </span>
-                        </>
-                      )}
-                      <span className="text-[10px] opacity-60 ml-auto">{m.time}</span>
-                    </div>
-                    <p>{m.text}</p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Test Reply Input */}
-          <form onSubmit={handleSendTestReply} className="p-3 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
-            <input
-              type="text"
-              placeholder="Test reply as AI Bot agent..."
-              value={replyText}
-              onChange={e => setReplyText(e.target.value)}
-              className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-            />
-            <Button size="sm" type="submit" variant="primary">
-              <Send className="h-3.5 w-3.5" />
-            </Button>
-          </form>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={loadQueue}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>Refresh Queue</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportQueue}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#7c3aed] hover:bg-[#6d28d9] text-white text-xs font-bold"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export Call Queue (.xlsx)</span>
+          </button>
         </div>
       </div>
+
+      {/* KPIs */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white rounded-2xl p-4 border border-[#e2e8f0] shadow-xs">
+          <span className="text-[10.5px] font-semibold uppercase text-[#334155]">
+            Eligible Failed Queue
+          </span>
+          <div className="mt-1 text-2xl font-bold tabular-nums text-rose-700">
+            {failedJourneys.length}
+          </div>
+          <div className="text-[11px] font-semibold text-[#334155]">
+            Unrecovered last-end failed customers
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl p-4 border border-[#e2e8f0] shadow-xs">
+          <span className="text-[10.5px] font-semibold uppercase text-[#334155]">
+            Recoverable Pipeline
+          </span>
+          <div className="mt-1 text-2xl font-bold tabular-nums text-[#7c3aed]">
+            ₹{recoverablePipeline.toLocaleString('en-IN')}
+          </div>
+          <div className="text-[11px] font-semibold text-[#334155]">@ ₹1,499 base Vastu Report</div>
+        </div>
+
+        <div className="bg-white rounded-2xl p-4 border border-[#e2e8f0] shadow-xs">
+          <span className="text-[10.5px] font-semibold uppercase text-[#334155]">
+            AI Calls Triggered
+          </span>
+          <div className="mt-1 text-2xl font-bold tabular-nums text-[#0f172a]">
+            {summary.aiCalledJourneys || 0}
+          </div>
+          <div className="text-[11px] font-semibold text-[#334155]">
+            Honest baseline — 0 historical calls
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl p-4 border border-[#e2e8f0] shadow-xs">
+          <span className="text-[10.5px] font-semibold uppercase text-[#334155]">
+            AI Recovered Orders
+          </span>
+          <div className="mt-1 text-2xl font-bold tabular-nums text-emerald-700">
+            {summary.aiRecoveredJourneys || 0}
+          </div>
+          <div className="text-[11px] font-semibold text-[#334155]">
+            Updates automatically via webhook
+          </div>
+        </div>
+      </div>
+
+      {/* Live Failed-Only AI Calling Queue Table */}
+      <div className="bg-white rounded-2xl border border-[#e2e8f0] shadow-xs overflow-hidden">
+        <div className="p-4 border-b border-[#e2e8f0] flex items-center justify-between">
+          <div>
+            <h4 className="text-sm font-semibold text-[#0f172a] flex items-center gap-2">
+              <PhoneCall className="w-4 h-4 text-[#7c3aed]" />
+              <span>AI Telemate Outbound Calling Queue ({failedJourneys.length} Customers)</span>
+            </h4>
+            <p className="text-xs text-[#334155]">
+              Only customers whose final attempt failed (never captured) appear in this calling queue
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold border border-emerald-200">
+            <ShieldCheck className="w-3.5 h-3.5" /> Zero Paid Customers Leaked
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#f8fafc] uppercase text-[10.5px] font-semibold text-[#0f172a] border-b border-[#e2e8f0]">
+              <tr>
+                <th className="py-2.5 px-4">Customer</th>
+                <th className="py-2.5 px-4">Phone Number</th>
+                <th className="py-2.5 px-4">Funnel / Lang</th>
+                <th className="py-2.5 px-4">Fails</th>
+                <th className="py-2.5 px-4">Last Failure Reason</th>
+                <th className="py-2.5 px-4">AI Telemate Status</th>
+                <th className="py-2.5 px-4">AI Calls</th>
+                <th className="py-2.5 px-4">Failed At (IST)</th>
+                <th className="py-2.5 px-4 text-right">Inspect</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#f1f5f9]">
+              {isLoading ? (
+                <tr>
+                  <td colSpan={9} className="py-10 text-center font-bold text-[#334155]">
+                    Loading unrecovered failed journeys...
+                  </td>
+                </tr>
+              ) : (
+                failedJourneys.map((j) => (
+                  <tr
+                    key={j.id}
+                    onClick={() => setSelectedJourney(j)}
+                    className="hover:bg-[#f8faff] cursor-pointer"
+                  >
+                    <td className="py-2.5 px-4 font-bold text-[#0f172a] whitespace-nowrap">
+                      {j.customer_name}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono font-bold text-[#7c3aed] whitespace-nowrap">
+                      {j.phone_number || '—'}
+                    </td>
+                    <td className="py-2.5 px-4 whitespace-nowrap">
+                      <span className="font-bold text-[#7c3aed]">/{j.landing_funnel || 'direct'}</span>
+                      <span className="ml-1.5 text-[#334155]">{j.report_language || ''}</span>
+                    </td>
+                    <td className="py-2.5 px-4 whitespace-nowrap">
+                      <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 tabular-nums font-semibold text-[11px]">
+                        {j.failed_attempts_count}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-4 max-w-[260px] truncate text-rose-700 font-semibold">
+                      {j.last_failure_reason ? (
+                        <span className="inline-flex items-center gap-1" title={j.last_failure_reason}>
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          {j.last_failure_reason}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td className="py-2.5 px-4 whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-50 text-[#7c3aed] border border-purple-200 font-bold text-[10px]">
+                        <Bot className="w-3 h-3" />
+                        {(j.ai_call_status || 'NOT_CALLED').replace(/_/g, ' ')}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-4 tabular-nums font-bold text-[#475569]">
+                      {j.ai_call_attempts || 0}
+                    </td>
+                    <td className="py-2.5 px-4 whitespace-nowrap text-[#334155]">
+                      {j.last_attempt_at
+                        ? new Date(j.last_attempt_at).toLocaleString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : '—'}
+                    </td>
+                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedJourney(j);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#7c3aed] text-white text-[11px] font-bold"
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>360</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <JourneyDetailDrawer journey={selectedJourney} onClose={() => setSelectedJourney(null)} />
     </div>
   );
 };

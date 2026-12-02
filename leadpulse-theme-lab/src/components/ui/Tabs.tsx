@@ -30,7 +30,7 @@ export const Tabs: React.FC<TabsProps> = ({
           <button
             key={tab.id}
             onClick={() => onChange(tab.id)}
-            className={`group inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black transition-all whitespace-nowrap shadow-xs ${
+            className={`group inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-all whitespace-nowrap shadow-xs ${
               isActive
                 ? 'bg-[#7c3aed] text-white shadow-purple-500/20'
                 : 'bg-white border border-[#e2e8f0] text-[#0f172a] hover:bg-purple-50 hover:text-[#7c3aed]'
@@ -46,7 +46,7 @@ export const Tabs: React.FC<TabsProps> = ({
             <span>{tab.label}</span>
             {tab.badge !== undefined && (
               <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                   isActive
                     ? 'bg-white/20 text-white'
                     : 'bg-purple-100 text-[#7c3aed]'

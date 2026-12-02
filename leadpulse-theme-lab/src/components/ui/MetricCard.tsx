@@ -63,11 +63,11 @@ export const MetricCard: React.FC<MetricCardProps> = ({
     >
       <div className="flex items-start justify-between">
         <div className="space-y-1">
-          <p className="text-[11px] font-black uppercase tracking-wider text-[#334155] truncate max-w-[130px]">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#334155] truncate max-w-[130px]">
             {title}
           </p>
           <div className="flex items-baseline gap-1.5">
-            <span className="text-xl font-black tracking-tight text-[#0f172a]">
+            <span className="text-xl font-bold tracking-tight text-[#0f172a]">
               {value}
             </span>
             {subValue && (
@@ -89,7 +89,7 @@ export const MetricCard: React.FC<MetricCardProps> = ({
         <div className="mt-2.5 flex items-center justify-between border-t border-[#f1f5f9] pt-2 text-[11px]">
           {trend && (
             <span
-              className={`inline-flex items-center gap-0.5 font-black ${
+              className={`inline-flex items-center gap-0.5 font-semibold ${
                 trend.isPositive
                   ? 'text-emerald-700'
                   : 'text-rose-700'

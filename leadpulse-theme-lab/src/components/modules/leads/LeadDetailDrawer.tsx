@@ -205,15 +205,15 @@ export const LeadDetailDrawer: React.FC = () => {
         <div className="rounded-2xl border border-[#e2e8f0] bg-white p-5 shadow-xs text-[#0f172a]">
           <div className="flex items-start justify-between">
             <div className="flex items-center gap-3.5">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-tr from-[#6366f1] to-[#7c3aed] text-lg font-black text-white shadow-md">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-tr from-[#6366f1] to-[#7c3aed] text-lg font-bold text-white shadow-md">
                 {(customer?.fullName || lead.landingPageSlug || 'L').charAt(0).toUpperCase()}
               </div>
               <div>
-                <h4 className="text-base font-black text-[#0f172a]">
+                <h4 className="text-base font-bold text-[#0f172a]">
                   {customer?.fullName || 'Anonymous Visitor'}
                 </h4>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-semibold text-[#1e293b]">
-                  <span className="flex items-center gap-1 font-mono text-[#0f172a] font-bold">
+                  <span className="flex items-center gap-1 tabular-nums text-[#0f172a] font-bold">
                     <Phone className="h-3 w-3 text-[#7c3aed]" />
                     {customer?.phone || customer?.primaryPhone || 'N/A'}
                   </span>
@@ -244,7 +244,7 @@ export const LeadDetailDrawer: React.FC = () => {
                     setSelectedLeadId(null);
                     setSelectedCustomerId(customer?.id || 'cust_default');
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#ede9fe] text-[#7c3aed] hover:bg-[#ddd6fe] text-xs font-black transition-all shadow-xs"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#ede9fe] text-[#7c3aed] hover:bg-[#ddd6fe] text-xs font-semibold transition-all shadow-xs"
                 >
                   <span>Customer 360 CRM</span>
                   <ExternalLink className="h-3 w-3" />
@@ -257,19 +257,19 @@ export const LeadDetailDrawer: React.FC = () => {
           <div className="mt-4 grid grid-cols-3 gap-3 border-t border-[#f1f5f9] pt-3.5">
             <div className="rounded-xl bg-[#f8fafc] p-2.5 border border-[#e2e8f0]">
               <p className="text-[10px] uppercase font-bold text-[#64748b]">Captured Revenue</p>
-              <p className="text-sm font-black text-emerald-700">
+              <p className="text-sm font-semibold text-emerald-700">
                 {formatCurrency(capturedSum || (lead.status === 'CONVERTED' ? 1499 : 0))}
               </p>
             </div>
             <div className="rounded-xl bg-[#f8fafc] p-2.5 border border-[#e2e8f0]">
               <p className="text-[10px] uppercase font-bold text-[#64748b]">Payment Attempts</p>
-              <p className="text-sm font-black text-[#0f172a]">
+              <p className="text-sm font-semibold text-[#0f172a]">
                 {attempts.length} attempts
               </p>
             </div>
             <div className="rounded-xl bg-[#f8fafc] p-2.5 border border-[#e2e8f0]">
               <p className="text-[10px] uppercase font-bold text-[#64748b]">AI Voice Calling</p>
-              <p className="text-sm font-black text-[#7c3aed]">
+              <p className="text-sm font-semibold text-[#7c3aed]">
                 {aiCalls.length > 0 ? (
                   aiCalls[0].status === 'CONNECTED' ? 'Recovered via AI' : 'Attempted'
                 ) : 'Pooja Telephony Connected'}
@@ -280,14 +280,14 @@ export const LeadDetailDrawer: React.FC = () => {
 
         {/* Razorpay Notes & Business Parameters */}
         <div className="rounded-2xl border border-purple-200 bg-purple-50/50 p-5 shadow-xs text-[#0f172a]">
-          <h5 className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-[#7c3aed]">
+          <h5 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#7c3aed]">
             <Sparkles className="h-4 w-4 text-[#7c3aed]" />
             <span>Razorpay Verified Notes &amp; Funnel Identity</span>
           </h5>
           <div className="mt-3.5 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
             <div className="rounded-xl bg-white p-3 border border-purple-100 shadow-xs">
               <span className="text-[10px] text-[#64748b] uppercase font-bold">Unique Customer ID</span>
-              <p className="font-mono font-black text-[#7c3aed] truncate">{lead.uniqueCustomerId || `UID-${lead.id.slice(0, 8)}`}</p>
+              <p className="font-mono font-semibold text-[#7c3aed] truncate">{lead.uniqueCustomerId || `UID-${lead.id.slice(0, 8)}`}</p>
             </div>
             <div className="rounded-xl bg-white p-3 border border-purple-100 shadow-xs">
               <span className="text-[10px] text-[#64748b] uppercase font-bold">Report Language</span>
@@ -307,14 +307,14 @@ export const LeadDetailDrawer: React.FC = () => {
             </div>
             <div className="rounded-xl bg-white p-3 border border-purple-100 shadow-xs">
               <span className="text-[10px] text-[#64748b] uppercase font-bold">Landing Funnel</span>
-              <p className="font-mono font-bold text-emerald-700 truncate">https://report.globalinch.com/{lead.landingPageSlug || 'fb4'}</p>
+              <p className="tabular-nums font-bold text-emerald-700 truncate">https://report.globalinch.com/{lead.landingPageSlug || 'fb4'}</p>
             </div>
           </div>
         </div>
 
         {/* Marketing UTM & Source Breakdown */}
         <div className="rounded-2xl border border-[#e2e8f0] bg-white p-5 shadow-xs text-[#0f172a]">
-          <h5 className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-[#0f172a]">
+          <h5 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#0f172a]">
             <Globe className="h-4 w-4 text-[#7c3aed]" />
             <span>Campaign Attribution &amp; Source Tracking</span>
           </h5>
@@ -361,7 +361,7 @@ export const LeadDetailDrawer: React.FC = () => {
         {/* 12-Step Chronological Journey Timeline */}
         <div className="rounded-2xl border border-[#e2e8f0] bg-white p-5 shadow-xs text-[#0f172a]">
           <div className="flex items-center justify-between border-b border-[#f1f5f9] pb-3">
-            <h5 className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-[#0f172a]">
+            <h5 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#0f172a]">
               <Clock className="h-4 w-4 text-[#7c3aed]" />
               <span>Full Chronological Event Timeline</span>
             </h5>
@@ -376,7 +376,7 @@ export const LeadDetailDrawer: React.FC = () => {
               </div>
               <div>
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-black text-[#0f172a]">
+                  <span className="text-xs font-semibold text-[#0f172a]">
                     Ad Click &amp; Landing Page View
                   </span>
                   <span className="text-[11px] text-[#64748b] font-medium">{formatDate(lead.createdAt || '')}</span>
@@ -394,7 +394,7 @@ export const LeadDetailDrawer: React.FC = () => {
               </div>
               <div>
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-black text-[#0f172a]">
+                  <span className="text-xs font-semibold text-[#0f172a]">
                     Lead Captured on Landing Page
                   </span>
                   <span className="text-[11px] text-[#64748b] font-medium">{formatDate(lead.createdAt || '')}</span>
@@ -413,7 +413,7 @@ export const LeadDetailDrawer: React.FC = () => {
                 </div>
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-black text-[#0f172a]">
+                    <span className="text-xs font-semibold text-[#0f172a]">
                       Razorpay Order Created: {ord.razorpayOrderId}
                     </span>
                     <span className="text-[11px] text-[#64748b] font-medium">{formatDate(ord.createdAt)}</span>
@@ -439,7 +439,7 @@ export const LeadDetailDrawer: React.FC = () => {
                   </div>
                   <div className={`rounded-xl p-3 border ${isCaptured ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200'}`}>
                     <div className="flex items-center justify-between">
-                      <span className={`text-xs font-black ${isCaptured ? 'text-emerald-900' : 'text-rose-900'}`}>
+                      <span className={`text-xs font-semibold ${isCaptured ? 'text-emerald-900' : 'text-rose-900'}`}>
                         Attempt #{pa.attemptNumber}: {pa.status} ({formatCurrency(pa.amount)})
                       </span>
                       <span className="text-[11px] text-[#64748b] font-medium">{formatDate(pa.createdAt)}</span>
@@ -467,7 +467,7 @@ export const LeadDetailDrawer: React.FC = () => {
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <Sparkles className="h-4 w-4 text-[#7c3aed]" />
-                      <span className="text-xs font-black text-[#0f172a]">
+                      <span className="text-xs font-semibold text-[#0f172a]">
                         AI Voice Call: {call.agentName}
                       </span>
                     </div>
@@ -477,15 +477,15 @@ export const LeadDetailDrawer: React.FC = () => {
                   <div className="mt-2.5 grid grid-cols-3 gap-2 text-xs">
                     <div className="bg-white p-2 rounded-xl border border-purple-100">
                       <span className="text-[10px] text-[#64748b] uppercase font-bold">Call Status</span>
-                      <p className="font-black text-[#0f172a]">{call.status}</p>
+                      <p className="font-semibold text-[#0f172a]">{call.status}</p>
                     </div>
                     <div className="bg-white p-2 rounded-xl border border-purple-100">
                       <span className="text-[10px] text-[#64748b] uppercase font-bold">Duration</span>
-                      <p className="font-black text-[#0f172a]">{formatDuration(call.durationSeconds)}</p>
+                      <p className="font-semibold text-[#0f172a]">{formatDuration(call.durationSeconds)}</p>
                     </div>
                     <div className="bg-white p-2 rounded-xl border border-purple-100">
                       <span className="text-[10px] text-[#64748b] uppercase font-bold">Sentiment</span>
-                      <p className="font-black text-emerald-700">{call.sentiment}</p>
+                      <p className="font-semibold text-emerald-700">{call.sentiment}</p>
                     </div>
                   </div>
 
@@ -511,7 +511,7 @@ export const LeadDetailDrawer: React.FC = () => {
                   {/* Transcript snippet */}
                   {call.transcript && (
                     <div className="mt-2.5 rounded-xl bg-white p-3 text-xs text-[#0f172a] border border-purple-100">
-                      <span className="font-black text-[10px] uppercase tracking-wider block text-[#7c3aed] mb-1">
+                      <span className="font-semibold text-[10px] uppercase tracking-wider block text-[#7c3aed] mb-1">
                         AI Transcription Excerpt:
                       </span>
                       <p className="italic leading-relaxed text-[#1e293b]">
@@ -531,7 +531,7 @@ export const LeadDetailDrawer: React.FC = () => {
                 </div>
                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-black text-emerald-900">
+                    <span className="text-xs font-semibold text-emerald-900">
                       Payment Successfully Captured: {formatCurrency(cp.amount)}
                     </span>
                     <span className="text-[11px] text-[#64748b] font-medium">{formatDate(cp.capturedAt)}</span>
@@ -552,7 +552,7 @@ export const LeadDetailDrawer: React.FC = () => {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Code className="h-4 w-4 text-[#7c3aed]" />
-              <span className="text-xs font-black uppercase tracking-wider text-[#0f172a]">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#0f172a]">
                 Technical Webhook &amp; Attribution Audit Payload
               </span>
             </div>

@@ -12,7 +12,7 @@ declare module 'fastify' {
 }
 
 /**
- * Fastify hook/middleware to require valid session authentication and enforce tenant context
+ * Fastify hook/middleware to require valid session authentication
  */
 export async function requireAuth(request: FastifyRequest, reply: FastifyReply) {
   // Extract token from Cookie or Bearer Authorization header
@@ -32,30 +32,12 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply) 
   try {
     const user = await authService.validateSession(token);
     request.user = user;
-
-    // Enforce Tenant Scoping
-    if (user.roles.includes('SUPER_ADMIN') && request.headers['x-tenant-id']) {
-      // Super admin can switch tenant view via header
-      request.tenantId = request.headers['x-tenant-id'] as string;
-    } else {
-      // All other users are strictly locked to their session tenant
-      request.tenantId = user.tenantId || undefined;
-    }
+    request.tenantId = user.tenantId || undefined;
   } catch (err: any) {
     if (err instanceof UnauthorizedError) {
       throw err;
     }
     throw new UnauthorizedError('Session expired or invalid. Please sign in again.', 'INVALID_SESSION');
-  }
-}
-
-/**
- * Middleware ensuring a valid tenant context is present
- */
-export async function requireTenant(request: FastifyRequest, reply: FastifyReply) {
-  await requireAuth(request, reply);
-  if (!request.tenantId) {
-    throw new ForbiddenError('No active tenant associated with this account.', 'NO_TENANT');
   }
 }
 

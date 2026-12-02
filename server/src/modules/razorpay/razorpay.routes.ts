@@ -27,14 +27,6 @@ export async function razorpayRoutes(app: FastifyInstance) {
   };
 
   /**
-   * Dedicated Multi-Tenant Webhook Ingress (Pattern: /api/v1/webhooks/razorpay/:integrationId)
-   */
-  app.post('/api/v1/webhooks/razorpay/:integrationId', async (request: FastifyRequest, reply: FastifyReply) => {
-    const { integrationId } = request.params as { integrationId: string };
-    return handleRazorpayWebhook(integrationId, request, reply);
-  });
-
-  /**
    * Dedicated Webhook Route 1: GlobalInch (VastuWheel Reports & Palmistry)
    */
   app.post('/api/v1/webhooks/razorpay/vastuwheel-report', async (request, reply) => {
@@ -71,9 +63,9 @@ export async function razorpayRoutes(app: FastifyInstance) {
 
   /**
    * Protected API: List Payments
-   * GET /api/v1/payments and GET /api/v1/razorpay/payments (alias)
+   * GET /api/v1/payments
    */
-  const listPaymentsHandler = async (request: FastifyRequest, reply: FastifyReply) => {
+  app.get('/api/v1/payments', { preHandler: [requireAuth, requirePermission('payments:view')] }, async (request, reply) => {
     const query = request.query as any;
     const page = parseInt(query.page || '1', 10);
     const limit = parseInt(query.limit || '25', 10);
@@ -81,7 +73,7 @@ export async function razorpayRoutes(app: FastifyInstance) {
     const result = await razorpayService.listPayments({
       page,
       limit,
-      tenantId: (request as any).tenantId,
+      tenantId: request.tenantId,
       status: query.status,
       startDate: query.startDate,
       endDate: query.endDate,
@@ -90,10 +82,7 @@ export async function razorpayRoutes(app: FastifyInstance) {
       companyCode: query.companyCode || query.company,
     });
     return reply.status(200).send(result);
-  };
-
-  app.get('/api/v1/payments', { preHandler: [requireAuth, requirePermission('payments:view')] }, listPaymentsHandler);
-  app.get('/api/v1/razorpay/payments', { preHandler: [requireAuth, requirePermission('payments:view')] }, listPaymentsHandler);
+  });
 
   /**
    * Protected API: Raw Webhook Audit Log

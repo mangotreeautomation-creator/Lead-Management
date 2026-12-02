@@ -1,6 +1,7 @@
 import { buildApp } from './app';
 import { env } from './config/env';
 import { backgroundScheduler } from './jobs/scheduler';
+import { baileysService } from './modules/whatsapp-baileys/baileys.service';
 
 // Prevent process exit on Windows broken pipe (EPIPE)
 process.stdout.on('error', (err: any) => {
@@ -30,7 +31,8 @@ async function bootstrap() {
       host: env.HOST,
     });
 
-    // Start background job scheduler
+    // Restore linked Baileys QR WhatsApp session (if previously connected) & start automation scheduler
+    baileysService.autoRestoreOnBoot().catch(() => {});
     backgroundScheduler.start();
 
     console.log(`\n============================================================`);

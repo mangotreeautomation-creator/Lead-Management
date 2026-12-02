@@ -741,7 +741,7 @@ export const ShopifyDynamicFilterEngine: React.FC<ShopifyDynamicFilterEngineProp
                 <span>{tab.label}</span>
                 {tab.count !== undefined && (
                   <span
-                    className={`rounded-md px-1.5 py-0.2 text-[10px] font-mono font-bold ${
+                    className={`rounded-md px-1.5 py-0.2 text-[10px] tabular-nums font-bold ${
                       isActive
                         ? tab.alert
                           ? 'bg-rose-600 text-white'
@@ -777,7 +777,7 @@ export const ShopifyDynamicFilterEngine: React.FC<ShopifyDynamicFilterEngineProp
             {isExportDropdownOpen && (
               <div className="absolute right-0 top-full mt-2 w-72 rounded-2xl border border-[#eef0f6] bg-white p-2 shadow-2xl z-50 animate-popover text-[#1e293b] divide-y divide-[#f1f5f9]">
                 <div className="p-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#334155] font-black block mb-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#334155] font-semibold block mb-1">
                     Export Options:
                   </span>
                   <button
@@ -788,7 +788,7 @@ export const ShopifyDynamicFilterEngine: React.FC<ShopifyDynamicFilterEngineProp
                       <span className="font-semibold block text-[#1e293b]">Current Filtered Leads</span>
                       <span className="text-[10px] text-[#64748b]">Matches all active parameters</span>
                     </div>
-                    <span className="text-[10px] font-mono bg-[#f1f5f9] px-1.5 py-0.5 rounded text-[#64748b]">
+                    <span className="text-[10px] tabular-nums bg-[#f1f5f9] px-1.5 py-0.5 rounded text-[#64748b]">
                       .xlsx
                     </span>
                   </button>
@@ -806,7 +806,7 @@ export const ShopifyDynamicFilterEngine: React.FC<ShopifyDynamicFilterEngineProp
                       </span>
                       <span className="text-[10px] text-rose-500/80">Customer names & decline codes</span>
                     </div>
-                    <span className="text-[10px] font-mono bg-rose-100 px-1.5 py-0.5 rounded text-rose-600 font-bold">
+                    <span className="text-[10px] tabular-nums bg-rose-100 px-1.5 py-0.5 rounded text-rose-600 font-bold">
                       .xlsx
                     </span>
                   </button>
@@ -844,7 +844,7 @@ export const ShopifyDynamicFilterEngine: React.FC<ShopifyDynamicFilterEngineProp
 
                 {/* Sort By Section */}
                 <div className="mb-3 px-1">
-                  <label className="text-[10px] font-semibold uppercase text-[#334155] font-black block mb-1">
+                  <label className="text-[10px] font-semibold uppercase text-[#334155] font-semibold block mb-1">
                     Sort table order:
                   </label>
                   <div className="flex items-center gap-1.5">
@@ -883,7 +883,7 @@ export const ShopifyDynamicFilterEngine: React.FC<ShopifyDynamicFilterEngineProp
 
                 {/* Columns List with Eye Toggle */}
                 <div className="border-t border-[#eef0f6] pt-2 space-y-1 max-h-60 overflow-y-auto">
-                  <span className="text-[10px] font-semibold uppercase text-[#334155] font-black px-1 block mb-1">
+                  <span className="text-[10px] font-semibold uppercase text-[#334155] font-semibold px-1 block mb-1">
                     Visible Columns (Click to Toggle):
                   </span>
                   {Object.entries(dynamicFilter.visibleColumns).map(([colKey, isVisible]) => (
@@ -991,7 +991,7 @@ export const ShopifyDynamicFilterEngine: React.FC<ShopifyDynamicFilterEngineProp
             >
               {/* Header */}
               <div className="flex items-center justify-between px-3.5 py-2.5 bg-[#f8fafc] border-b border-[#eef0f6]">
-                <span className="text-[11px] font-black uppercase tracking-wider text-[#0f172a] flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#0f172a] flex items-center gap-1.5">
                   <Filter className="h-3 w-3 text-[#7c3aed]" />
                   <span>Choose Filter Parameters (Hover to reveal values)</span>
                 </span>
@@ -1007,7 +1007,7 @@ export const ShopifyDynamicFilterEngine: React.FC<ShopifyDynamicFilterEngineProp
               <div className="flex divide-x divide-[#eef0f6] min-h-[300px]">
                 {/* Column 1: Parameters List (Level 1) */}
                 <div className="w-[210px] shrink-0 p-2 bg-[#f8fafc] space-y-0.5">
-                  <span className="block px-2 pb-1 text-[10px] font-black uppercase tracking-wider text-[#334155]">
+                  <span className="block px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#334155]">
                     Categories:
                   </span>
                   {filterParameters.map(param => {
@@ -1314,7 +1314,7 @@ export const ShopifyDynamicFilterEngine: React.FC<ShopifyDynamicFilterEngineProp
       {/* 3. ACTIVE FILTER CHIPS ROW (Unlimited parameters rendered as removable pills) */}
       {activeFilterChips.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
-          <span className="text-[10px] font-black uppercase tracking-wider text-[#334155] mr-1">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#334155] mr-1">
             Active Parameters ({activeFilterChips.length}):
           </span>
 

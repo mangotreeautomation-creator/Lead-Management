@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, text, timestamp, boolean, bigint, index, jsonb } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, timestamp, boolean, bigint, index } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { tenants } from './tenants';
 
@@ -10,7 +10,6 @@ export const companies = pgTable('companies', {
   taxId: varchar('tax_id', { length: 50 }),
   currency: varchar('currency', { length: 10 }).notNull().default('INR'),
   status: varchar('status', { length: 20 }).notNull().default('ACTIVE'), // ACTIVE, SUSPENDED
-  metadata: jsonb('metadata').default({}),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -32,8 +31,6 @@ export const categories = pgTable('categories', {
   name: varchar('name', { length: 150 }).notNull(),
   icon: varchar('icon', { length: 50 }),
   description: text('description'),
-  status: varchar('status', { length: 20 }).notNull().default('ACTIVE'),
-  metadata: jsonb('metadata').default({}),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

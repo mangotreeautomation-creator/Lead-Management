@@ -13,7 +13,7 @@ export interface MiniBarDetail {
 interface MiniBarChartProps {
   bars?: number[];
   details?: MiniBarDetail[];
-  variant: 'green' | 'orange' | 'purple';
+  variant: 'green' | 'orange' | 'purple' | 'rose';
 }
 
 export const MiniBarChart: React.FC<MiniBarChartProps> = ({
@@ -25,15 +25,18 @@ export const MiniBarChart: React.FC<MiniBarChartProps> = ({
 
   const isGreen = variant === 'green';
   const isOrange = variant === 'orange';
+  const isRose = variant === 'rose';
 
   // Solid saturated top cap color matching reference screenshot
-  const capColor = isGreen ? '#10b981' : isOrange ? '#f59e0b' : '#7c3aed';
+  const capColor = isGreen ? '#10b981' : isOrange ? '#f59e0b' : isRose ? '#f43f5e' : '#7c3aed';
 
   // Soft atmospheric glow around the substantial bars
   const shadowGlow = isGreen
     ? '0 4px 12px rgba(16, 185, 129, 0.28)'
     : isOrange
     ? '0 4px 12px rgba(245, 158, 11, 0.28)'
+    : isRose
+    ? '0 4px 12px rgba(244, 63, 94, 0.28)'
     : '0 4px 12px rgba(124, 58, 237, 0.28)';
 
   // Multi-stop vertical gradient: starts strong at top, softly fades into translucent near baseline
@@ -41,6 +44,8 @@ export const MiniBarChart: React.FC<MiniBarChartProps> = ({
     ? 'linear-gradient(180deg, rgba(16, 185, 129, 0.85) 0%, rgba(16, 185, 129, 0.35) 50%, rgba(16, 185, 129, 0.08) 100%)'
     : isOrange
     ? 'linear-gradient(180deg, rgba(245, 158, 11, 0.85) 0%, rgba(245, 158, 11, 0.35) 50%, rgba(245, 158, 11, 0.08) 100%)'
+    : isRose
+    ? 'linear-gradient(180deg, rgba(244, 63, 94, 0.85) 0%, rgba(244, 63, 94, 0.35) 50%, rgba(244, 63, 94, 0.08) 100%)'
     : 'linear-gradient(180deg, rgba(124, 58, 237, 0.85) 0%, rgba(124, 58, 237, 0.35) 50%, rgba(124, 58, 237, 0.08) 100%)';
 
   const defaultDetails: MiniBarDetail[] = bars.map((b, i) => ({
@@ -54,7 +59,7 @@ export const MiniBarChart: React.FC<MiniBarChartProps> = ({
   const activeDetails = details && details.length === bars.length ? details : defaultDetails;
 
   return (
-    <div className="relative flex items-end gap-[7px] h-[58px] select-none pl-1">
+    <div className="relative flex items-end gap-[7px] h-[66px] select-none pl-1">
       {bars.map((height, i) => {
         const item = activeDetails[i];
         const isHovered = hoveredIdx === i;
@@ -64,7 +69,7 @@ export const MiniBarChart: React.FC<MiniBarChartProps> = ({
             key={i}
             onMouseEnter={() => setHoveredIdx(i)}
             onMouseLeave={() => setHoveredIdx(null)}
-            className="w-[21px] rounded-t-[6px] relative flex flex-col justify-between overflow-visible transition-all duration-300 hover:scale-y-[1.05] cursor-pointer group"
+            className="w-[22px] rounded-t-[6px] relative flex flex-col justify-between overflow-visible transition-all duration-300 hover:scale-y-[1.05] cursor-pointer group"
             style={{
               height: `${Math.max(16, Math.min(100, height))}%`,
               background: backgroundGradient,

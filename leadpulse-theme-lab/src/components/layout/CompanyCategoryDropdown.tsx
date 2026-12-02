@@ -1,516 +1,428 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { CompanyCode, BusinessUnitCode } from '../../data/types';
+import { apiClient } from '../../lib/api';
+import { BusinessUnitCode, CompanyCode } from '../../data/types';
 import {
   Building2,
+  Check,
   ChevronDown,
   ChevronRight,
-  Globe,
-  Sparkles,
   Compass,
-  Hand,
-  Gem,
   Layers,
-  Check,
-  Zap,
-  Plus,
-  Settings2,
-  ExternalLink,
-  ShoppingBag,
-  BookOpen,
-  Headphones,
-  Briefcase
+  LogOut,
+  Sparkles,
 } from 'lucide-react';
-import { apiClient } from '../../lib/api';
-import { CreateCompanyModal } from '../modules/companies/CreateCompanyModal';
-import { CreateCategoryModal } from '../modules/companies/CreateCategoryModal';
-import { CompanyManagementModal } from '../modules/companies/CompanyManagementModal';
 
-interface CompanyCategoryDropdownProps {
-  onOpenWorkspaceHub?: () => void;
+interface CategoryMeta {
+  code: BusinessUnitCode;
+  label: string;
+  hasLive: boolean;
+  countHint: string;
 }
 
-export const CompanyCategoryDropdown: React.FC<CompanyCategoryDropdownProps> = ({ onOpenWorkspaceHub }) => {
+interface CompanyMeta {
+  code: CompanyCode;
+  name: string;
+  shortName: string;
+  isCombined?: boolean;
+  categories: CategoryMeta[];
+}
+
+const WORKSPACE_CATALOG: CompanyMeta[] = [
+  {
+    code: 'GLOBALINCH',
+    name: 'GlobalInch Technologies',
+    shortName: 'GlobalInch',
+    categories: [
+      { code: 'VASTU_REPORT', label: 'Vastu Wheel Report', hasLive: true, countHint: '268 Live' },
+      { code: 'PALMISTRY', label: 'Palmistry & AI', hasLive: false, countHint: '0' },
+    ],
+  },
+  {
+    code: 'VASTU_SHIKHAR',
+    name: 'Vastu Shikhar',
+    shortName: 'Vastu Shikhar',
+    categories: [
+      { code: 'ASTROLOGY', label: 'Astrology', hasLive: false, countHint: '0' },
+      { code: 'VASTU', label: 'Vastu Architecture', hasLive: false, countHint: '0' },
+      { code: 'CONSULTANCY', label: 'Consultancy', hasLive: false, countHint: '0' },
+    ],
+  },
+  {
+    code: 'MANGO_TREE',
+    name: 'Mango Tree Tech',
+    shortName: 'Mango Tree',
+    categories: [
+      { code: 'ASTROSHI', label: 'Astroshi Spiritual', hasLive: false, countHint: '0' },
+    ],
+  },
+  {
+    code: 'ALL',
+    name: 'All Companies Combined',
+    shortName: 'All Companies',
+    isCombined: true,
+    categories: [],
+  },
+];
+
+const SHORT_CATEGORY_LABELS: Record<string, string> = {
+  ALL: 'All Categories',
+  VASTU_REPORT: 'Vastu Wheel',
+  PALMISTRY: 'Palmistry',
+  ASTROLOGY: 'Astrology',
+  VASTU: 'Vastu',
+  CONSULTANCY: 'Consultancy',
+  ASTROSHI: 'Astroshi',
+};
+
+export const CompanyCategoryDropdown: React.FC<{ dark?: boolean }> = ({ dark = false }) => {
   const {
     selectedCompany,
     selectedVertical,
+    selectedCategories,
+    setWorkspaceSelection,
     enterCategoryWorkflow,
-    db
+    setAppStage,
   } = useApp();
 
-  const [isOpen, setIsOpen] = useState(false);
-  const [hoveredCompany, setHoveredCompany] = useState<string>(selectedCompany);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  // Live Companies and Categories from Backend
-  const [dbCompanies, setDbCompanies] = useState<any[]>([]);
-  const [categoriesMap, setCategoriesMap] = useState<Record<string, any[]>>({});
-  const [loading, setLoading] = useState(false);
-
-  // Modals
-  const [isCreateCompanyOpen, setIsCreateCompanyOpen] = useState(false);
-  const [isCreateCategoryOpen, setIsCreateCategoryOpen] = useState(false);
-  const [isManagementOpen, setIsManagementOpen] = useState(false);
-  const [targetCompanyForCategory, setTargetCompanyForCategory] = useState<{ id: string; name: string }>({ id: '', name: '' });
-
-  // Load companies from backend
-  const loadLiveCompanies = async () => {
-    try {
-      const res = await apiClient.getCompanies();
-      if (res.success && res.companies && res.companies.length > 0) {
-        setDbCompanies(res.companies);
-        // Load categories for each company
-        res.companies.forEach(async (c: any) => {
-          try {
-            const catRes = await apiClient.getCategories(c.id);
-            if (catRes.success) {
-              setCategoriesMap((prev) => ({ ...prev, [c.code]: catRes.categories || [] }));
-            }
-          } catch {
-            // ignore
-          }
-        });
-      }
-    } catch {
-      // Fallback
-    }
-  };
+  const [open, setOpen] = useState(false);
+  const [hoveredCompany, setHoveredCompany] = useState<CompanyCode>(selectedCompany);
+  const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    loadLiveCompanies();
-  }, []);
+    setHoveredCompany(selectedCompany);
+  }, [selectedCompany, open]);
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
+    const onOutside = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
       }
     };
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isOpen]);
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
 
-  useEffect(() => {
-    if (isOpen) {
-      setHoveredCompany(selectedCompany);
-    }
-  }, [isOpen, selectedCompany]);
+  apiClient.setWorkspaceScope(selectedCompany, selectedVertical, selectedCategories);
+  const hasLiveTelemetry = apiClient.isWorkspaceActiveWithData();
 
-  // Build unified companies list merging backend records and defaults
-  const companiesList = React.useMemo(() => {
-    const list: any[] = [];
+  const activeCompanyMeta =
+    WORKSPACE_CATALOG.find((c) => c.code === selectedCompany) || WORKSPACE_CATALOG[0];
+  const inspectedCompanyMeta =
+    WORKSPACE_CATALOG.find((c) => c.code === hoveredCompany) || activeCompanyMeta;
 
-    // All Companies Combined option
-    list.push({
-      code: 'ALL',
-      id: 'ALL',
-      name: 'All Companies Combined',
-      sub: 'Unified Cross-Entity Revenue & Telemetry',
-      icon: Zap,
-      color: 'text-purple-600 bg-purple-50 border-purple-200',
-      badge: 'ENTERPRISE UNIFIED',
-      leadCount: db.leads.length || 961,
-      categories: [
-        {
-          id: 'ALL',
-          title: 'All Active Funnels & Products',
-          desc: 'Combined telemetry across all operating companies',
-          icon: Zap,
-          leadCount: db.leads.length || 961
-        }
-      ]
-    });
-
-    if (dbCompanies.length > 0) {
-      dbCompanies.forEach((c) => {
-        const cats = categoriesMap[c.code] || [];
-        const leadCountForCompany = db.leads.filter((l) => l.company === c.code).length;
-
-        list.push({
-          code: c.code,
-          id: c.id,
-          name: c.metadata?.displayName || c.name,
-          sub: c.name,
-          icon: Building2,
-          color: c.code === 'GLOBALINCH' ? 'text-blue-600 bg-blue-50 border-blue-200' : 'text-purple-600 bg-purple-50 border-purple-200',
-          badge: c.status || 'ACTIVE',
-          leadCount: leadCountForCompany,
-          categories: [
-            {
-              id: 'ALL',
-              title: `All ${c.metadata?.displayName || c.name} Data`,
-              desc: `Full telemetry and payments under ${c.name}`,
-              icon: Globe,
-              leadCount: leadCountForCompany,
-            },
-            ...cats.map((cat: any) => ({
-              id: cat.code,
-              title: cat.name,
-              desc: cat.description || `Category: ${cat.name}`,
-              icon: getCategoryIcon(cat.metadata?.categoryType || cat.name),
-              leadCount: db.leads.filter((l) => l.company === c.code && (l.businessUnit === cat.code || l.businessUnit?.toLowerCase() === cat.code.toLowerCase())).length,
-            })),
-          ],
-        });
-      });
-    } else {
-      // Offline fallback
-      list.push(
-        {
-          code: 'GLOBALINCH',
-          id: '5f1f3923-3385-405d-9c86-96f390a7e6f2',
-          name: 'GlobalInch',
-          sub: 'Digital Floorplans & VastuWheel',
-          icon: Globe,
-          color: 'text-blue-600 bg-blue-50 border-blue-200',
-          badge: 'PRODUCTION LIVE',
-          leadCount: 961,
-          categories: [
-            {
-              id: 'ALL',
-              title: 'All GlobalInch Data',
-              desc: 'Automated digital reports & AI telephony',
-              icon: Globe,
-              leadCount: 961
-            },
-            {
-              id: 'VASTU_REPORT',
-              title: 'Vastu Wheel Automated Report',
-              desc: 'Instant 16-zone digital energy audit PDF via Razorpay fb4',
-              icon: Compass,
-              leadCount: 961
-            },
-            {
-              id: 'PALMISTRY',
-              title: 'Palmistry Reports',
-              desc: 'Instant palm line analysis & landmark proofs',
-              icon: Hand,
-              leadCount: 0
-            }
-          ]
-        },
-        {
-          code: 'VASTU_SHIKHAR',
-          id: '110f384d-c78c-4511-948d-89717ee11c68',
-          name: 'Vastu Shikhar',
-          sub: 'Architectural Consultations',
-          icon: Building2,
-          color: 'text-amber-600 bg-amber-50 border-amber-200',
-          badge: 'ACTIVE ENTITY',
-          leadCount: 0,
-          categories: [
-            {
-              id: 'ALL',
-              title: 'All Vastu Shikhar Data',
-              desc: 'Architectural audits, high-ticket consulting & site visits',
-              icon: Building2,
-              leadCount: 0
-            },
-            {
-              id: 'CONSULTANCY',
-              title: 'High-Ticket Vastu Audit',
-              desc: 'Personalized architectural consultation',
-              icon: Sparkles,
-              leadCount: 0
-            }
-          ]
-        },
-        {
-          code: 'MANGO_TREE',
-          id: 'a02e239a-fd97-4c39-8c11-a54f2324f0ee',
-          name: 'Mango Tree',
-          sub: 'Live Masterclasses & EdTech',
-          icon: Gem,
-          color: 'text-emerald-600 bg-emerald-50 border-emerald-200',
-          badge: 'ACTIVE ENTITY',
-          leadCount: 0,
-          categories: [
-            {
-              id: 'ALL',
-              title: 'All Mango Tree Data',
-              desc: 'Live Zoom sessions, recordings & student communities',
-              icon: Gem,
-              leadCount: 0
-            },
-            {
-              id: 'VASTU_WEBINAR',
-              title: 'Vastu Mastery Webinar',
-              desc: '3-Day Live Workshop funnel',
-              icon: Zap,
-              leadCount: 0
-            }
-          ]
-        }
-      );
-    }
-
-    return list;
-  }, [dbCompanies, categoriesMap, db.leads]);
-
-  function getCategoryIcon(type: string) {
-    const lower = (type || '').toLowerCase();
-    if (lower.includes('vastu') || lower.includes('space')) return Compass;
-    if (lower.includes('astrology') || lower.includes('horo')) return Sparkles;
-    if (lower.includes('palm')) return Hand;
-    if (lower.includes('course') || lower.includes('webinar')) return BookOpen;
-    if (lower.includes('consult')) return Headphones;
-    if (lower.includes('product') || lower.includes('shop')) return ShoppingBag;
-    return Layers;
+  // Compact trigger text: "GlobalInch · Vastu Wheel" or "GlobalInch · 2 Selected"
+  const compShort = activeCompanyMeta.shortName;
+  let catShort = 'All Categories';
+  if (selectedCompany === 'ALL') {
+    catShort = 'Combined';
+  } else if (selectedCategories.length === 1) {
+    catShort = SHORT_CATEGORY_LABELS[selectedCategories[0]] || selectedCategories[0];
+  } else if (selectedCategories.length > 1) {
+    catShort =
+      selectedCategories.length === activeCompanyMeta.categories.length
+        ? 'All Categories'
+        : `${selectedCategories.length} Selected`;
+  } else if (selectedVertical !== 'ALL') {
+    catShort = SHORT_CATEGORY_LABELS[selectedVertical] || selectedVertical;
   }
 
-  const currentCompanyObj = companiesList.find(c => c.code === selectedCompany) || companiesList[0];
-  const currentHoveredObj = companiesList.find(c => c.code === hoveredCompany) || currentCompanyObj;
+  const handleToggleCategory = (compCode: CompanyCode, catCode: BusinessUnitCode) => {
+    const compMeta = WORKSPACE_CATALOG.find((c) => c.code === compCode);
+    if (!compMeta) return;
 
-  const currentCategoryObj = currentCompanyObj?.categories.find(
-    (cat: any) => cat.id === selectedVertical
-  ) || currentCompanyObj?.categories[0];
+    // Switching to another company starts with that category ticked
+    if (selectedCompany !== compCode) {
+      setWorkspaceSelection(compCode, [catCode]);
+      return;
+    }
 
-  const handleSelectCategory = (companyCode: CompanyCode, categoryId: 'ALL' | BusinessUnitCode) => {
-    enterCategoryWorkflow(companyCode, categoryId);
-    setIsOpen(false);
+    const exists = selectedCategories.includes(catCode);
+    let next: BusinessUnitCode[];
+    if (exists) {
+      next = selectedCategories.filter((c) => c !== catCode);
+      // Keep at least 1 category checked (or fall back to ALL if user unchecks last)
+      if (next.length === 0) {
+        next = [catCode];
+      }
+    } else {
+      next = [...selectedCategories, catCode];
+    }
+    setWorkspaceSelection(compCode, next);
   };
 
-  const handleOpenAddCategory = (company: any) => {
-    setTargetCompanyForCategory({
-      id: company.id || '',
-      name: company.name || company.code,
-    });
-    setIsCreateCategoryOpen(true);
-    setIsOpen(false);
+  const handleSelectAllForCompany = (compCode: CompanyCode) => {
+    const compMeta = WORKSPACE_CATALOG.find((c) => c.code === compCode);
+    if (!compMeta) return;
+    if (compCode === 'ALL') {
+      setWorkspaceSelection('ALL', []);
+      setOpen(false);
+      return;
+    }
+    const allCodes = compMeta.categories.map((c) => c.code);
+    setWorkspaceSelection(compCode, allCodes);
   };
+
+  const isAllInInspectedSelected =
+    inspectedCompanyMeta.code === 'ALL'
+      ? selectedCompany === 'ALL'
+      : selectedCompany === inspectedCompanyMeta.code &&
+        inspectedCompanyMeta.categories.length > 0 &&
+        inspectedCompanyMeta.categories.every((c) => selectedCategories.includes(c.code));
 
   return (
-    <div className="relative inline-block text-left" ref={containerRef}>
-      {/* Trigger Capsule Button */}
+    <div className="relative" ref={ref}>
+      {/* Compact Trigger Pill */}
       <button
         type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-2 rounded-2xl border border-[#e2e8f0] bg-white px-3.5 py-2 shadow-xs transition-all hover:border-purple-300 hover:shadow-sm focus:outline-none"
+        onClick={() => setOpen((o) => !o)}
+        className={`h-[36px] flex items-center gap-2 px-3 rounded-xl border transition-all select-none cursor-pointer ${
+          dark
+            ? 'bg-white/[0.10] border-white/20 hover:bg-white/[0.16] hover:border-violet-400/60 text-white'
+            : 'bg-white border-[#e2e8f0] hover:border-violet-300 shadow-xs text-[#0f172a]'
+        } ${open ? (dark ? 'ring-2 ring-violet-400/35 border-violet-400' : 'ring-2 ring-violet-200') : ''}`}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <div className="flex h-5 w-5 items-center justify-center rounded-lg bg-purple-50 text-[#7c3aed] shrink-0 border border-purple-200">
-            <Building2 className="w-3 h-3" />
-          </div>
-          <span className="text-xs font-bold text-[#0f172a] truncate max-w-[130px]">
-            {currentCompanyObj.name}
-          </span>
-        </div>
-
-        <span className="text-[#cbd5e1] font-light">/</span>
-
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-xs font-semibold text-[#64748b] truncate max-w-[120px]">
-            {currentCategoryObj ? currentCategoryObj.title : 'All Funnels'}
-          </span>
-        </div>
-
+        <span
+          className={`w-2 h-2 rounded-full shrink-0 ${
+            hasLiveTelemetry ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'
+          }`}
+        />
+        <Compass className={`w-3.5 h-3.5 shrink-0 ${dark ? 'text-violet-300' : 'text-[#6d28d9]'}`} />
+        <span className={`text-xs font-semibold whitespace-nowrap ${dark ? 'text-white' : 'text-[#0f172a]'}`}>
+          {compShort} · <span className={dark ? 'text-violet-200' : 'text-[#6d28d9]'}>{catShort}</span>
+        </span>
         <ChevronDown
-          className={`h-3.5 w-3.5 text-[#94a3b8] transition-transform duration-200 shrink-0 ml-0.5 ${isOpen ? 'rotate-180 text-[#7c3aed]' : ''
-            }`}
+          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+            dark ? 'text-slate-300' : 'text-slate-400'
+          } ${open ? 'rotate-180' : ''}`}
         />
       </button>
 
-      {/* Cascading Double-Pane Dropdown Menu */}
-      {isOpen && (
-        <div className="absolute left-0 top-full z-50 mt-2.5 w-[660px] rounded-3xl border border-[#e2e8f0] bg-white shadow-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden">
-          {/* Header Bar with Management Link */}
-          <div className="px-4 py-2.5 bg-slate-50/80 border-b border-[#e2e8f0] flex items-center justify-between text-xs">
-            <span className="text-[11px] font-black uppercase tracking-wider text-[#64748b]">
-              Switch Operating Entity &amp; Vertical
-            </span>
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => {
-                  setIsOpen(false);
-                  setIsManagementOpen(true);
-                }}
-                className="text-[11px] font-bold text-[#7c3aed] hover:underline flex items-center gap-1"
-              >
-                <Settings2 className="w-3.5 h-3.5" />
-                <span>Manage All Companies</span>
-              </button>
+      {/* Rich Two-Column Interactive Multi-Select Popover */}
+      {open && (
+        <div className="absolute left-0 top-11 z-50 w-[500px] max-w-[94vw] rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 text-[#0f172a]">
+          {/* Popover Header */}
+          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Layers className="w-3.5 h-3.5 text-[#6d28d9]" />
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#334155]">
+                Workspace &amp; Category Filter
+              </span>
             </div>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                hasLiveTelemetry
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-slate-100 text-[#64748b] border-slate-200'
+              }`}
+            >
+              {hasLiveTelemetry ? 'LIVE DATA ACTIVE' : '0 RECORDS'}
+            </span>
           </div>
 
-          <div className="flex divide-x divide-[#f1f5f9]">
-            {/* Column 1: Operating Companies */}
-            <div className="w-[300px] p-3 bg-[#f8fafc]/50 flex flex-col justify-between">
-              <div>
-                <span className="block px-2 pb-2 text-[10px] font-bold uppercase tracking-wider text-[#94a3b8]">
-                  Select Company ({companiesList.length})
-                </span>
-
-                <div className="space-y-1 max-h-[300px] overflow-y-auto">
-                  {companiesList.map((comp) => {
-                    const isHovered = hoveredCompany === comp.code;
-                    const isSelected = selectedCompany === comp.code;
-                    const Icon = comp.icon;
-
-                    return (
-                      <div
-                        key={comp.code}
-                        onMouseEnter={() => setHoveredCompany(comp.code)}
-                        onClick={() => {
-                          setHoveredCompany(comp.code);
-                          if (comp.code === 'ALL') {
-                            handleSelectCategory('ALL', 'ALL');
-                          }
-                        }}
-                        className={`flex items-center justify-between rounded-xl px-2.5 py-2 cursor-pointer transition-all ${isHovered
-                          ? 'bg-[#ede9fe] text-[#7c3aed] font-bold shadow-xs'
-                          : 'text-[#475569] hover:bg-slate-100'
-                          }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className={`flex h-7 w-7 items-center justify-center rounded-lg border shrink-0 ${comp.color}`}>
-                            <Icon className="w-3.5 h-3.5" />
-                          </div>
-                          <div className="truncate">
-                            <div className="text-xs font-bold leading-tight">{comp.name}</div>
-                            <div className="text-[10px] text-[#94a3b8] truncate">{comp.sub}</div>
-                          </div>
-                        </div>
-
-                        {isSelected ? (
-                          <Check className="w-3.5 h-3.5 text-[#7c3aed] shrink-0" />
-                        ) : (
-                          <ChevronRight className="w-3.5 h-3.5 text-[#94a3b8] shrink-0" />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+          {/* Two-Column Body: Companies Left | Multi-Select Categories Right */}
+          <div className="grid grid-cols-12 min-h-[245px]">
+            {/* LEFT 5 COLS: COMPANIES */}
+            <div className="col-span-5 border-r border-slate-100 bg-slate-50/50 p-2 space-y-1">
+              <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#64748b]">
+                Companies ({WORKSPACE_CATALOG.length - 1})
               </div>
+              {WORKSPACE_CATALOG.map((comp) => {
+                const isInspected = hoveredCompany === comp.code;
+                const isSelected = selectedCompany === comp.code;
+                const anyLive = comp.isCombined || comp.categories.some((c) => c.hasLive);
 
-              {/* Add Another Company Button */}
-              <div className="pt-3 mt-2 border-t border-[#e2e8f0]">
+                return (
+                  <button
+                    key={comp.code}
+                    type="button"
+                    onMouseEnter={() => setHoveredCompany(comp.code)}
+                    onClick={() => {
+                      setHoveredCompany(comp.code);
+                      if (comp.isCombined) {
+                        handleSelectAllForCompany('ALL');
+                      } else if (selectedCompany !== comp.code) {
+                        const defaultCat = comp.categories[0]?.code;
+                        if (defaultCat) setWorkspaceSelection(comp.code, [defaultCat]);
+                      }
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition-all ${
+                      isInspected
+                        ? 'bg-[#ede9fe] text-[#5b21b6] font-bold'
+                        : isSelected
+                        ? 'bg-white border border-violet-200 text-[#0f172a] font-semibold'
+                        : 'text-[#334155] hover:bg-white font-semibold'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          anyLive ? 'bg-emerald-500' : 'bg-slate-300'
+                        }`}
+                      />
+                      <span className="truncate">{comp.shortName}</span>
+                    </div>
+                    <ChevronRight
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        isInspected ? 'text-[#6d28d9]' : 'text-slate-300'
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* RIGHT 7 COLS: CATEGORIES WITH CHECKBOXES / TICKMARKS */}
+            <div className="col-span-7 p-3 flex flex-col justify-between bg-white">
+              {inspectedCompanyMeta.isCombined ? (
+                <div className="space-y-3">
+                  <div className="text-xs font-bold text-[#0f172a]">
+                    Unified Cross-Company Hub
+                  </div>
+                  <p className="text-[11.5px] text-[#64748b] leading-relaxed">
+                    Consolidates telemetry across all connected companies &amp; categories into one Master Dashboard.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectAllForCompany('ALL')}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-xs font-bold transition-colors ${
+                      selectedCompany === 'ALL'
+                        ? 'bg-[#ede9fe] border-[#7c3aed] text-[#5b21b6]'
+                        : 'bg-slate-50 border-slate-200 text-[#0f172a] hover:border-violet-300'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Sparkles className="w-3.5 h-3.5 text-[#6d28d9]" />
+                      View All Companies Combined
+                    </span>
+                    {selectedCompany === 'ALL' && <Check className="w-4 h-4 text-[#6d28d9]" />}
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                    <span className="text-[11px] font-bold text-[#0f172a] truncate">
+                      {inspectedCompanyMeta.shortName} Categories
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectAllForCompany(inspectedCompanyMeta.code)}
+                      className={`text-[10.5px] font-bold px-2 py-0.5 rounded-md border transition-colors ${
+                        isAllInInspectedSelected
+                          ? 'bg-[#6d28d9] text-white border-[#6d28d9]'
+                          : 'bg-violet-50 text-[#6d28d9] border-violet-200 hover:bg-violet-100'
+                      }`}
+                    >
+                      {isAllInInspectedSelected ? '✓ Combined Active' : 'Select All Combined'}
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5 pt-1">
+                    {inspectedCompanyMeta.categories.map((cat) => {
+                      const isChecked =
+                        selectedCompany === inspectedCompanyMeta.code &&
+                        selectedCategories.includes(cat.code);
+
+                      return (
+                        <button
+                          key={cat.code}
+                          type="button"
+                          onClick={() => handleToggleCategory(inspectedCompanyMeta.code, cat.code)}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition-all ${
+                            isChecked
+                              ? 'bg-[#f5f3ff] border-[#7c3aed]/60 text-[#0f172a]'
+                              : 'bg-white border-slate-200 text-[#334155] hover:bg-slate-50 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {/* Multi-select Checkbox */}
+                            <span
+                              className={`w-4 h-4 rounded flex items-center justify-center border transition-colors shrink-0 ${
+                                isChecked
+                                  ? 'bg-[#6d28d9] border-[#6d28d9] text-white'
+                                  : 'bg-white border-slate-300'
+                              }`}
+                            >
+                              {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
+                            </span>
+                            <span className="text-xs font-semibold truncate">{cat.label}</span>
+                          </div>
+
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                              cat.hasLive
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-slate-100 text-[#64748b]'
+                            }`}
+                          >
+                            {cat.countHint}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-2.5 mt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-[#64748b] truncate">
+                  Tick multiple categories to combine
+                </span>
                 <button
-                  onClick={() => {
-                    setIsOpen(false);
-                    if (onOpenWorkspaceHub) {
-                      onOpenWorkspaceHub();
-                    } else {
-                      setIsCreateCompanyOpen(true);
-                    }
-                  }}
-                  className="w-full py-2 px-3 rounded-xl border border-dashed border-purple-300 text-[#7c3aed] hover:bg-purple-50 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="px-3 py-1 rounded-lg bg-[#0f172a] hover:bg-slate-800 text-white font-bold text-[11px] shrink-0"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>+ Add Another Company / Open Hub</span>
+                  Apply
                 </button>
               </div>
             </div>
+          </div>
 
-            {/* Column 2: Categories of Hovered Company */}
-            <div className="flex-1 p-3 bg-white flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between px-2 pb-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#94a3b8] truncate">
-                    {currentHoveredObj.name} • Available Funnels
-                  </span>
-                  {currentHoveredObj.code !== 'ALL' && (
-                    <button
-                      onClick={() => handleOpenAddCategory(currentHoveredObj)}
-                      className="text-[10.5px] font-bold text-[#7c3aed] hover:underline flex items-center gap-1 shrink-0"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Add Category</span>
-                    </button>
-                  )}
-                </div>
+          {/* Popover Footer Actions */}
+          <div className="px-4 py-2 bg-slate-50 border-t border-slate-200/80 flex items-center justify-between gap-2 text-[11px]">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setAppStage('COMPANY_SELECT');
+              }}
+              className="inline-flex items-center gap-1.5 font-semibold text-[#475569] hover:text-[#6d28d9]"
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              Full Company Portal
+            </button>
 
-                <div className="space-y-1.5 max-h-[300px] overflow-y-auto">
-                  {currentHoveredObj.categories.map((cat: any) => {
-                    const CatIcon = cat.icon || Layers;
-                    const isCatSelected = selectedCompany === currentHoveredObj.code && selectedVertical === cat.id;
-
-                    return (
-                      <div
-                        key={cat.id}
-                        onClick={() => handleSelectCategory(currentHoveredObj.code as any, cat.id)}
-                        className={`flex items-start gap-2.5 rounded-xl p-2.5 cursor-pointer transition-all border ${isCatSelected
-                          ? 'border-[#7c3aed] bg-purple-50/60 shadow-xs'
-                          : 'border-transparent hover:border-[#e2e8f0] hover:bg-slate-50'
-                          }`}
-                      >
-                        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#ede9fe] text-[#7c3aed] shrink-0 mt-0.5">
-                          <CatIcon className="w-3.5 h-3.5" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-[#111827]">{cat.title}</span>
-                            {cat.leadCount > 0 && (
-                              <span className="text-[10px] font-bold bg-[#ede9fe] text-[#7c3aed] px-2 py-0.5 rounded-full">
-                                {cat.leadCount} Leads
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[10.5px] text-[#64748b] mt-0.5 leading-snug line-clamp-2">
-                            {cat.desc}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Category Footer Action */}
-              {currentHoveredObj.code !== 'ALL' && (
-                <div className="pt-2 mt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-[#64748b]">
-                  <span>{currentHoveredObj.categories.length} Business Tracks</span>
-                  <button
-                    onClick={() => handleOpenAddCategory(currentHoveredObj)}
-                    className="text-[#7c3aed] font-bold hover:underline"
-                  >
-                    + New Category
-                  </button>
-                </div>
+            <div className="flex items-center gap-3">
+              {!hasLiveTelemetry && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    enterCategoryWorkflow('GLOBALINCH', 'VASTU_REPORT');
+                  }}
+                  className="font-bold text-emerald-700 hover:underline"
+                >
+                  Reset to GlobalInch Live
+                </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setAppStage('LOGIN');
+                }}
+                className="inline-flex items-center gap-1 font-semibold text-rose-600 hover:text-rose-700"
+              >
+                <LogOut className="w-3 h-3" />
+                Sign Out
+              </button>
             </div>
           </div>
         </div>
       )}
-
-      {/* Company Creation Modal */}
-      <CreateCompanyModal
-        isOpen={isCreateCompanyOpen}
-        onClose={() => setIsCreateCompanyOpen(false)}
-        onCompanyCreated={async (newComp) => {
-          await loadLiveCompanies();
-          enterCategoryWorkflow(newComp.code, 'ALL');
-        }}
-      />
-
-      {/* Category Creation Modal */}
-      <CreateCategoryModal
-        isOpen={isCreateCategoryOpen}
-        onClose={() => setIsCreateCategoryOpen(false)}
-        companyId={targetCompanyForCategory.id}
-        companyName={targetCompanyForCategory.name}
-        onCategoryCreated={async () => {
-          await loadLiveCompanies();
-        }}
-      />
-
-      {/* Company Management Master Modal */}
-      <CompanyManagementModal
-        isOpen={isManagementOpen}
-        onClose={() => setIsManagementOpen(false)}
-        onOpenCreateCompany={() => setIsCreateCompanyOpen(true)}
-        onOpenCreateCategory={(cId, cName) => {
-          setTargetCompanyForCategory({ id: cId, name: cName });
-          setIsCreateCategoryOpen(true);
-        }}
-        onCompanySwitched={(compCode) => {
-          enterCategoryWorkflow(compCode as any, 'ALL');
-        }}
-        activeCompanyCode={selectedCompany}
-      />
     </div>
   );
 };

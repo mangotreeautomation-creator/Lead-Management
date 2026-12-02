@@ -1,232 +1,597 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
-import { useApp } from '../../../context/AppContext';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
-import { Button } from '../../ui/Button';
-import { MetricCard } from '../../ui/MetricCard';
-import { formatCurrency, formatNumber, formatDate } from '../../../utils/formatters';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useApp, resolveActiveDateRange } from '../../../context/AppContext';
+import { themeLabApi } from '../../../lib/api';
 import { exportToXLSX } from '../../../utils/exportUtils';
+import { MiniBarChart, MiniBarDetail } from '../../dashboard/MiniBarChart';
+import { MetaPerformanceTrendCard } from './MetaPerformanceTrendCard';
+import { MetaAdFunnelCard } from './MetaAdFunnelCard';
+import { MetaPlacementVideoGrid } from './MetaPlacementVideoGrid';
 import {
   TrendingUp,
-  DollarSign,
-  Users,
-  Layers,
   Download,
   Search,
-  ExternalLink,
+  RefreshCw,
+  Film,
+  Layers,
   Target,
-  Sparkles
+  MousePointerClick,
+  IndianRupee,
+  Users,
+  Video,
 } from 'lucide-react';
 
+function buildWeeklyDetails(
+  series: any[],
+  field: string,
+  formatter: (sum: number) => string,
+): MiniBarDetail[] {
+  if (!series.length) {
+    return [
+      { period: 'Wk 1', value: formatter(0), height: 25 },
+      { period: 'Wk 2', value: formatter(0), height: 25 },
+      { period: 'Wk 3', value: formatter(0), height: 25 },
+      { period: 'Wk 4', value: formatter(0), height: 25 },
+    ];
+  }
+  const buckets = [0, 0, 0, 0];
+  const chunkSize = Math.max(1, Math.ceil(series.length / 4));
+  series.forEach((pt, idx) => {
+    const bIdx = Math.min(3, Math.floor(idx / chunkSize));
+    buckets[bIdx] += Number(pt?.[field] || 0);
+  });
+  const maxB = Math.max(1, ...buckets);
+  return buckets.map((val, i) => ({
+    period: `Wk ${i + 1}`,
+    value: formatter(val),
+    height: Math.max(16, Math.round((val / maxB) * 95)),
+  }));
+}
+
+function getRoasStyle(roas: number) {
+  if (roas >= 1.4) {
+    return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  }
+  if (roas >= 1.0) {
+    return 'bg-violet-50 text-[#6d28d9] border-violet-200';
+  }
+  if (roas >= 0.7) {
+    return 'bg-amber-50 text-amber-800 border-amber-200';
+  }
+  return 'bg-rose-50 text-rose-700 border-rose-200';
+}
+
 export const MarketingView: React.FC = () => {
-  const {
-    db,
-    selectedVertical,
-    globalSearch
-  } = useApp();
-
+  const { globalSearch, dateRange, customDateRange } = useApp();
+  const [viewTab, setViewTab] = useState<'campaigns' | 'ads' | 'daily'>('campaigns');
+  const [tierFilter, setTierFilter] = useState<'ALL' | 'WINNERS' | 'WATCH' | 'BLEEDERS'>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
+  const [rawRows, setRawRows] = useState<any[]>([]);
+  const [analytics, setAnalytics] = useState<any>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const effectiveSearch = searchTerm || globalSearch;
+  const effectiveSearch = searchTerm || globalSearch || '';
 
-  // Filtered insights
-  const filteredInsights = useMemo(() => {
-    return db.metaDailyInsights.filter(m => {
-      if (selectedVertical !== 'ALL' && m.businessUnit !== selectedVertical) return false;
-      if (effectiveSearch) {
-        const query = effectiveSearch.toLowerCase();
-        return (
-          m.campaignName.toLowerCase().includes(query) ||
-          (m.metaCampaignId ? m.metaCampaignId.toLowerCase().includes(query) : false) ||
-          (m.businessUnit ? m.businessUnit.toLowerCase().includes(query) : false)
-        );
-      }
-      return true;
-    });
-  }, [db.metaDailyInsights, selectedVertical, effectiveSearch]);
+  const loadMeta = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
+      const [rawRes, aRes] = await Promise.all([
+        themeLabApi.getRawMetaInsights({ search: effectiveSearch || undefined }),
+        themeLabApi.getJourneyAnalytics({
+          excludeTests: true,
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+        }),
+      ]);
+      setRawRows(Array.isArray(rawRes?.data) ? rawRes.data : []);
+      setAnalytics(aRes || null);
+    } catch {
+      setRawRows([]);
+      setAnalytics(null);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [effectiveSearch, dateRange, customDateRange]);
 
-  // Aggregated Meta totals
-  const totalSpend = filteredInsights.reduce((sum, m) => sum + (m.spend || 0), 0);
-  const totalImpressions = filteredInsights.reduce((sum, m) => sum + (m.impressions || 0), 0);
-  const totalClicks = filteredInsights.reduce((sum, m) => sum + (m.clicks || 0), 0);
-  const totalLeads = filteredInsights.reduce((sum, m) => sum + (m.leads || 0), 0);
-  const totalPurchases = filteredInsights.reduce((sum, m) => sum + (m.purchases || 0), 0);
-  const totalPurchaseValue = filteredInsights.reduce((sum, m) => sum + (m.purchaseValue || 0), 0);
+  useEffect(() => {
+    loadMeta();
+  }, [loadMeta]);
 
-  const ctr = totalImpressions > 0 ? (totalClicks / totalImpressions) * 100 : 0;
-  const cpc = totalClicks > 0 ? totalSpend / totalClicks : 0;
-  const cpl = totalLeads > 0 ? totalSpend / totalLeads : 0;
-  const metaRoas = totalSpend > 0 ? totalPurchaseValue / totalSpend : 0;
+  const campaigns = useMemo(() => {
+    const q = effectiveSearch.toLowerCase().trim();
+    let list: any[] = Array.isArray(analytics?.campaigns) ? analytics.campaigns : [];
+    if (tierFilter === 'WINNERS') {
+      list = list.filter((c) => Number(c.roas || 0) >= 1.0);
+    } else if (tierFilter === 'WATCH') {
+      list = list.filter((c) => Number(c.roas || 0) >= 0.7 && Number(c.roas || 0) < 1.0);
+    } else if (tierFilter === 'BLEEDERS') {
+      list = list.filter((c) => Number(c.spend || 0) > 0 && Number(c.roas || 0) < 0.7);
+    }
+    if (!q) return list;
+    return list.filter(
+      (c) =>
+        (c.campaign_name || '').toLowerCase().includes(q) ||
+        (c.campaign_id || '').toLowerCase().includes(q),
+    );
+  }, [analytics, effectiveSearch, tierFilter]);
+
+  const topAds = useMemo(() => {
+    const q = effectiveSearch.toLowerCase().trim();
+    let list: any[] = Array.isArray(analytics?.topAds) ? analytics.topAds : [];
+    if (tierFilter === 'WINNERS') {
+      list = list.filter((a) => Number(a.roas || 0) >= 1.0);
+    } else if (tierFilter === 'WATCH') {
+      list = list.filter((a) => Number(a.roas || 0) >= 0.7 && Number(a.roas || 0) < 1.0);
+    } else if (tierFilter === 'BLEEDERS') {
+      list = list.filter((a) => Number(a.spend || 0) > 0 && Number(a.roas || 0) < 0.7);
+    }
+    if (!q) return list;
+    return list.filter(
+      (a) =>
+        (a.ad_name || '').toLowerCase().includes(q) ||
+        (a.campaign_name || '').toLowerCase().includes(q) ||
+        (a.ad_id || '').toLowerCase().includes(q),
+    );
+  }, [analytics, effectiveSearch, tierFilter]);
+
+  const kpis = analytics?.kpis || {};
+  const dailySeries: any[] = Array.isArray(analytics?.dailySeries) ? analytics.dailySeries : [];
+  const placements: any[] = Array.isArray(analytics?.placements) ? analytics.placements : [];
+
+  const totalSpend = Number(kpis.metaSpendInr || 0);
+  const totalImp = Number(kpis.metaImpressions || 0);
+  const totalClicks = Number(kpis.metaClicks || 0);
+  const attributedRev = Number(kpis.attributedRevenueInr || 0);
+  const directRoas = totalSpend > 0 ? attributedRev / totalSpend : Number(kpis.directMetaRoas || 0);
+  const ctr = totalImp > 0 ? ((totalClicks / totalImp) * 100).toFixed(2) : '0.00';
+  const cpc = totalClicks > 0 ? (totalSpend / totalClicks).toFixed(2) : '0.00';
+  const cpm = totalImp > 0 ? Math.round((totalSpend / totalImp) * 1000) : 0;
+
+  // Derived verified Meta Buyers from campaign sum
+  const allCampaigns: any[] = Array.isArray(analytics?.campaigns) ? analytics.campaigns : [];
+  const metaPaidBuyers = allCampaigns.reduce((acc, c) => acc + Number(c.captured || 0), 0);
+  const metaFailedLeads = allCampaigns.reduce((acc, c) => acc + Number(c.failed_only || 0), 0);
+  const metaCpa = metaPaidBuyers > 0 && totalSpend > 0 ? Math.round(totalSpend / metaPaidBuyers) : 0;
+
+  const spendBars = useMemo(
+    () => buildWeeklyDetails(dailySeries, 'spend', (s) => `₹${Math.round(s).toLocaleString('en-IN')}`),
+    [dailySeries],
+  );
+  const revBars = useMemo(
+    () =>
+      buildWeeklyDetails(
+        dailySeries,
+        'attributed_revenue',
+        (s) => `₹${Math.round(s).toLocaleString('en-IN')}`,
+      ),
+    [dailySeries],
+  );
+  const clickBars = useMemo(
+    () => buildWeeklyDetails(dailySeries, 'clicks', (s) => `${Math.round(s).toLocaleString('en-IN')} Clicks`),
+    [dailySeries],
+  );
+  const buyerBars = useMemo(
+    () => buildWeeklyDetails(dailySeries, 'meta_buyers', (s) => `${Math.round(s)} Buyers`),
+    [dailySeries],
+  );
 
   const handleExport = () => {
-    const rows = filteredInsights.map(m => ({
-      'Date': m.date || '2026-10-29',
-      'Meta Campaign ID': m.metaCampaignId || m.campaignId || '',
-      'Campaign Name': m.campaignName,
-      'Business Unit': m.businessUnit || '',
-      'Spend (INR)': m.spend || 0,
-      'Impressions': m.impressions || 0,
-      'Clicks': m.clicks || 0,
-      'Leads': m.leads || 0,
-      'Purchases': m.purchases || 0,
-      'Purchase Value (INR)': m.purchaseValue || 0,
-      'ROAS': (m.spend || 0) > 0 ? ((m.purchaseValue || 0) / (m.spend || 1)).toFixed(2) : '0'
-    }));
-    exportToXLSX(rows, 'Meta_Ads_Marketing_Performance');
+    if (viewTab === 'campaigns') {
+      exportToXLSX(campaigns, 'Meta_Campaigns_ROAS_Performance');
+    } else if (viewTab === 'ads') {
+      exportToXLSX(topAds, 'Meta_Ads_Creative_Leaderboard');
+    } else {
+      exportToXLSX(
+        rawRows.map((r) => ({
+          Date: r.date_start ? String(r.date_start).slice(0, 10) : '',
+          Campaign: r.campaign_name,
+          'Campaign ID': r.campaign_id,
+          'Ad Set': r.adset_name,
+          'Ad Set ID': r.adset_id,
+          Ad: r.ad_name,
+          'Ad ID': r.ad_id,
+          'Spend (INR)': Number(r.spend || 0),
+          Impressions: Number(r.impressions || 0),
+          Clicks: Number(r.clicks || 0),
+          CTR: Number(r.ctr || 0),
+          CPC: Number(r.cpc || 0),
+        })),
+        'Meta_November_Raw_Daily_Insights',
+      );
+    }
+  };
+
+  const handleSelectTier = (tier: 'ALL' | 'WINNERS' | 'WATCH' | 'BLEEDERS') => {
+    setTierFilter(tier);
+    setViewTab('campaigns');
   };
 
   return (
-    <div className="space-y-6 p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto animate-in fade-in duration-300">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-black tracking-tight text-[#0f172a] font-extrabold">
-              Marketing Performance & Meta Ads Intelligence
-            </h1>
-            <Badge variant="primary" size="sm">
-              META INSIGHTS API
-            </Badge>
+    <div className="space-y-6">
+      {/* Row 1: Signature 4 Meta Executive KPI Cards with MiniBarChart */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+        {/* KPI 1: Meta Ad Spend */}
+        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 p-5 flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#334155]">
+              <IndianRupee className="w-3.5 h-3.5 text-[#7c3aed]" />
+              <span>Total Meta Ad Spend</span>
+            </div>
+            <div className="mt-2 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b]">
+              ₹{Math.round(totalSpend).toLocaleString('en-IN')}
+            </div>
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-50 text-[#6d28d9] text-[11px] font-semibold">
+              <span>{allCampaigns.length} Campaigns · {rawRows.length} Rows</span>
+            </div>
           </div>
-          <p className="mt-1 text-xs text-[#334155] font-semibold">
-            Ingested campaign metrics, ad spend telemetry, cost per lead, and direct return on ad spend (ROAS).
-          </p>
+          <MiniBarChart variant="purple" details={spendBars} />
         </div>
 
-        <Button variant="outline" size="sm" onClick={handleExport} className="flex items-center gap-1.5">
-          <Download className="h-4 w-4" />
-          <span>Export Meta Data (XLSX)</span>
-        </Button>
+        {/* KPI 2: Direct Meta Revenue & ROAS */}
+        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 p-5 flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#334155]">
+              <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Meta Attributed Rev</span>
+            </div>
+            <div className="mt-2 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b]">
+              ₹{Math.round(attributedRev).toLocaleString('en-IN')}
+            </div>
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold tabular-nums">
+              <span>{directRoas.toFixed(2)}x Direct · {kpis.blendedRoas || 0}x Store</span>
+            </div>
+          </div>
+          <MiniBarChart variant="green" details={revBars} />
+        </div>
+
+        {/* KPI 3: Clicks, CTR & CPC */}
+        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 p-5 flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#334155]">
+              <MousePointerClick className="w-3.5 h-3.5 text-amber-600" />
+              <span>Meta Clicks &amp; Efficiency</span>
+            </div>
+            <div className="mt-2 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b]">
+              {totalClicks.toLocaleString('en-IN')}
+            </div>
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-semibold tabular-nums">
+              <span>{ctr}% CTR · ₹{cpc} CPC · ₹{cpm} CPM</span>
+            </div>
+          </div>
+          <MiniBarChart variant="orange" details={clickBars} />
+        </div>
+
+        {/* KPI 4: Verified Meta Buyers & CPA */}
+        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 p-5 flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#334155]">
+              <Users className="w-3.5 h-3.5 text-rose-600" />
+              <span>Meta Paid Buyers &amp; CPA</span>
+            </div>
+            <div className="mt-2 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b]">
+              {metaPaidBuyers} <span className="text-lg font-semibold text-[#334155]">Paid</span>
+            </div>
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[11px] font-semibold tabular-nums">
+              <span>₹{metaCpa.toLocaleString('en-IN')} CPA · {metaFailedLeads} Failed</span>
+            </div>
+          </div>
+          <MiniBarChart variant="rose" details={buyerBars} />
+        </div>
       </div>
 
-      {/* 6 KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-        <MetricCard
-          title="Meta Ad Spend"
-          value={formatCurrency(totalSpend)}
-          trend={{ value: 8.2, isPositive: false }}
-          icon={<DollarSign className="h-5 w-5 text-blue-600 dark:text-blue-400" />}
-          subtitle="Cumulative ad spend"
-        />
-        <MetricCard
-          title="Purchases Value"
-          value={formatCurrency(totalPurchaseValue)}
-          trend={{ value: 16.5, isPositive: true }}
-          icon={<TrendingUp className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />}
-          subtitle={`${totalPurchases} purchases tracked`}
-        />
-        <MetricCard
-          title="Blended ROAS"
-          value={`${metaRoas.toFixed(2)}x`}
-          trend={{ value: 12.0, isPositive: true }}
-          icon={<Sparkles className="h-5 w-5 text-amber-500" />}
-          subtitle="Value / Spend"
-        />
-        <MetricCard
-          title="Cost Per Lead (CPL)"
-          value={formatCurrency(cpl)}
-          trend={{ value: 5.4, isPositive: true }}
-          icon={<Target className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />}
-          subtitle={`${totalLeads} leads reported`}
-        />
-        <MetricCard
-          title="Cost Per Click (CPC)"
-          value={formatCurrency(cpc)}
-          icon={<Users className="h-5 w-5 text-slate-600 dark:text-[#475569]" />}
-          subtitle={`${totalClicks.toLocaleString()} link clicks`}
-        />
-        <MetricCard
-          title="Click-Through (CTR)"
-          value={`${ctr.toFixed(2)}%`}
-          icon={<Layers className="h-5 w-5 text-violet-600 dark:text-violet-400" />}
-          subtitle={`${totalImpressions.toLocaleString()} views`}
-        />
-      </div>
-
-      {/* Search Toolbar */}
-      <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3 ">
-        <div className="relative w-full sm:w-80">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#475569]" />
-          <input
-            type="text"
-            placeholder="Search campaign name or ID..."
-            value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder-slate-400 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+      {/* Row 2: Daily Meta Trend (8 cols) + Full Meta Ad Funnel (4 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-8">
+          <MetaPerformanceTrendCard dailySeries={dailySeries} />
+        </div>
+        <div className="lg:col-span-4">
+          <MetaAdFunnelCard
+            spend={totalSpend}
+            impressions={totalImp}
+            clicks={totalClicks}
+            linkClicks={Number(kpis.metaInlineLinkClicks || 0)}
+            landingPageViews={Number(kpis.metaLandingPageViews || 0)}
+            addToCarts={Number(kpis.metaAddToCarts || 0)}
+            pixelPurchases={Number(kpis.metaPixelPurchases || 0)}
+            verifiedBuyers={metaPaidBuyers}
           />
         </div>
       </div>
 
-      {/* Meta Daily Insights Table */}
-      <Card title="Meta Campaign Daily Breakdown" subtitle="Ingested telemetry from Meta Marketing Graph API">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs whitespace-nowrap min-w-[1000px]">
-            <thead className="border-b border-slate-200 bg-slate-50 text-[#334155] font-semibold ">
-              <tr>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold">Date</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold">Campaign Name</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold">Vertical</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">Spend</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">Clicks</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">Leads</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">Purchases</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">Purchase Value</th>
-                <th className="py-2 px-3.5 whitespace-nowrap font-semibold text-right">ROAS</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 ">
-              {filteredInsights.map(m => {
-                const spend = m.spend || 0;
-                const pValue = m.purchaseValue || 0;
-                const rowRoas = spend > 0 ? pValue / spend : 0;
-                return (
-                  <tr key={m.id} className="hover:bg-slate-50/80  transition-colors">
-                    <td className="py-2 px-3.5 whitespace-nowrap text-[#334155] font-semibold font-medium">
-                      {m.date || '2026-10-29'}
-                    </td>
+      {/* Row 3: Placement Intelligence + Video Hook Retention & ROAS Tiers */}
+      <MetaPlacementVideoGrid
+        placements={placements}
+        campaigns={allCampaigns}
+        videoPlays={Number(kpis.metaVideoPlays || 0)}
+        videoP25={Number(kpis.metaVideoP25 || 0)}
+        videoP50={Number(kpis.metaVideoP50 || 0)}
+        videoP75={Number(kpis.metaVideoP75 || 0)}
+        videoP100={Number(kpis.metaVideoP100 || 0)}
+        videoThruplays={Number(kpis.metaVideoThruplays || 0)}
+        onSelectCampaignTier={handleSelectTier}
+      />
 
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <p className="font-bold text-[#0f172a] font-extrabold">{m.campaignName}</p>
-                      <p className="text-[10px] font-mono text-[#475569]">{m.metaCampaignId || m.campaignId || ''}</p>
-                    </td>
+      {/* Row 4: Interactive Campaign ROAS, Creative Leaderboard & Raw Insights Explorer */}
+      <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card overflow-hidden">
+        {/* Controls Header */}
+        <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setViewTab('campaigns')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                viewTab === 'campaigns'
+                  ? 'bg-[#7c3aed] text-white shadow-xs'
+                  : 'bg-[#f8fafc] text-[#334155] border border-[#e2e8f0] hover:text-[#1e1b4b]'
+              }`}
+            >
+              <Target className="w-3.5 h-3.5" />
+              <span>Campaign ROAS ({campaigns.length})</span>
+            </button>
 
-                    <td className="py-2 px-3.5 whitespace-nowrap">
-                      <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                        {m.businessUnit ? m.businessUnit.replace(/_/g, ' ') : 'MULTI'}
-                      </span>
-                    </td>
+            <button
+              type="button"
+              onClick={() => setViewTab('ads')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                viewTab === 'ads'
+                  ? 'bg-[#7c3aed] text-white shadow-xs'
+                  : 'bg-[#f8fafc] text-[#334155] border border-[#e2e8f0] hover:text-[#1e1b4b]'
+              }`}
+            >
+              <Film className="w-3.5 h-3.5" />
+              <span>Top Video Creatives ({topAds.length})</span>
+            </button>
 
-                    <td className="py-2 px-3.5 whitespace-nowrap text-right font-bold text-[#0f172a] font-extrabold">
-                      {formatCurrency(spend)}
-                    </td>
+            <button
+              type="button"
+              onClick={() => setViewTab('daily')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                viewTab === 'daily'
+                  ? 'bg-[#7c3aed] text-white shadow-xs'
+                  : 'bg-[#f8fafc] text-[#334155] border border-[#e2e8f0] hover:text-[#1e1b4b]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Raw Daily Insights ({rawRows.length})</span>
+            </button>
 
-                    <td className="py-2 px-3.5 whitespace-nowrap text-right text-[#1e293b] font-bold">
-                      {formatNumber(m.clicks || 0)}
-                    </td>
+            {viewTab !== 'daily' && (
+              <div className="flex items-center gap-1 pl-2 border-l border-slate-200">
+                {(
+                  [
+                    { id: 'ALL', label: 'All Tiers' },
+                    { id: 'WINNERS', label: '≥1.0x Winners' },
+                    { id: 'WATCH', label: '0.7–0.99x' },
+                    { id: 'BLEEDERS', label: '<0.7x' },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setTierFilter(chip.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                      tierFilter === chip.id
+                        ? 'bg-[#1e1b4b] text-white'
+                        : 'bg-[#f8fafc] text-[#334155] border border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
-                    <td className="py-2 px-3.5 whitespace-nowrap text-right text-[#1e293b] font-bold">
-                      {formatNumber(m.leads || 0)}
-                    </td>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#334155] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search campaign, adset, ad..."
+                className="pl-8 pr-3 py-1.5 w-56 rounded-xl bg-[#f8fafc] border border-[#cbd5e1] text-xs font-medium text-[#0f172a] focus:outline-none focus:ring-2 focus:ring-[#7c3aed]/30"
+              />
+            </div>
 
-                    <td className="py-2 px-3.5 whitespace-nowrap text-right font-medium text-emerald-600 dark:text-emerald-400">
-                      {m.purchases || 0}
-                    </td>
+            <button
+              type="button"
+              onClick={loadMeta}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#f8fafc] border border-[#cbd5e1] text-xs font-semibold text-[#1e1b4b] hover:bg-slate-100"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
 
-                    <td className="py-2 px-3.5 whitespace-nowrap text-right font-bold text-emerald-600 dark:text-emerald-400">
-                      {formatCurrency(pValue)}
-                    </td>
+            <button
+              type="button"
+              onClick={handleExport}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1e1b4b] text-white text-xs font-semibold hover:bg-[#312e81]"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export Meta Excel (.xlsx)</span>
+            </button>
+          </div>
+        </div>
 
-                    <td className="py-2 px-3.5 whitespace-nowrap text-right font-extrabold text-brand-600 dark:text-brand-400">
-                      {rowRoas.toFixed(2)}x
+        {/* Table Body */}
+        <div className="overflow-x-auto max-h-[560px] overflow-y-auto">
+          {viewTab === 'campaigns' && (
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-[#f8fafc] text-[#1e1b4b] uppercase text-[10.5px] font-semibold border-b border-[#e2e8f0] z-10">
+                <tr>
+                  <th className="py-3 px-4">Campaign Name &amp; ID</th>
+                  <th className="py-3 px-4 text-right">Spend</th>
+                  <th className="py-3 px-4 text-right">Impressions</th>
+                  <th className="py-3 px-4 text-right">Clicks (CTR)</th>
+                  <th className="py-3 px-4 text-right">CPC</th>
+                  <th className="py-3 px-4 text-right">Paid / Failed</th>
+                  <th className="py-3 px-4 text-right">Attributed Rev</th>
+                  <th className="py-3 px-4 text-right">ROAS</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#f1f5f9]">
+                {campaigns.map((c) => {
+                  const rVal = Number(c.roas || 0);
+                  return (
+                    <tr key={c.campaign_id} className="hover:bg-[#f5f3ff]/40 transition-colors">
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-[#1e1b4b]">{c.campaign_name}</div>
+                        <div className="text-[10.5px] font-mono text-[#475569]">{c.campaign_id}</div>
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums font-bold text-[#0f172a]">
+                        ₹{Math.round(c.spend).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#334155]">
+                        {Number(c.impressions || 0).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#334155]">
+                        {Number(c.clicks || 0).toLocaleString('en-IN')} ({c.ctr}%)
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#334155]">₹{c.cpc}</td>
+                      <td className="py-3 px-4 text-right tabular-nums font-semibold">
+                        <span className="text-emerald-700">{c.captured}</span>
+                        <span className="text-[#475569]"> / </span>
+                        <span className="text-rose-600">{c.failed_only}</span>
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums font-bold text-emerald-700">
+                        ₹{Math.round(c.revenue).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums">
+                        <span
+                          className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-bold ${getRoasStyle(rVal)}`}
+                        >
+                          {rVal.toFixed(2)}x
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+
+          {viewTab === 'ads' && (
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-[#f8fafc] text-[#1e1b4b] uppercase text-[10.5px] font-semibold border-b border-[#e2e8f0] z-10">
+                <tr>
+                  <th className="py-3 px-4">Ad Creative &amp; Campaign</th>
+                  <th className="py-3 px-4 text-right">Spend</th>
+                  <th className="py-3 px-4 text-right">Video Plays / ThruPlay</th>
+                  <th className="py-3 px-4 text-right">Clicks (CTR)</th>
+                  <th className="py-3 px-4 text-right">Buyers</th>
+                  <th className="py-3 px-4 text-right">Attributed Rev</th>
+                  <th className="py-3 px-4 text-right">ROAS</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#f1f5f9]">
+                {topAds.map((a) => {
+                  const rVal = Number(a.roas || 0);
+                  return (
+                    <tr key={a.ad_id} className="hover:bg-[#f5f3ff]/40 transition-colors">
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-3">
+                          {a.thumbnail_url ? (
+                            <img
+                              src={a.thumbnail_url}
+                              alt={a.ad_name}
+                              className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0 bg-slate-100"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-lg bg-violet-50 border border-violet-100 flex items-center justify-center shrink-0">
+                              <Video className="w-4 h-4 text-[#7c3aed]" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[#1e1b4b] truncate max-w-[320px]">
+                              {a.ad_name}
+                            </div>
+                            <div className="text-[11px] text-[#475569] truncate max-w-[320px]">
+                              {a.campaign_name}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums font-bold text-[#0f172a]">
+                        ₹{Math.round(a.spend).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#334155]">
+                        {Number(a.video_plays || 0).toLocaleString('en-IN')} /{' '}
+                        <span className="font-semibold text-[#6d28d9]">
+                          {Number(a.thruplays || 0).toLocaleString('en-IN')}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#334155]">
+                        {a.clicks} ({a.ctr}%)
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums font-bold text-emerald-700">
+                        {a.captured}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums font-bold text-emerald-700">
+                        ₹{Math.round(a.revenue).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums">
+                        <span
+                          className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-bold ${getRoasStyle(rVal)}`}
+                        >
+                          {rVal.toFixed(2)}x
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+
+          {viewTab === 'daily' && (
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-[#f8fafc] text-[#1e1b4b] uppercase text-[10.5px] font-semibold border-b border-[#e2e8f0] z-10">
+                <tr>
+                  <th className="py-3 px-4">Date</th>
+                  <th className="py-3 px-4">Campaign</th>
+                  <th className="py-3 px-4">Ad Set</th>
+                  <th className="py-3 px-4">Ad Name</th>
+                  <th className="py-3 px-4 text-right">Spend</th>
+                  <th className="py-3 px-4 text-right">Impressions</th>
+                  <th className="py-3 px-4 text-right">Clicks</th>
+                  <th className="py-3 px-4 text-right">CTR / CPC</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#f1f5f9]">
+                {rawRows.slice(0, 250).map((r) => (
+                  <tr key={r.id} className="hover:bg-[#f5f3ff]/40 transition-colors">
+                    <td className="py-2.5 px-4 whitespace-nowrap tabular-nums font-semibold text-[#1e1b4b]">
+                      {r.date_start ? String(r.date_start).slice(0, 10) : ''}
+                    </td>
+                    <td className="py-2.5 px-4 max-w-[220px] truncate font-medium text-[#0f172a]" title={r.campaign_name}>
+                      {r.campaign_name}
+                    </td>
+                    <td className="py-2.5 px-4 max-w-[180px] truncate text-[#475569]" title={r.adset_name}>
+                      {r.adset_name}
+                    </td>
+                    <td className="py-2.5 px-4 max-w-[220px] truncate font-semibold text-[#6d28d9]" title={r.ad_name}>
+                      {r.ad_name}
+                    </td>
+                    <td className="py-2.5 px-4 text-right tabular-nums font-bold text-[#0f172a]">
+                      ₹{Number(r.spend || 0).toLocaleString('en-IN')}
+                    </td>
+                    <td className="py-2.5 px-4 text-right tabular-nums text-[#334155]">
+                      {Number(r.impressions || 0).toLocaleString('en-IN')}
+                    </td>
+                    <td className="py-2.5 px-4 text-right tabular-nums text-[#334155]">{r.clicks || 0}</td>
+                    <td className="py-2.5 px-4 text-right tabular-nums text-[#334155]">
+                      {Number(r.ctr || 0).toFixed(2)}% · ₹{Number(r.cpc || 0).toFixed(1)}
                     </td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
-      </Card>
+      </div>
     </div>
   );
 };

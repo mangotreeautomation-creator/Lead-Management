@@ -1,5 +1,6 @@
-import { pgTable, uuid, varchar, text, timestamp, boolean, integer, jsonb, index } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, timestamp, boolean, integer, jsonb, index, real } from 'drizzle-orm/pg-core';
 import { companies } from './organizations';
+import { tenants } from './tenants';
 import { customers, leads } from './customers_leads';
 
 // --- IN-HOUSE WHATSAPP AI PORTAL (ACTIVE INTEGRATION) ---
@@ -111,4 +112,37 @@ export const callTranscripts = pgTable('call_transcripts', {
   text: text('text').notNull(),
   timestampMs: integer('timestamp_ms').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// --- BAILEYS QR WHATSAPP SESSION ---
+export const whatsappBaileysSessions = pgTable('whatsapp_baileys_sessions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }).unique(),
+  status: varchar('status', { length: 50 }).notNull().default('DISCONNECTED'), // DISCONNECTED, QR_READY, CONNECTING, CONNECTED
+  linkedPhone: varchar('linked_phone', { length: 50 }),
+  linkedJid: varchar('linked_jid', { length: 150 }),
+  pushName: varchar('push_name', { length: 150 }),
+  authDir: varchar('auth_dir', { length: 500 }).notNull().default('./data/baileys_auth'),
+  lastConnectedAt: timestamp('last_connected_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// --- GROQ AI AGENT CONFIGURATION ---
+export const groqAgentConfigs = pgTable('groq_agent_configs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }).unique(),
+  apiKey: text('api_key').default(''),
+  model: varchar('model', { length: 120 }).notNull().default('llama-3.3-70b-versatile'),
+  isEnabled: boolean('is_enabled').notNull().default(false),
+  replyScope: varchar('reply_scope', { length: 60 }).notNull().default('AUTOMATION_RECIPIENTS_ONLY'), // AUTOMATION_RECIPIENTS_ONLY | ALL_INBOUND
+  systemPrompt: text('system_prompt')
+    .notNull()
+    .default(
+      'You are the LeadPulse Executive & Customer Assistant for GlobalInch VastuWheel. Answer concisely, accurately, and professionally using live business telemetry when authorized or help customers complete their 16-Zone Vastu Report checkout.'
+    ),
+  temperature: real('temperature').notNull().default(0.4),
+  includeLiveTelemetry: boolean('include_live_telemetry').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

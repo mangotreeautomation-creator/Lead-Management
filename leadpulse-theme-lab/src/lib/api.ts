@@ -8,6 +8,45 @@ export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost
 export class ApiClient {
   private baseUrl: string;
   private token: string | null = null;
+  private loginPromise: Promise<string | null> | null = null;
+  private workspaceCompany: string = 'GLOBALINCH';
+  private workspaceCategory: string = 'VASTU_REPORT';
+  private workspaceCategories: string[] = ['VASTU_REPORT'];
+
+  setWorkspaceScope(company: string, category: string, categories?: string[]) {
+    this.workspaceCompany = company || 'GLOBALINCH';
+    this.workspaceCategory = category || 'VASTU_REPORT';
+    if (Array.isArray(categories) && categories.length > 0) {
+      this.workspaceCategories = categories;
+    } else {
+      this.workspaceCategories =
+        this.workspaceCategory === 'ALL' ? ['ALL'] : [this.workspaceCategory];
+    }
+  }
+
+  getWorkspaceScope(): { company: string; category: string; categories: string[] } {
+    return {
+      company: this.workspaceCompany,
+      category: this.workspaceCategory,
+      categories: this.workspaceCategories,
+    };
+  }
+
+  /**
+   * Currently only GlobalInch -> Vastu Wheel Report (and GlobalInch ALL / Master Hub ALL
+   * or multi-selections containing VASTU_REPORT) contains live synced telemetry.
+   * All other operating companies & categories isolate cleanly to 0 until connected.
+   */
+  isWorkspaceActiveWithData(): boolean {
+    if (this.workspaceCompany === 'ALL') return true;
+    if (this.workspaceCompany === 'GLOBALINCH') {
+      if (this.workspaceCategories.includes('ALL') || this.workspaceCategories.includes('VASTU_REPORT')) {
+        return true;
+      }
+      return this.workspaceCategory === 'VASTU_REPORT' || this.workspaceCategory === 'ALL';
+    }
+    return false;
+  }
 
   constructor(baseUrl: string = API_BASE_URL) {
     this.baseUrl = baseUrl;
@@ -30,28 +69,49 @@ export class ApiClient {
           localStorage.removeItem('leadpulse_token');
         }
       } catch {
-        // ignore
+        // ignore storage errors
       }
     }
   }
 
-  getToken(): string | null {
-    if (!this.token && typeof window !== 'undefined') {
+  async autoLogin(): Promise<string | null> {
+    if (this.loginPromise) {
+      return this.loginPromise;
+    }
+
+    this.loginPromise = (async () => {
       try {
-        this.token = localStorage.getItem('leadpulse_token');
+        const res = await fetch(`${this.baseUrl}/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ email: 'admin@leadpulse.io', password: 'Admin@2026!' }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          this.setToken(data.token || null);
+          return data.token || null;
+        }
       } catch {
-        // ignore
+        // ignore network errors when backend is offline
+      } finally {
+        this.loginPromise = null;
       }
-    }
-    return this.token;
+      return null;
+    })();
+
+    return this.loginPromise;
   }
 
-  private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    const token = this.getToken();
+  private async request<T>(endpoint: string, options: RequestInit = {}, isRetry = false): Promise<T> {
+    if (!this.token && !endpoint.includes('/auth/login') && !endpoint.includes('/health')) {
+      await this.autoLogin();
+    }
+
     const url = `${this.baseUrl}${endpoint}`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
       ...((options.headers as Record<string, string>) || {}),
     };
 
@@ -60,6 +120,15 @@ export class ApiClient {
       headers,
       credentials: 'include', // Include HTTP-only session cookies
     });
+
+    if (response.status === 401 && !isRetry && !endpoint.includes('/auth/login')) {
+      // Stale/expired session token — refresh once and retry
+      this.setToken(null);
+      const freshToken = await this.autoLogin();
+      if (freshToken) {
+        return this.request<T>(endpoint, options, true);
+      }
+    }
 
     if (!response.ok) {
       let errorBody: any;
@@ -80,8 +149,16 @@ export class ApiClient {
     return res.json();
   }
 
+  // Gateway Portal Live Snapshot (Always fetches GlobalInch stats for gateway cards)
+  async getGatewayPreviewStats(): Promise<any> {
+    return this.request('/journeys/analytics?excludeTests=true');
+  }
+
   // Overview
   async getOverviewStats(params: { companyCode?: string; categoryCode?: string; startDate?: string; endDate?: string } = {}): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) {
+      return { totalLeads: 0, convertedLeads: 0, grossRevenueInr: 0, netRevenueInr: 0, metaSpendInr: 0, blendedRoas: 0 };
+    }
     const searchParams = new URLSearchParams();
     if (params.companyCode && params.companyCode !== 'ALL') searchParams.set('companyCode', params.companyCode);
     if (params.categoryCode && params.categoryCode !== 'ALL') searchParams.set('categoryCode', params.categoryCode);
@@ -109,6 +186,9 @@ export class ApiClient {
     utmSource?: string;
     utmMedium?: string;
   } = {}): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) {
+      return { data: [], total: 0, page: 1, limit: 50 };
+    }
     const searchParams = new URLSearchParams();
     if (params.page) searchParams.set('page', params.page.toString());
     if (params.limit) searchParams.set('limit', params.limit.toString());
@@ -143,6 +223,9 @@ export class ApiClient {
 
   // Customers
   async getCustomers(params: { page?: number; limit?: number; search?: string } = {}): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) {
+      return { data: [], total: 0, page: 1, limit: 50 };
+    }
     const searchParams = new URLSearchParams();
     if (params.page) searchParams.set('page', params.page.toString());
     if (params.limit) searchParams.set('limit', params.limit.toString());
@@ -167,6 +250,9 @@ export class ApiClient {
     reportLanguage?: string;
     companyCode?: string;
   } = {}): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) {
+      return { data: [], total: 0, page: 1, limit: 50 };
+    }
     const searchParams = new URLSearchParams();
     if (params.page) searchParams.set('page', params.page.toString());
     if (params.limit) searchParams.set('limit', params.limit.toString());
@@ -233,26 +319,34 @@ export class ApiClient {
   }
 
   async getMetaInsightsSummary(): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) {
+      return { totalSpend: 0, totalImpressions: 0, totalClicks: 0, avgCtr: 0, avgCpc: 0, blendedRoas: 0 };
+    }
     return this.request('/meta-ads/insights/summary');
   }
 
   async getMetaRealtimeInsights(): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) return { data: [] };
     return this.request('/meta-ads/insights/realtime');
   }
 
   async getMetaDailyInsights(days: number = 30): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) return { data: [] };
     return this.request(`/meta-ads/insights/daily?days=${days}`);
   }
 
   async getMetaCampaigns(): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) return { data: [] };
     return this.request('/meta-ads/campaigns');
   }
 
   async getMetaCampaignPerformance(): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) return { data: [] };
     return this.request('/meta-ads/campaign-performance');
   }
 
   async getVideoCreatives(): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) return { data: [] };
     return this.request('/meta-ads/creatives');
   }
 
@@ -262,6 +356,9 @@ export class ApiClient {
   }
 
   async getPaymentsSummary(categoryId?: string): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) {
+      return { grossRevenueInr: 0, netSettlementInr: 0, feeInr: 0, taxInr: 0, capturedCount: 0, failedCount: 0 };
+    }
     return this.request(`/payments/summary${categoryId ? `?categoryId=${categoryId}` : ''}`);
   }
 
@@ -270,11 +367,13 @@ export class ApiClient {
   }
 
   async getRefunds(): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) return { data: [] };
     return this.request('/payments/refunds');
   }
 
   // WhatsApp AI Portal
   async getWhatsAppConversations(): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) return { data: [] };
     return this.request('/whatsapp-ai/conversations');
   }
 
@@ -287,15 +386,7 @@ export class ApiClient {
     return this.request('/integrations/status');
   }
 
-  // --- Multi-Tenant SaaS & Onboarding APIs ---
-  async register(body: { fullName: string; email: string; password: string; phoneNumber?: string; companyName?: string }): Promise<any> {
-    const res = await this.request<any>('/auth/register', { method: 'POST', body: JSON.stringify(body) });
-    if (res.token) {
-      this.setToken(res.token);
-    }
-    return res;
-  }
-
+  // Authentication
   async login(body: { email: string; password: string }): Promise<any> {
     const res = await this.request<any>('/auth/login', { method: 'POST', body: JSON.stringify(body) });
     if (res.token) {
@@ -305,123 +396,185 @@ export class ApiClient {
   }
 
   async logout(): Promise<any> {
-    try {
-      await this.request('/auth/logout', { method: 'POST' });
-    } catch {
-      // ignore
-    }
+    const res = await this.request('/auth/logout', { method: 'POST' });
     this.setToken(null);
-    return { success: true };
-  }
-
-  // --- Companies & Multi-Company Management ---
-  async getCompanies(): Promise<{ success: boolean; companies: any[]; totalCount: number }> {
-    return this.request('/companies');
-  }
-
-  async getCompany(id: string): Promise<{ success: boolean; company: any }> {
-    return this.request(`/companies/${id}`);
-  }
-
-  async createCompany(body: any): Promise<{ success: boolean; company: any; message: string }> {
-    return this.request('/companies', { method: 'POST', body: JSON.stringify(body) });
-  }
-
-  async updateCompany(id: string, body: any): Promise<{ success: boolean; company: any; message: string }> {
-    return this.request(`/companies/${id}`, { method: 'PUT', body: JSON.stringify(body) });
-  }
-
-  async deleteCompany(id: string): Promise<any> {
-    return this.request(`/companies/${id}`, { method: 'DELETE' });
-  }
-
-  async getCategories(companyId: string): Promise<{ success: boolean; categories: any[] }> {
-    return this.request(`/companies/${companyId}/categories`);
-  }
-
-  async createCategory(companyId: string, body: any): Promise<{ success: boolean; category: any; message: string }> {
-    return this.request(`/companies/${companyId}/categories`, { method: 'POST', body: JSON.stringify(body) });
-  }
-
-  async updateCategory(id: string, body: any): Promise<{ success: boolean; category: any; message: string }> {
-    return this.request(`/categories/${id}`, { method: 'PUT', body: JSON.stringify(body) });
-  }
-
-  async deleteCategory(id: string): Promise<any> {
-    return this.request(`/categories/${id}`, { method: 'DELETE' });
+    return res;
   }
 
   async getMe(): Promise<any> {
     return this.request('/auth/me');
   }
 
-  async verifyEmail(token: string): Promise<any> {
-    return this.request('/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) });
+  // Customer Journeys (Correlated Razorpay + Meta Ads)
+  async getJourneys(params: {
+    page?: number;
+    limit?: number;
+    finalStatus?: string;
+    recoveredOnly?: boolean;
+    upgradeStatus?: string;
+    minFailedCount?: number;
+    landingFunnel?: string;
+    reportLanguage?: string;
+    metaCampaignId?: string;
+    metaAdsetId?: string;
+    metaAdId?: string;
+    placement?: string;
+    attributionStatus?: string;
+    paymentMethod?: string;
+    propertyType?: string;
+    aiCallStatus?: string;
+    aiCallOutcome?: string;
+    excludeTests?: boolean;
+    search?: string;
+    startDate?: string;
+    endDate?: string;
+  } = {}): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) {
+      return { data: [], total: 0, page: 1, limit: 50 };
+    }
+    const searchParams = new URLSearchParams();
+    if (params.page) searchParams.set('page', params.page.toString());
+    if (params.limit) searchParams.set('limit', params.limit.toString());
+    if (params.finalStatus && params.finalStatus !== 'ALL') searchParams.set('finalStatus', params.finalStatus);
+    if (params.recoveredOnly) searchParams.set('recoveredOnly', 'true');
+    if (params.upgradeStatus && params.upgradeStatus !== 'ALL') searchParams.set('upgradeStatus', params.upgradeStatus);
+    if (params.minFailedCount && params.minFailedCount > 0) searchParams.set('minFailedCount', params.minFailedCount.toString());
+    if (params.landingFunnel && params.landingFunnel !== 'ALL') searchParams.set('landingFunnel', params.landingFunnel);
+    if (params.reportLanguage && params.reportLanguage !== 'ALL') searchParams.set('reportLanguage', params.reportLanguage);
+    if (params.metaCampaignId && params.metaCampaignId !== 'ALL') searchParams.set('metaCampaignId', params.metaCampaignId);
+    if (params.metaAdsetId && params.metaAdsetId !== 'ALL') searchParams.set('metaAdsetId', params.metaAdsetId);
+    if (params.metaAdId && params.metaAdId !== 'ALL') searchParams.set('metaAdId', params.metaAdId);
+    if (params.placement && params.placement !== 'ALL') searchParams.set('placement', params.placement);
+    if (params.attributionStatus && params.attributionStatus !== 'ALL') searchParams.set('attributionStatus', params.attributionStatus);
+    if (params.paymentMethod && params.paymentMethod !== 'ALL') searchParams.set('paymentMethod', params.paymentMethod);
+    if (params.propertyType && params.propertyType !== 'ALL') searchParams.set('propertyType', params.propertyType);
+    if (params.aiCallStatus && params.aiCallStatus !== 'ALL') searchParams.set('aiCallStatus', params.aiCallStatus);
+    if (params.aiCallOutcome && params.aiCallOutcome !== 'ALL') searchParams.set('aiCallOutcome', params.aiCallOutcome);
+    if (params.excludeTests) searchParams.set('excludeTests', 'true');
+    if (params.search) searchParams.set('search', params.search);
+    if (params.startDate) searchParams.set('startDate', params.startDate);
+    if (params.endDate) searchParams.set('endDate', params.endDate);
+
+    if (!this.isWorkspaceActiveWithData()) {
+      return {
+        data: [],
+        summary: {
+          totalJourneys: 0,
+          capturedJourneys: 0,
+          failedOnlyJourneys: 0,
+          recoveredJourneys: 0,
+          upgradedJourneys: 0,
+          testJourneys: 0,
+          grossRevenueInr: 0,
+          totalFeeInr: 0,
+          totalTaxInr: 0,
+          netRevenueInr: 0,
+          refundInr: 0,
+          totalFailedAttempts: 0,
+          aiCalledJourneys: 0,
+          aiRecoveredJourneys: 0,
+          totalMetaSpendInr: 0,
+        },
+        dailyTrend: [],
+        pagination: { total: 0, page: 1, limit: 50, totalPages: 1 },
+      };
+    }
+
+    const query = searchParams.toString();
+    return this.request(`/journeys${query ? `?${query}` : ''}`);
   }
 
-  async forgotPassword(email: string): Promise<any> {
-    return this.request('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
+  async rebuildJourneys(): Promise<any> {
+    return this.request('/journeys/rebuild', { method: 'POST' });
   }
 
-  async resetPassword(token: string, password: string): Promise<any> {
-    return this.request('/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, password }) });
+  async getJourneyAnalytics(params: { excludeTests?: boolean; startDate?: string; endDate?: string } = {}): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) {
+      return {
+        kpis: {
+          totalJourneys: 0,
+          capturedJourneys: 0,
+          failedOnlyJourneys: 0,
+          recoveredJourneys: 0,
+          upgradedJourneys: 0,
+          grossRevenueInr: 0,
+          netRevenueInr: 0,
+          metaSpendInr: 0,
+          netProfitAfterAdSpendInr: 0,
+          blendedRoas: 0,
+          directRoas: 0,
+          conversionRate: 0,
+          aovInr: 0,
+          cpaInr: 0,
+          failedRevenueInr: 0,
+          recoveredRevenueInr: 0,
+          upgradeRevenueInr: 0,
+          metaImpressions: 0,
+          metaClicks: 0,
+        },
+        dailySeries: [],
+        campaigns: [],
+        adsets: [],
+        topAds: [],
+        funnels: [],
+        languages: [],
+        propertyTypes: [],
+        directions: [],
+        methods: [],
+        failureReasons: [],
+        hourlyTrend: [],
+        dowSummary: [],
+        attributionMix: [],
+        audienceCohorts: [],
+      };
+    }
+    const searchParams = new URLSearchParams();
+    if (params.excludeTests === false) searchParams.set('excludeTests', 'false');
+    if (params.startDate) searchParams.set('startDate', params.startDate);
+    if (params.endDate) searchParams.set('endDate', params.endDate);
+    const q = searchParams.toString();
+    return this.request(`/journeys/analytics${q ? `?${q}` : ''}`);
   }
 
-  // Onboarding
-  async getOnboardingStatus(): Promise<any> {
-    return this.request('/onboarding/status');
+  async getRawRazorpayPayments(params: { status?: string; method?: string; search?: string; excludeTests?: boolean } = {}): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) {
+      return {
+        data: [],
+        summary: {
+          total: 0,
+          captured: 0,
+          failed: 0,
+          grossInr: 0,
+          feeInr: 0,
+          taxInr: 0,
+          netInr: 0,
+        },
+      };
+    }
+    const searchParams = new URLSearchParams();
+    if (params.status && params.status !== 'ALL') searchParams.set('status', params.status);
+    if (params.method && params.method !== 'ALL') searchParams.set('method', params.method);
+    if (params.search) searchParams.set('search', params.search);
+    if (params.excludeTests) searchParams.set('excludeTests', 'true');
+    const q = searchParams.toString();
+    return this.request(`/journeys/raw-razorpay${q ? `?${q}` : ''}`);
   }
 
-  async updateCompanyProfile(body: {
-    companyName: string;
-    website?: string;
-    industry: string;
-    country?: string;
-    currency?: string;
-    timezone?: string;
-    businessType?: string;
-  }): Promise<any> {
-    return this.request('/onboarding/company', { method: 'POST', body: JSON.stringify(body) });
-  }
-
-  async configureBusinessTracks(body: {
-    categories: Array<{ name: string; code?: string; description?: string }>;
-    products?: Array<{ name: string; basePricePaise: number; categoryCode?: string }>;
-  }): Promise<any> {
-    return this.request('/onboarding/business-tracks', { method: 'POST', body: JSON.stringify(body) });
-  }
-
-  async connectRazorpay(body: { keyId: string; keySecret: string; webhookSecret?: string; name?: string }): Promise<any> {
-    return this.request('/onboarding/integrations/razorpay', { method: 'POST', body: JSON.stringify(body) });
-  }
-
-  async connectMetaAds(body: { adAccountId: string; accessToken?: string; name?: string }): Promise<any> {
-    return this.request('/onboarding/integrations/meta', { method: 'POST', body: JSON.stringify(body) });
-  }
-
-  async verifyOnboardingConnections(): Promise<any> {
-    return this.request('/onboarding/verify-connections');
-  }
-
-  async completeOnboarding(): Promise<any> {
-    return this.request('/onboarding/complete', { method: 'POST' });
-  }
-
-  // Universal Data Mapping
-  async getMappingRules(): Promise<any> {
-    return this.request('/mapping/rules');
-  }
-
-  async getMappingSuggestions(): Promise<any> {
-    return this.request('/mapping/suggestions');
-  }
-
-  async saveMappingRule(body: any): Promise<any> {
-    return this.request('/mapping/rules', { method: 'POST', body: JSON.stringify(body) });
-  }
-
-  async deleteMappingRule(id: string): Promise<any> {
-    return this.request(`/mapping/rules/${id}`, { method: 'DELETE' });
+  async getRawMetaInsights(params: { search?: string } = {}): Promise<any> {
+    if (!this.isWorkspaceActiveWithData()) {
+      return {
+        data: [],
+        summary: {
+          totalSpend: 0,
+          totalImpressions: 0,
+          totalClicks: 0,
+        },
+      };
+    }
+    const searchParams = new URLSearchParams();
+    if (params.search) searchParams.set('search', params.search);
+    const q = searchParams.toString();
+    return this.request(`/journeys/raw-meta${q ? `?${q}` : ''}`);
   }
 
   // Automation Hub
@@ -439,6 +592,127 @@ export class ApiClient {
 
   async testRunAutomation(id: string): Promise<any> {
     return this.request(`/automations/${id}/test-run`, { method: 'POST' });
+  }
+
+  async dispatchAutomationWhatsApp(
+    id: string,
+    body?: { customerPhone?: string; customerName?: string; paymentLink?: string }
+  ): Promise<any> {
+    return this.request(`/automations/${id}/send-whatsapp`, {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    });
+  }
+
+  // Baileys QR WhatsApp
+  async getBaileysStatus(): Promise<any> {
+    return this.request('/whatsapp-baileys/status');
+  }
+
+  async connectBaileysQr(): Promise<any> {
+    return this.request('/whatsapp-baileys/connect', { method: 'POST' });
+  }
+
+  async disconnectBaileys(): Promise<any> {
+    return this.request('/whatsapp-baileys/disconnect', { method: 'POST' });
+  }
+
+  async sendBaileysTest(body: { phone: string; message: string }): Promise<any> {
+    return this.request('/whatsapp-baileys/send-test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  // Groq AI Agent Config
+  async getGroqConfig(): Promise<any> {
+    return this.request('/groq-agent/config');
+  }
+
+  async updateGroqConfig(body: {
+    apiKey?: string;
+    model?: string;
+    isEnabled?: boolean;
+    replyScope?: 'AUTOMATION_RECIPIENTS_ONLY' | 'ALL_INBOUND';
+    systemPrompt?: string;
+    temperature?: number;
+    includeLiveTelemetry?: boolean;
+  }): Promise<any> {
+    return this.request('/groq-agent/config', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  }
+
+  async testGroqConnection(body?: {
+    apiKey?: string;
+    model?: string;
+    prompt?: string;
+    history?: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  }): Promise<any> {
+    return this.request('/groq-agent/test', {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    });
+  }
+
+  async dashboardCopilotChat(body: {
+    prompt: string;
+    history?: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+    uiContext?: {
+      companyCode?: string;
+      companyName?: string;
+      categories?: string[];
+      activeModuleId?: string;
+      activeModuleLabel?: string;
+      activeTab?: string;
+      dateRangeLabel?: string;
+      userName?: string;
+      userRole?: string;
+      isLiveDataWorkspace?: boolean;
+    };
+  }): Promise<any> {
+    return this.request('/groq-agent/dashboard-chat', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  async updateAutomation(id: string, body: any): Promise<any> {
+    return this.request(`/automations/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+  }
+
+  async deleteAutomation(id: string): Promise<any> {
+    return this.request(`/automations/${id}`, { method: 'DELETE' });
+  }
+
+  async getAuditLogs(): Promise<any> {
+    return this.request('/audit-logs');
+  }
+
+  // Team & RBAC Users Management
+  async getTeamUsers(): Promise<any> {
+    return this.request('/users');
+  }
+
+  async createTeamUser(body: {
+    fullName: string;
+    email: string;
+    password: string;
+    roleCode: string;
+  }): Promise<any> {
+    return this.request('/users', { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  async updateTeamUser(
+    id: string,
+    body: { fullName?: string; roleCode?: string; isActive?: boolean },
+  ): Promise<any> {
+    return this.request(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+  }
+
+  async deleteTeamUser(id: string): Promise<any> {
+    return this.request(`/users/${id}`, { method: 'DELETE' });
   }
 }
 

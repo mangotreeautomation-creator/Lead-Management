@@ -17,8 +17,72 @@ import {
   DateRangeOption,
   CustomDateRange
 } from '../data/types';
-import { generateFullEnterpriseMockData, DEMO_USERS } from '../data/mockDataGenerator';
 import { apiClient } from '../lib/api';
+
+const INTERNAL_USERS: UserAccount[] = [
+  {
+    id: 'usr_001_super_admin',
+    name: 'Alfaz Mansuri (Super Admin)',
+    fullName: 'Alfaz Mansuri',
+    email: 'admin@leadpulse.io',
+    role: 'SUPER_ADMIN',
+    assignedVerticals: ['VASTU_REPORT', 'PALMISTRY', 'ASTROLOGY', 'ASTROSHI', 'WEBINAR', 'CONSULTANCY'],
+    isActive: true,
+    createdDate: '2026-01-01',
+  },
+  {
+    id: 'usr_002_marketer',
+    name: 'Performance Marketer',
+    fullName: 'Performance Marketer',
+    email: 'marketing@leadpulse.io',
+    role: 'PERFORMANCE_MARKETER',
+    assignedVerticals: ['VASTU_REPORT', 'PALMISTRY', 'WEBINAR'],
+    isActive: true,
+    createdDate: '2026-01-01',
+  },
+  {
+    id: 'usr_003_finance',
+    name: 'Finance Manager',
+    fullName: 'Finance Manager',
+    email: 'finance@leadpulse.io',
+    role: 'FINANCE_MANAGER',
+    assignedVerticals: ['VASTU_REPORT', 'PALMISTRY', 'ASTROLOGY', 'ASTROSHI', 'WEBINAR', 'CONSULTANCY'],
+    isActive: true,
+    createdDate: '2026-01-01',
+  },
+  {
+    id: 'usr_004_ai_ops',
+    name: 'AI Voice Operations',
+    fullName: 'AI Voice Operations',
+    email: 'ai.ops@leadpulse.io',
+    role: 'AI_OPERATIONS',
+    assignedVerticals: ['VASTU_REPORT', 'PALMISTRY', 'WEBINAR'],
+    isActive: true,
+    createdDate: '2026-01-01',
+  },
+];
+
+const EMPTY_DATABASE: MockDatabase = {
+  users: INTERNAL_USERS,
+  customers: [],
+  landingPages: [],
+  campaigns: [],
+  metaDailyInsights: [],
+  adSets: [],
+  ads: [],
+  touchpoints: [],
+  leads: [],
+  orders: [],
+  paymentAttempts: [],
+  capturedPayments: [],
+  refunds: [],
+  aiCalls: [],
+  watiMessages: [],
+  whatsappAiConversations: [],
+  attributions: [],
+  auditLogs: [],
+  videoCreatives: [],
+};
 
 export function resolveActiveDateRange(
   preset: DateRangeOption,
@@ -143,6 +207,8 @@ interface AppContextType {
   // Global Filters
   selectedVertical: 'ALL' | BusinessUnitCode;
   setSelectedVertical: (v: 'ALL' | BusinessUnitCode) => void;
+  selectedCategories: BusinessUnitCode[];
+  setWorkspaceSelection: (company: CompanyCode, categories: BusinessUnitCode[]) => void;
   selectedAccount: 'ALL' | RazorpayAccountCode;
   setSelectedAccount: (a: 'ALL' | RazorpayAccountCode) => void;
   dateRange: DateRangeOption;
@@ -173,14 +239,6 @@ interface AppContextType {
   // Live Backend Connection
   isBackendConnected: boolean;
   refreshBackendStatus: () => Promise<void>;
-
-  // Enterprise Authentication & Multi-Tenant Session
-  isAuthenticated: boolean;
-  isAuthChecking: boolean;
-  sessionUser: any | null;
-  checkAuthStatus: () => Promise<void>;
-  loginUser: (email: string, pass: string) => Promise<any>;
-  logoutUser: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -246,69 +304,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Production Real Authentication State
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      return Boolean(localStorage.getItem('leadpulse_token'));
-    }
-    return false;
-  });
-  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      return Boolean(localStorage.getItem('leadpulse_token'));
-    }
-    return false;
-  });
-  const [sessionUser, setSessionUser] = useState<any | null>(null);
-
-  const checkAuthStatus = async () => {
-    try {
-      const token = apiClient.getToken();
-      if (!token) {
-        setIsAuthenticated(false);
-        setSessionUser(null);
-        setIsAuthChecking(false);
-        return;
-      }
-
-      const res = await apiClient.getMe();
-      if (res && res.success && res.user) {
-        setSessionUser(res.user);
-        setIsAuthenticated(true);
-      } else {
-        setIsAuthenticated(false);
-        setSessionUser(null);
-        apiClient.setToken(null);
-      }
-    } catch {
-      setIsAuthenticated(false);
-      setSessionUser(null);
-      apiClient.setToken(null);
-    } finally {
-      setIsAuthChecking(false);
-    }
-  };
-
-  const loginUser = async (email: string, pass: string) => {
-    const res = await apiClient.login({ email, password: pass });
-    if (res.success && res.user) {
-      setSessionUser(res.user);
-      setIsAuthenticated(true);
-      return res;
-    }
-    throw new Error(res.message || 'Login failed');
-  };
-
-  const logoutUser = async () => {
-    await apiClient.logout();
-    setSessionUser(null);
-    setIsAuthenticated(false);
-  };
-
-  useEffect(() => {
-    checkAuthStatus();
-  }, []);
-
   // Nav state
   const [activeModule, setActiveModule] = useState<NavigationModule>('overview');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -316,10 +311,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
 
-  // Entrance & Stage Flow
-  const [appStage, setAppStage] = useState<AppStage>('PORTAL');
+  // Entrance & Stage Flow (1: LOGIN -> 2: COMPANY_SELECT -> 3: CATEGORY_SELECT -> 4: PORTAL)
+  const [appStage, setAppStage] = useState<AppStage>('LOGIN');
   const [selectedLens, setSelectedLens] = useState<SelectedLens>('CATEGORY');
-  const [selectedCompany, setSelectedCompany] = useState<CompanyCode>('ALL');
+  const [selectedCompany, setSelectedCompany] = useState<CompanyCode>('GLOBALINCH');
   const [perspectiveTab, setPerspectiveTab] = useState<'ALL' | 'META' | 'RAZORPAY'>('ALL');
 
   const defaultFilter: DynamicFilterParams = {
@@ -399,18 +394,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedCompany(company);
     setDynamicFilter(prev => ({ ...prev, company, category: 'ALL' }));
     if (company === 'ALL') {
+      apiClient.setWorkspaceScope('ALL', 'ALL', ['ALL' as any]);
       setSelectedVertical('ALL');
+      setSelectedCategories([]);
       setSelectedAccount('ALL');
+      setPerspectiveTab('ALL');
       setActiveModule('overview');
       setAppStage('PORTAL');
     } else {
+      apiClient.setWorkspaceScope(company, 'ALL', ['ALL']);
+      setSelectedCategories([]);
       setAppStage('CATEGORY_SELECT');
     }
   };
 
   const enterCategoryWorkflow = (company: CompanyCode, category: 'ALL' | BusinessUnitCode) => {
+    const cats: BusinessUnitCode[] = category === 'ALL' ? [] : [category];
+    apiClient.setWorkspaceScope(company, category, category === 'ALL' ? ['ALL'] : cats);
     setSelectedCompany(company);
     setSelectedVertical(category);
+    setSelectedCategories(cats);
     setDynamicFilter(prev => ({ ...prev, company, category }));
 
     if (company === 'VASTU_SHIKHAR') setSelectedAccount('VASTU_SHIKHAR');
@@ -418,8 +421,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     else if (company === 'MANGO_TREE') setSelectedAccount('MANGO_TREE');
     else setSelectedAccount('ALL');
 
+    setPerspectiveTab('ALL');
     setActiveModule('overview');
     setAppStage('PORTAL');
+  };
+
+  const setWorkspaceSelection = (company: CompanyCode, categories: BusinessUnitCode[]) => {
+    const nextVertical: 'ALL' | BusinessUnitCode =
+      company === 'ALL' || categories.length === 0 || categories.length > 1
+        ? 'ALL'
+        : categories[0];
+
+    apiClient.setWorkspaceScope(
+      company,
+      nextVertical,
+      categories.length === 0 ? ['ALL'] : categories
+    );
+    setSelectedCompany(company);
+    setSelectedVertical(nextVertical);
+    setSelectedCategories(categories);
+    setDynamicFilter(prev => ({ ...prev, company, category: nextVertical }));
+
+    if (company === 'VASTU_SHIKHAR') setSelectedAccount('VASTU_SHIKHAR');
+    else if (company === 'GLOBALINCH') setSelectedAccount('GLOBAL_INCH');
+    else if (company === 'MANGO_TREE') setSelectedAccount('MANGO_TREE');
+    else setSelectedAccount('ALL');
   };
 
   const enterCategoryWorkspace = (bu: 'ALL' | BusinessUnitCode) => {
@@ -444,22 +470,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Global Filter State
   const [selectedVertical, setSelectedVertical] = useState<'ALL' | BusinessUnitCode>('ALL');
+  const [selectedCategories, setSelectedCategories] = useState<BusinessUnitCode[]>(['VASTU_REPORT']);
   const [selectedAccount, setSelectedAccount] = useState<'ALL' | RazorpayAccountCode>('ALL');
   const [dateRange, setDateRange] = useState<DateRangeOption>('ALL_TIME');
   const [customDateRange, setCustomDateRange] = useState<CustomDateRange | null>(null);
   const [globalSearch, setGlobalSearch] = useState('');
 
-  // Demo Users & Role Management
-  const [demoUsers, setDemoUsers] = useState<UserAccount[]>(DEMO_USERS);
-  const [currentUser, setCurrentUser] = useState<UserAccount>(DEMO_USERS[0]); // Default: Super Admin
+  // Internal Users & Role Management
+  const [demoUsers, setDemoUsers] = useState<UserAccount[]>(INTERNAL_USERS);
+  const [currentUser, setCurrentUser] = useState<UserAccount>(INTERNAL_USERS[0]); // Default: Super Admin
   const [isDemoAuthModalOpen, setIsDemoAuthModalOpen] = useState(false);
 
-  // Database container
-  const [db, setDb] = useState<MockDatabase>(() => generateFullEnterpriseMockData());
+  // Database container (strictly empty until live DB records exist)
+  const [db, setDb] = useState<MockDatabase>(() => EMPTY_DATABASE);
 
   const resetDemoData = () => {
-    setDb(generateFullEnterpriseMockData());
-    alert('Demo environment data successfully re-seeded to initial state.');
+    setDb(EMPTY_DATABASE);
   };
 
   const switchDemoRole = (role: DemoRole) => {
@@ -481,13 +507,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDemoUsers(prev => prev.map(u => (u.id === id ? { ...u, isActive: !u.isActive } : u)));
   };
 
-  // Sample Notifications
-  const [notifications, setNotifications] = useState([
-    { id: 'notif_1', text: '₹999 Payment Captured: Ravi Kumar (Palmistry LP 1)', time: '5m ago', read: false, type: 'success' as const },
-    { id: 'notif_2', text: 'AI Element Voice Recovery: Call connected with Sunita Sharma (135s)', time: '12m ago', read: false, type: 'info' as const },
-    { id: 'notif_3', text: 'Meta Daily Insights Ingested: 24 completed campaigns synced', time: '1h ago', read: false, type: 'info' as const },
-    { id: 'notif_4', text: 'UPI Timeout Alert: 3 failed attempts on Vastu Wheel LP', time: '2h ago', read: true, type: 'warning' as const }
-  ]);
+  // Notifications (live only, no fake hardcoded alerts)
+  const [notifications, setNotifications] = useState<Array<{ id: string; text: string; time: string; read: boolean; type: 'success' | 'warning' | 'info' }>>([]);
 
   const markNotificationAsRead = (id: string) => {
     setNotifications(prev => prev.map(n => (n.id === id ? { ...n, read: true } : n)));
@@ -524,6 +545,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         selectedVertical: activeVertical,
         dynamicFilter: activeDynFilter,
       } = activeFilterParamsRef.current;
+
+      apiClient.setWorkspaceScope(activeCompany, activeVertical);
+      if (!apiClient.isWorkspaceActiveWithData()) {
+        setDb(EMPTY_DATABASE);
+        return;
+      }
 
       const { startDate: activeStartDate, endDate: activeEndDate } = resolveActiveDateRange(activePreset, activeCustom);
       const companyCode = activeCompany !== 'ALL' ? activeCompany : undefined;
@@ -795,8 +822,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             paymentAttempts: mappedAttempts,
             customers: mappedCustomers,
             refunds: mappedRefunds,
-            videoCreatives: mappedCreatives.length > 0 ? mappedCreatives : prev.videoCreatives,
-            metaDailyInsights: mappedDailyInsights.length > 0 ? mappedDailyInsights : prev.metaDailyInsights,
+            videoCreatives: mappedCreatives,
+            metaDailyInsights: mappedDailyInsights,
           };
         });
       }
@@ -875,6 +902,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSelectedCustomerId,
         selectedVertical,
         setSelectedVertical,
+        selectedCategories,
+        setWorkspaceSelection,
         selectedAccount,
         setSelectedAccount,
         dateRange,
@@ -896,13 +925,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         notifications,
         markNotificationAsRead,
         isBackendConnected,
-        refreshBackendStatus,
-        isAuthenticated,
-        isAuthChecking,
-        sessionUser,
-        checkAuthStatus,
-        loginUser,
-        logoutUser,
+        refreshBackendStatus
       }}
     >
       {children}

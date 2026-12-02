@@ -57,6 +57,11 @@ const envSchema = z.object({
 
   // In-House WhatsApp AI Portal
   WHATSAPP_AI_PORTAL_WEBHOOK_SECRET: z.string().min(8).default(() => generateDevSecret('WHATSAPP_AI_PORTAL_WEBHOOK_SECRET')),
+
+  // Baileys QR & Groq Agent Defaults
+  BAILEYS_AUTH_DIR: z.string().default('./data/baileys_auth'),
+  GROQ_API_KEY: z.string().default(''),
+  GROQ_MODEL: z.string().default('llama-3.3-70b-versatile'),
 });
 
 export type Env = z.infer<typeof envSchema>;

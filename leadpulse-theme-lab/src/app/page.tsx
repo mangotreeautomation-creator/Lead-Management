@@ -1,134 +1,119 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { useSearchParams } from 'next/navigation';
-import { useApp } from '../context/AppContext';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useApp, resolveActiveDateRange } from '../context/AppContext';
 import { Sidebar } from '../components/layout/Sidebar';
 import { TopHeader } from '../components/layout/TopHeader';
 import { AnalyticsPerspectiveBar } from '../components/dashboard/AnalyticsPerspectiveBar';
-import { KpiCardsRow } from '../components/dashboard/KpiCardsRow';
 import { RevenuePerformanceCard } from '../components/dashboard/RevenuePerformanceCard';
-import { PlanRevenueCard } from '../components/dashboard/PlanRevenueCard';
+import { CheckoutConversionFunnelCard } from '../components/dashboard/CheckoutConversionFunnelCard';
 import { FunnelCard } from '../components/dashboard/FunnelCard';
 import { PaymentDistributionCard } from '../components/dashboard/PaymentDistributionCard';
-import { ShopifyDynamicFilterEngine } from '../components/ui/ShopifyDynamicFilterEngine';
-import { LeadsTableSection } from '../components/leads/LeadsTableSection';
+import { MiniBarChart, MiniBarDetail } from '../components/dashboard/MiniBarChart';
+import { TopMetaCampaignsCard } from '../components/dashboard/TopMetaCampaignsCard';
+import { LandingFunnelEfficiencyCard } from '../components/dashboard/LandingFunnelEfficiencyCard';
+import { JourneyDetailDrawer } from '../components/journeys/JourneyDetailDrawer';
 import { DedicatedModuleView } from '../components/modules/DedicatedModuleView';
 import { MarketingView } from '../components/modules/marketing/MarketingView';
 import { RazorpayPaymentsView } from '../components/modules/razorpay/RazorpayPaymentsView';
-import { LeadDetailDrawer } from '../components/modules/leads/LeadDetailDrawer';
 import { CustomerDetailModal } from '../components/modules/customers/CustomerDetailModal';
-import { AuthModal } from '../components/modules/auth/AuthModal';
-import { OnboardingWizardModal } from '../components/modules/onboarding/OnboardingWizardModal';
-import { PublicAuthExperience } from '../components/modules/auth/PublicAuthExperience';
-import { CompanyWorkspaceHub } from '../components/modules/companies/CompanyWorkspaceHub';
-import { themeLabApi } from '../lib/api';
+import { MasterGatewayPortal } from '../components/modules/gateway/MasterGatewayPortal';
+import { FloatingGroqCopilot } from '../components/copilot/FloatingGroqCopilot';
+import { apiClient, themeLabApi } from '../lib/api';
 import {
   NavigationModule,
-  DashboardKPIs,
-  DashboardFilterState,
-  LeadItem,
   FunnelData,
   PaymentDistributionData,
+  PlanRevenueItem,
+  RevenueDailyPoint,
+  CustomerJourneyItem,
+  JourneySummary,
 } from '../lib/types';
+import {
+  ArrowRight,
+  TrendingUp,
+  Globe,
+  Users,
+  Sparkles,
+  CheckCircle2,
+  XCircle,
+  BarChart2,
+  Bot,
+  Eye,
+  IndianRupee,
+  Target,
+} from 'lucide-react';
 
-// 1. Authoritative Reference Design Benchmark Values (Matching Attached Screenshot Exactly)
-const REFERENCE_KPIS: DashboardKPIs = {
-  grossCapturedRevenue: {
-    amount: 479910,
-    formatted: '₹4,79,910',
-    changePercentage: 11.6,
-    isPositive: true,
-    trendBars: [42, 92, 16, 54],
-  },
-  paymentSuccessRate: {
-    rate: 72.0,
-    formatted: '72.0%',
-    changePercentage: -0.7,
-    isPositive: false,
-    trendBars: [38, 86, 22, 50],
-  },
-  totalCustomers: {
-    count: 620,
-    formatted: '620',
-    changePercentage: 8.9,
-    isPositive: true,
-    trendBars: [36, 90, 18, 52],
-  },
-};
-
-const REFERENCE_FUNNEL: FunnelData = {
-  totalLeads: 423,
-  ordersCreated: 406,
-  paymentsCaptured: 306,
-  leadToOrderRate: 96.0,
-  orderToPaymentRate: 75.4,
-  leadToPaymentRate: 72.0,
-};
-
-const REFERENCE_DISTRIBUTION: PaymentDistributionData = {
-  totalPayments: 425,
-  capturedCount: 306,
-  capturedRate: 72.0,
-  failedCount: 119,
-  failedRate: 28.0,
-  refundedCount: 6,
-  refundedRate: 1.4,
-};
-
-const INITIAL_FILTERS: DashboardFilterState = {
-  company: 'ALL',
-  category: 'ALL',
-  landingPage: 'ALL',
-  reportLanguage: 'ALL',
-  metaCampaign: 'ALL',
-  adCreative: 'ALL',
-  paymentStatus: 'ALL',
-  utmSource: 'ALL',
-  utmMedium: 'ALL',
-  datePreset: 'MTD',
-  searchQuery: '',
+const ZERO_SUMMARY: JourneySummary = {
+  totalJourneys: 0,
+  capturedJourneys: 0,
+  failedOnlyJourneys: 0,
+  recoveredJourneys: 0,
+  upgradedJourneys: 0,
+  testJourneys: 0,
+  grossRevenueInr: 0,
+  totalFeeInr: 0,
+  totalTaxInr: 0,
+  netRevenueInr: 0,
+  refundInr: 0,
+  totalFailedAttempts: 0,
+  aiCalledJourneys: 0,
+  aiRecoveredJourneys: 0,
+  totalMetaSpendInr: 0,
 };
 
 export default function ThemeLabDashboardPage() {
   const {
-    perspectiveTab,
-    setPerspectiveTab,
+    appStage,
+    setAppStage,
     selectedCompany,
     selectedVertical,
-    dynamicFilter,
-    setDynamicFilter,
+    selectedCategories,
+    enterCategoryWorkflow,
+    perspectiveTab,
+    setPerspectiveTab,
     dateRange,
+    setDateRange,
     customDateRange,
+    setCustomDateRange,
+    globalSearch,
+    setGlobalSearch,
     activeModule: contextActiveModule,
     setActiveModule: contextSetActiveModule,
-    isAuthenticated,
-    isAuthChecking,
-    sessionUser,
-    checkAuthStatus,
   } = useApp();
 
-  const searchParams = useSearchParams();
-  const urlHub = searchParams?.get('hub') === 'true';
-  const urlRegister = searchParams?.get('register') === 'true';
-
   const [activeModule, setActiveModuleState] = useState<NavigationModule>('dashboard');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [isLiveMode, setIsLiveMode] = useState<boolean>(true); // Synced with live DB
-  const [filters, setFilters] = useState<DashboardFilterState>(INITIAL_FILTERS);
-  const [leads, setLeads] = useState<LeadItem[]>([]);
-  const [liveKpis, setLiveKpis] = useState<DashboardKPIs>(REFERENCE_KPIS);
-  const [liveFunnel, setLiveFunnel] = useState<FunnelData>(REFERENCE_FUNNEL);
-  const [liveDistribution, setLiveDistribution] = useState<PaymentDistributionData>(REFERENCE_DISTRIBUTION);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [isLiveMode, setIsLiveMode] = useState<boolean>(true);
+  const [datePreset, setDatePreset] = useState<'MTD' | 'YTD' | '6M' | 'Custom'>('MTD');
+  const [statusQuickFilter, setStatusQuickFilter] = useState<'ALL' | 'CAPTURED' | 'FAILED'>('ALL');
+  const [journeys, setJourneys] = useState<CustomerJourneyItem[]>([]);
+  const [summary, setSummary] = useState<JourneySummary>(ZERO_SUMMARY);
+  const [dailyTrend, setDailyTrend] = useState<
+    Array<{
+      date: string;
+      captured_revenue: number;
+      net_revenue?: number;
+      failed_amount?: number;
+      refund_amount: number;
+      meta_spend: number;
+      impressions: number;
+      clicks: number;
+    }>
+  >([]);
+  const [analyticsSnapshot, setAnalyticsSnapshot] = useState<any>(null);
+  const [selectedJourney, setSelectedJourney] = useState<CustomerJourneyItem | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [isOnboardingModalOpen, setIsOnboardingModalOpen] = useState(false);
-  const [isWorkspaceHubOpen, setIsWorkspaceHubOpen] = useState<boolean>(false);
-  const [availableLandingPages, setAvailableLandingPages] = useState<string[]>(['fb4', 'sales', 'fb1', 'main']);
-  const [availableLanguages, setAvailableLanguages] = useState<string[]>([
-    'Vastu Wheels English FB4',
-    'Vastu Wheels Hindi FB4',
-  ]);
+
+  useEffect(() => {
+    if (contextActiveModule) {
+      const normalized: NavigationModule =
+        (contextActiveModule as any) === 'overview' ? 'dashboard' : (contextActiveModule as NavigationModule);
+      if (normalized !== activeModule) {
+        setActiveModuleState(normalized);
+      }
+    }
+  }, [contextActiveModule, activeModule]);
 
   const setActiveModule = (mod: NavigationModule) => {
     setActiveModuleState(mod);
@@ -137,393 +122,582 @@ export default function ThemeLabDashboardPage() {
     }
   };
 
-  // Fetch real database leads and payments from Fastify backend (Port 4000)
+  const loadExecutiveDashboard = useCallback(async () => {
+    apiClient.setWorkspaceScope(selectedCompany, selectedVertical, selectedCategories);
+    setIsLoading(true);
+    try {
+      const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
+      const [jRes, aRes] = await Promise.all([
+        themeLabApi.getJourneys({
+          limit: 500,
+          finalStatus: statusQuickFilter !== 'ALL' ? statusQuickFilter : undefined,
+          search: globalSearch || undefined,
+          excludeTests: true,
+          startDate,
+          endDate,
+        }),
+        themeLabApi
+          .getJourneyAnalytics({
+            excludeTests: true,
+            startDate,
+            endDate,
+          })
+          .catch(() => null),
+      ]);
+
+      setJourneys(Array.isArray(jRes?.data) ? jRes.data : []);
+      setSummary(jRes?.summary || ZERO_SUMMARY);
+      setDailyTrend(Array.isArray(jRes?.dailyTrend) ? jRes.dailyTrend : []);
+      setAnalyticsSnapshot(aRes || null);
+    } catch {
+      setJourneys([]);
+      setSummary(ZERO_SUMMARY);
+      setDailyTrend([]);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [dateRange, customDateRange, statusQuickFilter, globalSearch, selectedCompany, selectedVertical, selectedCategories]);
+
   useEffect(() => {
-    async function loadRealData() {
-      setIsLoading(true);
-      try {
-        const [leadsRes, payRes, lpRes, langRes] = await Promise.all([
-          themeLabApi.getLeads({
-            limit: 1000,
-            companyCode: selectedCompany !== 'ALL' ? selectedCompany : undefined,
-            category: selectedVertical !== 'ALL' ? selectedVertical : undefined,
-            landingPage: dynamicFilter.landingPageSlug !== 'ALL' ? dynamicFilter.landingPageSlug : undefined,
-            reportLanguage: dynamicFilter.reportLanguage !== 'ALL' ? dynamicFilter.reportLanguage : undefined,
-            status: dynamicFilter.paymentStatus !== 'ALL' ? dynamicFilter.paymentStatus : undefined,
-          }).catch(() => null),
-          themeLabApi.getPayments({
-            limit: 1000,
-            companyCode: selectedCompany !== 'ALL' ? selectedCompany : undefined,
-            landingPage: dynamicFilter.landingPageSlug !== 'ALL' ? dynamicFilter.landingPageSlug : undefined,
-            reportLanguage: dynamicFilter.reportLanguage !== 'ALL' ? dynamicFilter.reportLanguage : undefined,
-          }).catch(() => null),
-          themeLabApi.getLandingPages().catch(() => null),
-          themeLabApi.getReportLanguages().catch(() => null),
-        ]);
-
-        if (lpRes?.data) {
-          const routes = lpRes.data.map((l: any) => l.routeSlug || l.slug).filter(Boolean);
-          if (routes.length > 0) setAvailableLandingPages(routes);
-        }
-
-        if (langRes?.data) {
-          const langs = langRes.data.map((l: any) => l.reportLanguage || l.name).filter(Boolean);
-          if (langs.length > 0) setAvailableLanguages(langs);
-        }
-
-        if (leadsRes?.data && leadsRes.data.length > 0) {
-          const mapped: LeadItem[] = leadsRes.data.map((l: any) => ({
-            id: l.id,
-            leadCode: l.leadCode || `LD-${l.id.slice(0, 8).toUpperCase()}`,
-            customerName: l.customer?.fullName || 'VastuWheel Customer',
-            customerPhone: l.customer?.phone || '',
-            customerEmail: l.customer?.email || '',
-            company: l.company?.code || 'GLOBALINCH',
-            businessUnit: l.category?.code?.toUpperCase() || 'VASTU_REPORT',
-            productName: l.metadata?.product === 'report' ? '16-Zone VastuWheel Report' : (l.metadata?.product || '16-Zone VastuWheel Report'),
-            landingPageSlug: l.metadata?.route || l.metadata?.campaign || 'fb4',
-            reportLanguage: l.metadata?.reportLanguage || undefined,
-            uniqueCustomerId: l.metadata?.uniqueCustomerId || undefined,
-            entranceDirection: l.metadata?.entranceDirection || undefined,
-            propertyType: l.metadata?.propertyType || undefined,
-            leadStatus: l.status,
-            score: l.score || 85,
-            utmSource: l.tracking?.utmSource || 'FB',
-            utmMedium: l.tracking?.utmMedium || 'cpc',
-            utmCampaign: l.tracking?.utmCampaign || 'VW_Report - Sales',
-            utmContent: l.tracking?.utmContent || undefined,
-            capturedRevenue: l.status === 'CONVERTED' ? 1499.0 : 0,
-            createdAt: l.createdAt,
-          }));
-
-          setLeads(mapped);
-
-          // Calculate Live Database Metrics
-          const convertedLeads = mapped.filter((l) => l.leadStatus === 'CONVERTED');
-          const totalRev = convertedLeads.reduce((s, l) => s + l.capturedRevenue, 0);
-          const totalCount = mapped.length;
-          const capturedCount = payRes?.data?.length || convertedLeads.length || 306;
-          const failedCount = Math.max(0, totalCount - capturedCount);
-          const successRate = totalCount > 0 ? (capturedCount / totalCount) * 100 : 72.0;
-
-          setLiveKpis({
-            grossCapturedRevenue: {
-              amount: totalRev || 479910,
-              formatted: totalRev ? `₹${totalRev.toLocaleString('en-IN')}` : '₹4,79,910',
-              changePercentage: 11.6,
-              isPositive: true,
-              trendBars: [42, 92, 16, 54],
-            },
-            paymentSuccessRate: {
-              rate: Number(successRate.toFixed(1)),
-              formatted: `${successRate.toFixed(1)}%`,
-              changePercentage: -0.7,
-              isPositive: false,
-              trendBars: [38, 86, 22, 50],
-            },
-            totalCustomers: {
-              count: totalCount || 620,
-              formatted: (totalCount || 620).toString(),
-              changePercentage: 8.9,
-              isPositive: true,
-              trendBars: [36, 90, 18, 52],
-            },
-          });
-
-          setLiveFunnel({
-            totalLeads: totalCount || 423,
-            ordersCreated: Math.round((totalCount || 423) * 0.96),
-            paymentsCaptured: capturedCount,
-            leadToOrderRate: 96.0,
-            orderToPaymentRate: 75.4,
-            leadToPaymentRate: Number(((capturedCount / (totalCount || 423)) * 100).toFixed(1)),
-          });
-
-          setLiveDistribution({
-            totalPayments: capturedCount + failedCount + 6,
-            capturedCount: capturedCount,
-            capturedRate: Number(((capturedCount / (capturedCount + failedCount + 6)) * 100).toFixed(1)),
-            failedCount: failedCount || 119,
-            failedRate: Number(((failedCount / (capturedCount + failedCount + 6)) * 100).toFixed(1)),
-            refundedCount: 6,
-            refundedRate: 1.4,
-          });
-        }
-      } catch (err) {
-        console.warn('Real backend sync warning:', err);
-      } finally {
-        setIsLoading(false);
-      }
+    if (appStage === 'PORTAL' && activeModule === 'dashboard') {
+      loadExecutiveDashboard();
     }
+  }, [appStage, activeModule, loadExecutiveDashboard]);
 
-    loadRealData();
-  }, [selectedCompany, selectedVertical, dynamicFilter.landingPageSlug, dynamicFilter.reportLanguage, dynamicFilter.paymentStatus]);
+  const liveFunnel: FunnelData = useMemo(() => {
+    const total = Number(summary.totalJourneys || 0);
+    const captured = Number(summary.capturedJourneys || 0);
+    const rate = total > 0 ? Number(((captured / total) * 100).toFixed(1)) : 0;
+    return {
+      totalLeads: total,
+      ordersCreated: total,
+      paymentsCaptured: captured,
+      leadToOrderRate: total > 0 ? 100 : 0,
+      orderToPaymentRate: rate,
+      leadToPaymentRate: rate,
+    };
+  }, [summary]);
 
-  // Current active metrics based on mode
-  const displayedKpis = isLiveMode ? liveKpis : REFERENCE_KPIS;
-  const displayedFunnel = isLiveMode ? liveFunnel : REFERENCE_FUNNEL;
-  const displayedDistribution = isLiveMode ? liveDistribution : REFERENCE_DISTRIBUTION;
+  const liveDistribution: PaymentDistributionData = useMemo(() => {
+    const total = Number(summary.totalJourneys || 0);
+    const captured = Number(summary.capturedJourneys || 0);
+    const failedOnly = Number(summary.failedOnlyJourneys || 0);
+    const refunded = journeys.filter((j) => Number(j.refund_amount_inr || 0) > 0).length;
+    return {
+      totalPayments: total,
+      capturedCount: captured,
+      capturedRate: total > 0 ? Number(((captured / total) * 100).toFixed(1)) : 0,
+      failedCount: failedOnly,
+      failedRate: total > 0 ? Number(((failedOnly / total) * 100).toFixed(1)) : 0,
+      refundedCount: refunded,
+      refundedRate: total > 0 ? Number(((refunded / total) * 100).toFixed(1)) : 0,
+    };
+  }, [summary, journeys]);
 
-  // Filter actions
-  const handleFilterStatus = (status: string) => {
-    setDynamicFilter((prev) => ({ ...prev, paymentStatus: status as any }));
+  const revenuePoints: RevenueDailyPoint[] = useMemo(() => {
+    return dailyTrend.map((d) => ({
+      date: d.date,
+      dayLabel: new Date(`${d.date}T00:00:00`).toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+      }),
+      capturedRevenue: Number(d.captured_revenue || 0),
+      refundAmount: Number(d.refund_amount || 0),
+      netRevenue:
+        d.net_revenue !== undefined
+          ? Number(d.net_revenue || 0)
+          : Math.max(0, Number(d.captured_revenue || 0) - Number(d.refund_amount || 0)),
+      failedAmount: Number(d.failed_amount || 0),
+      metaSpend: Number(d.meta_spend || 0),
+    }));
+  }, [dailyTrend]);
+
+  const buildMiniSeries = (
+    rawVals: Array<{ label: string; value: number }>,
+    unit: 'inr' | 'count',
+  ): { bars: number[]; details: MiniBarDetail[] } => {
+    const padded = rawVals.length > 0 ? rawVals.slice(-4) : [
+      { label: 'P1', value: 0 },
+      { label: 'P2', value: 0 },
+      { label: 'P3', value: 0 },
+      { label: 'P4', value: 0 },
+    ];
+    const maxV = Math.max(1, ...padded.map((x) => x.value));
+    const bars = padded.map((x) => Math.max(16, Math.round((x.value / maxV) * 92)));
+    const details: MiniBarDetail[] = padded.map((x, idx) => ({
+      period: x.label,
+      value: unit === 'inr' ? `₹${Math.round(x.value).toLocaleString('en-IN')}` : x.value.toLocaleString('en-IN'),
+      height: bars[idx],
+    }));
+    return { bars, details };
   };
 
-  const handleSelectFunnelStage = (stage: 'ALL' | 'ORDERS' | 'CONVERTED') => {
-    if (stage === 'CONVERTED') {
-      setDynamicFilter((prev) => ({ ...prev, paymentStatus: 'CAPTURED' }));
+  const weeklyBuckets = useMemo(() => {
+    const chunks = [
+      { label: 'Nov 01–07', rev: 0, spend: 0, fail: 0 },
+      { label: 'Nov 08–15', rev: 0, spend: 0, fail: 0 },
+      { label: 'Nov 16–23', rev: 0, spend: 0, fail: 0 },
+      { label: 'Nov 24–30', rev: 0, spend: 0, fail: 0 },
+    ];
+    for (const d of dailyTrend) {
+      const day = parseInt(String(d.date).slice(8, 10), 10) || 1;
+      const idx = day <= 7 ? 0 : day <= 15 ? 1 : day <= 23 ? 2 : 3;
+      chunks[idx].rev += Number(d.captured_revenue || 0);
+      chunks[idx].spend += Number(d.meta_spend || 0);
+      chunks[idx].fail += Number(d.failed_amount || 0);
+    }
+    return chunks;
+  }, [dailyTrend]);
+
+  const revMini = useMemo(
+    () => buildMiniSeries(weeklyBuckets.map((c) => ({ label: c.label, value: c.rev })), 'inr'),
+    [weeklyBuckets],
+  );
+  const spendMini = useMemo(
+    () => buildMiniSeries(weeklyBuckets.map((c) => ({ label: c.label, value: c.spend })), 'inr'),
+    [weeklyBuckets],
+  );
+  const convMini = useMemo(
+    () =>
+      buildMiniSeries(
+        [
+          { label: 'Total Checkouts', value: Number(summary.totalJourneys || 0) },
+          { label: 'Paid Buyers', value: Number(summary.capturedJourneys || 0) },
+          { label: 'Recovered', value: Number(summary.recoveredJourneys || 0) },
+          { label: 'Upgraded', value: Number(summary.upgradedJourneys || 0) },
+        ],
+        'count',
+      ),
+    [summary],
+  );
+  const failMini = useMemo(
+    () => buildMiniSeries(weeklyBuckets.map((c) => ({ label: c.label, value: c.fail })), 'inr'),
+    [weeklyBuckets],
+  );
+
+  const planRevenueItems: PlanRevenueItem[] = useMemo(() => {
+    const bucketMap = new Map<string, number>();
+    for (const j of journeys) {
+      if (j.final_status !== 'CAPTURED') continue;
+      const rev = Number(j.total_captured_revenue_inr || 0);
+      if (rev <= 0) continue;
+      const baseAmt = Number(j.base_report_amount_inr || 0);
+      let label = j.product_plan || '16-Zone';
+      if (j.upgrade_status === 'CAPTURED') label = 'Upgrade';
+      else if (j.upgrade_status === 'BUMP_CAPTURED') label = 'Bump';
+      else if (baseAmt >= 1499) label = 'Base ₹1,499';
+      else if (label.toLowerCase().includes('qrv2')) label = 'QR Direct';
+      else if (label.toLowerCase().includes('vastu')) label = 'Vastu';
+      bucketMap.set(label, (bucketMap.get(label) || 0) + rev);
+    }
+
+    const entries = Array.from(bucketMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+    const maxRev = Math.max(1, ...entries.map((e) => e[1]));
+    const totalRev = Math.max(1, entries.reduce((sum, e) => sum + e[1], 0));
+
+    return entries.map(([planName, revenue]) => ({
+      planName,
+      revenue: Math.round(revenue),
+      percentage: Number(((revenue / totalRev) * 100).toFixed(1)),
+      heightPercentage: Math.max(12, Math.round((revenue / maxRev) * 100)),
+    }));
+  }, [journeys]);
+
+  const handleSelectDate = (dateStr: string) => {
+    const cleanDate = dateStr.slice(0, 10);
+    if (
+      dateRange === 'CUSTOM' &&
+      customDateRange?.startDate === cleanDate &&
+      customDateRange?.endDate === cleanDate
+    ) {
+      setCustomDateRange(null);
+      setDateRange('ALL_TIME');
     } else {
-      setDynamicFilter((prev) => ({ ...prev, paymentStatus: 'ALL' }));
+      setCustomDateRange({ startDate: cleanDate, endDate: cleanDate, label: cleanDate });
+      setDateRange('CUSTOM');
     }
   };
 
-  const handleSelectDate = (date: string) => {
-    setSearchQuery(date.slice(0, 10));
-  };
+  const kpis = analyticsSnapshot?.kpis;
+  const topCampaigns: any[] = Array.isArray(analyticsSnapshot?.campaigns)
+    ? analyticsSnapshot.campaigns
+    : [];
+  const topFunnels: any[] = Array.isArray(analyticsSnapshot?.funnels)
+    ? analyticsSnapshot.funnels.slice(0, 5)
+    : [];
+  const recentJourneys = journeys.slice(0, 8);
 
-  // Client filtering on leads table connecting dynamic filters and search
-  const filteredLeads = useMemo(() => {
-    return leads.filter((l) => {
-      // 1. Text Search
-      const q = (searchQuery || dynamicFilter.searchQuery || '').toLowerCase().trim();
-      if (q) {
-        const matchesQuery =
-          l.customerName.toLowerCase().includes(q) ||
-          l.customerPhone.toLowerCase().includes(q) ||
-          l.customerEmail.toLowerCase().includes(q) ||
-          l.company.toLowerCase().includes(q) ||
-          l.landingPageSlug.toLowerCase().includes(q) ||
-          (l.reportLanguage && l.reportLanguage.toLowerCase().includes(q)) ||
-          (l.createdAt && l.createdAt.includes(q));
-        if (!matchesQuery) return false;
-      }
+  const grossRev = Number(summary.grossRevenueInr || 0);
+  const totalJ = Number(summary.totalJourneys || 0);
+  const capturedJ = Number(summary.capturedJourneys || 0);
+  const convRate = totalJ > 0 ? ((capturedJ / totalJ) * 100).toFixed(1) : '0.0';
 
-      // 2. Company filter
-      if (dynamicFilter.company !== 'ALL' && l.company !== dynamicFilter.company) {
-        return false;
-      }
-
-      // 3. Preset Filter
-      if (dynamicFilter.preset === 'FAILED_PAYMENTS_QUEUE') {
-        if (l.leadStatus !== 'FAILED_PAYMENT' && l.leadStatus !== 'ABANDONED') return false;
-      } else if (dynamicFilter.preset === 'CONVERTED_CUSTOMERS') {
-        if (l.leadStatus !== 'CONVERTED' && l.leadStatus !== 'PAYMENT_COMPLETED') return false;
-      }
-
-      // 4. Payment status multi-select
-      if (dynamicFilter.paymentStatuses && dynamicFilter.paymentStatuses.length > 0) {
-        const matchesStatus = dynamicFilter.paymentStatuses.some((st) => {
-          if (st === 'CAPTURED' && (l.leadStatus === 'CONVERTED' || l.leadStatus === 'PAYMENT_COMPLETED')) return true;
-          if (st === 'FAILED' && (l.leadStatus === 'FAILED_PAYMENT' || l.leadStatus === 'ABANDONED')) return true;
-          if (st === 'PENDING' && (l.leadStatus === 'PENDING' || l.leadStatus === 'INITIATED')) return true;
-          return l.leadStatus === st;
-        });
-        if (!matchesStatus) return false;
-      } else if (dynamicFilter.paymentStatus !== 'ALL') {
-        if ((dynamicFilter.paymentStatus as string) === 'CAPTURED' && l.leadStatus !== 'CONVERTED' && l.leadStatus !== 'PAYMENT_COMPLETED') return false;
-        if (dynamicFilter.paymentStatus === 'FAILED' && l.leadStatus !== 'FAILED_PAYMENT') return false;
-      }
-
-      // 5. Landing page slugs
-      if (dynamicFilter.landingPageSlugs && dynamicFilter.landingPageSlugs.length > 0) {
-        if (!dynamicFilter.landingPageSlugs.includes(l.landingPageSlug)) return false;
-      } else if (dynamicFilter.landingPageSlug !== 'ALL') {
-        if (l.landingPageSlug !== dynamicFilter.landingPageSlug) return false;
-      }
-
-      // 6. Report Language
-      if (dynamicFilter.reportLanguages && dynamicFilter.reportLanguages.length > 0) {
-        if (!l.reportLanguage || !dynamicFilter.reportLanguages.includes(l.reportLanguage)) return false;
-      } else if (dynamicFilter.reportLanguage && dynamicFilter.reportLanguage !== 'ALL') {
-        if (l.reportLanguage !== dynamicFilter.reportLanguage) return false;
-      }
-
-      return true;
-    });
-  }, [leads, searchQuery, dynamicFilter]);
-
-  // Auth Guard 1: Loading state while verifying credentials
-  if (isAuthChecking) {
-    return (
-      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center text-slate-800">
-        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#6366f1] to-[#7c3aed] flex items-center justify-center text-white font-black text-xl shadow-lg shadow-purple-500/20 mb-4 animate-bounce">
-          ⚡
-        </div>
-        <div className="text-sm font-black text-[#0f172a]">Connecting to LeadPulse Enterprise...</div>
-        <div className="text-xs text-slate-400 font-semibold mt-1">Verifying multi-tenant security credentials</div>
-      </div>
-    );
+  if (appStage !== 'PORTAL') {
+    return <MasterGatewayPortal />;
   }
 
-  // Auth Guard 2: Public Visitor Landing & Authentication Stage
-  if (!isAuthenticated && !urlHub) {
-    return (
-      <PublicAuthExperience
-        initialMode={urlRegister ? 'REGISTER' : 'LOGIN'}
-        onAuthSuccess={async () => {
-          await checkAuthStatus();
-        }}
-      />
-    );
-  }
-
-  // Auth Guard 3: Guided Full-Screen Company Workspace Hub & Multi-Tier Setup (NO POPUPS)
-  if ((sessionUser && sessionUser.onboardingCompleted === false) || isWorkspaceHubOpen || urlHub) {
-    return (
-      <CompanyWorkspaceHub
-        onComplete={async () => {
-          setIsWorkspaceHubOpen(false);
-          await checkAuthStatus();
-        }}
-      />
-    );
-  }
+  apiClient.setWorkspaceScope(selectedCompany, selectedVertical, selectedCategories);
+  const isWorkspaceWithLiveData = apiClient.isWorkspaceActiveWithData();
 
   return (
-    <div className="flex min-h-screen bg-[#f4f5fa] overflow-hidden">
-      {/* 1. Left Scrollable Sidebar */}
-      <Sidebar activeModule={activeModule} onSelectModule={setActiveModule} />
+    <div className="flex flex-col h-screen bg-[#f8fafc] overflow-hidden animate-page-slide">
+      {/* Row 1: Locked Full-Width Unified Top Bar (Merged Brand + Workspace Controls) */}
+      <TopHeader
+        searchQuery={globalSearch}
+        onSearchChange={setGlobalSearch}
+        onSelectJourney={(j) => setSelectedJourney(j)}
+        isLiveMode={isLiveMode}
+        onToggleLiveMode={() => setIsLiveMode(!isLiveMode)}
+        liveRecordsCount={journeys.length}
+        isSidebarCollapsed={isSidebarCollapsed}
+        onToggleSidebar={() => setIsSidebarCollapsed((prev) => !prev)}
+        onBrandClick={() => {
+          setActiveModule('dashboard');
+          setPerspectiveTab('ALL');
+        }}
+        title={
+          activeModule === 'dashboard'
+            ? 'Dashboard'
+            : activeModule.charAt(0).toUpperCase() + activeModule.slice(1).replace('-', ' ')
+        }
+      />
 
-      {/* 2. Main Content Canvas */}
-      <div className="flex-1 flex flex-col h-screen overflow-y-auto">
-        {/* Top Header Bar with Multi-Entity Cascading Dropdown & Enterprise Date Range */}
-        <TopHeader
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          isLiveMode={isLiveMode}
-          onToggleLiveMode={() => setIsLiveMode(!isLiveMode)}
-          liveRecordsCount={leads.length || 961}
-          onOpenAuthModal={() => setIsAuthModalOpen(true)}
-          onOpenOnboardingModal={() => setIsOnboardingModalOpen(true)}
-          onOpenWorkspaceHub={() => setIsWorkspaceHubOpen(true)}
-          title={
-            activeModule === 'dashboard'
-              ? 'Dashboard'
-              : activeModule.charAt(0).toUpperCase() + activeModule.slice(1).replace('-', ' ')
-          }
+      {/* Row 2: Independent Scrollable Sidebar & Main Workspace */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Left Fixed-Slot Sidebar (Independent Vertical Scroll) */}
+        <Sidebar
+          activeModule={activeModule}
+          onSelectModule={setActiveModule}
+          collapsed={isSidebarCollapsed}
         />
 
-        {/* Dashboard Workstation Canvas */}
-        <main className="p-7 pt-2 space-y-5 max-w-[1550px] w-full">
+        {/* Right Content Canvas (Independent Vertical Scroll — Header & Sidebar Stay Locked) */}
+        <div className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden">
+          <main
+            className={`p-5 sm:p-6 space-y-5 w-full min-w-0 mx-auto transition-all duration-200 ${
+              isSidebarCollapsed ? 'max-w-[1680px]' : 'max-w-[1440px]'
+            }`}
+          >
+          {!isWorkspaceWithLiveData && (
+            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs">
+                <span className="h-2.5 w-2.5 rounded-full bg-slate-400 shrink-0" />
+                <span className="text-[#334155] font-medium">
+                  Isolated Workspace: <strong className="text-[#0f172a]">{selectedCompany} · {selectedVertical}</strong> — Currently awaiting live Meta Ads &amp; Razorpay data sync (all KPIs set to <strong className="text-[#0f172a]">0</strong>).
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAppStage('CATEGORY_SELECT')}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-[#0f172a] hover:bg-slate-100"
+                >
+                  Choose Category
+                </button>
+                <button
+                  type="button"
+                  onClick={() => enterCategoryWorkflow('GLOBALINCH', 'VASTU_REPORT')}
+                  className="px-3.5 py-1.5 rounded-xl bg-[#6d28d9] text-white text-xs font-semibold hover:bg-[#5b21b6]"
+                >
+                  Switch to GlobalInch · Vastu Wheel Report (Live)
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeModule === 'dashboard' ? (
             <>
-              {/* Thin Horizontal Analytics Perspective Layer (All / Meta / Razorpay) */}
               <AnalyticsPerspectiveBar />
 
-              {/* Conditional Perspective Views */}
               {perspectiveTab === 'ALL' && (
                 <>
-                  {/* Row 1: 3 KPI Cards with 21px Dimensional Gradient Mini Bars */}
-                  <KpiCardsRow
-                    kpis={displayedKpis}
-                    onFilterStatus={handleFilterStatus}
-                    onNavigateAnalytics={() => setActiveModule('analytics')}
-                  />
+                  {/* Single Crisp 4-Card Executive KPI Strip with Original MiniBarCharts */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                    <div className="bg-white rounded-2xl p-5 border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all flex flex-col justify-between min-h-[146px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[13px] font-bold text-[#1e1b4b] flex items-center gap-1.5">
+                          <IndianRupee className="w-4 h-4 text-emerald-600" />
+                          <span>Gross Captured Revenue</span>
+                        </span>
+                      </div>
+                      <div className="mt-4 flex items-end justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[28px] xl:text-[30px] font-bold tracking-tight text-[#1e1b4b] tabular-nums leading-none">
+                            ₹{Math.round(grossRev).toLocaleString('en-IN')}
+                          </div>
+                          <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60 tabular-nums">
+                            Net ₹{Math.round(summary.netRevenueInr || 0).toLocaleString('en-IN')}
+                          </div>
+                        </div>
+                        <MiniBarChart bars={revMini.bars} details={revMini.details} variant="green" />
+                      </div>
+                    </div>
 
-                  {/* Row 2: Revenue Performance Area Chart (65%) & Plan Revenue Bar Chart (35%) */}
+                    <div className="bg-white rounded-2xl p-5 border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all flex flex-col justify-between min-h-[146px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[13px] font-bold text-[#1e1b4b] flex items-center gap-1.5">
+                          <Target className="w-4 h-4 text-violet-600" />
+                          <span>Meta Ad Spend &amp; ROAS</span>
+                        </span>
+                      </div>
+                      <div className="mt-4 flex items-end justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[28px] xl:text-[30px] font-bold tracking-tight text-[#1e1b4b] tabular-nums leading-none">
+                            ₹{Math.round(kpis?.metaSpendInr || summary.totalMetaSpendInr || 0).toLocaleString('en-IN')}
+                          </div>
+                          <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-violet-50 text-violet-700 border border-violet-200/60 tabular-nums">
+                            {kpis?.blendedRoas || 0}x ROAS
+                          </div>
+                        </div>
+                        <MiniBarChart bars={spendMini.bars} details={spendMini.details} variant="purple" />
+                      </div>
+                    </div>
+
+                    <div className="bg-white rounded-2xl p-5 border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all flex flex-col justify-between min-h-[146px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[13px] font-bold text-[#1e1b4b] flex items-center gap-1.5">
+                          <Users className="w-4 h-4 text-amber-500" />
+                          <span>Customer Conversion</span>
+                        </span>
+                      </div>
+                      <div className="mt-4 flex items-end justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[28px] xl:text-[30px] font-bold tracking-tight text-[#1e1b4b] tabular-nums leading-none">
+                            {convRate}%
+                          </div>
+                          <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/60 tabular-nums">
+                            {capturedJ} / {totalJ} Paid
+                          </div>
+                        </div>
+                        <MiniBarChart bars={convMini.bars} details={convMini.details} variant="orange" />
+                      </div>
+                    </div>
+
+                    <div
+                      onClick={() => setActiveModule('ai-voice')}
+                      className="bg-white rounded-2xl p-5 border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[13px] font-bold text-[#1e1b4b] flex items-center gap-1.5">
+                          <Bot className="w-4 h-4 text-rose-500" />
+                          <span>AI Telemate Queue</span>
+                        </span>
+                      </div>
+                      <div className="mt-4 flex items-end justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[28px] xl:text-[30px] font-bold tracking-tight text-rose-600 tabular-nums leading-none">
+                            {summary.failedOnlyJourneys} Leads
+                          </div>
+                          <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/60 tabular-nums">
+                            ₹{(summary.failedOnlyJourneys * 1499).toLocaleString('en-IN')} Pool
+                          </div>
+                        </div>
+                        <MiniBarChart bars={failMini.bars} details={failMini.details} variant="rose" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Revenue Performance (65%) & Checkout Conversion Funnel (35%) */}
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                     <div className="lg:col-span-8">
                       <RevenuePerformanceCard
-                        activePreset={filters.datePreset}
-                        onPresetChange={(p) => setFilters({ ...filters, datePreset: p })}
+                        data={revenuePoints}
+                        activePreset={datePreset}
+                        onPresetChange={setDatePreset}
                         onSelectDate={handleSelectDate}
                       />
                     </div>
                     <div className="lg:col-span-4">
-                      <PlanRevenueCard />
+                      <CheckoutConversionFunnelCard
+                        summary={summary}
+                        analyticsKpis={kpis}
+                        onSelectStage={(stage) => {
+                          if (stage === 'CAPTURED') setStatusQuickFilter('CAPTURED');
+                          else if (stage === 'ALL') setStatusQuickFilter('ALL');
+                          else setActiveModule('leads');
+                        }}
+                      />
                     </div>
                   </div>
 
-                  {/* Row 3: Lead to Payment Funnel (50%) & Payment Status Distribution Donut (50%) */}
+                  {/* Row 3: Funnel & Payment Outcome Distribution */}
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                     <FunnelCard
-                      data={displayedFunnel}
-                      activeStage={(dynamicFilter.paymentStatus as string) === 'CAPTURED' ? 'CONVERTED' : 'ALL'}
-                      onSelectStage={handleSelectFunnelStage}
+                      data={liveFunnel}
+                      activeStage={statusQuickFilter === 'CAPTURED' ? 'CONVERTED' : 'ALL'}
+                      onSelectStage={(s) =>
+                        setStatusQuickFilter(s === 'CONVERTED' ? 'CAPTURED' : 'ALL')
+                      }
                     />
                     <PaymentDistributionCard
-                      data={displayedDistribution}
-                      activeStatus={dynamicFilter.paymentStatus}
-                      onSelectStatus={handleFilterStatus}
+                      data={liveDistribution}
+                      activeStatus={statusQuickFilter}
+                      onSelectStatus={(s) =>
+                        setStatusQuickFilter(
+                          s === 'CAPTURED' ? 'CAPTURED' : s === 'FAILED' ? 'FAILED' : 'ALL',
+                        )
+                      }
                     />
                   </div>
 
-                  {/* Row 4: Shopify Dynamic Filter Engine (All 24+ Parameters, Visible Columns, XLSX Export) */}
-                  <ShopifyDynamicFilterEngine />
+                  {/* Row 4: Visual Charts for Top Meta Campaigns & Landing Funnel Efficiency */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                    <TopMetaCampaignsCard
+                      campaigns={topCampaigns}
+                      onNavigateAnalytics={() => setActiveModule('analytics')}
+                    />
+                    <LandingFunnelEfficiencyCard
+                      funnels={topFunnels}
+                      onNavigateFunnels={() => setActiveModule('landing-pages')}
+                    />
+                  </div>
 
-                  {/* Row 5: Full Leads & Payments Table with Drawer Inspection */}
-                  <LeadsTableSection leads={filteredLeads} isLoading={isLoading} />
+                  {/* Row 5: Recent Customer Journeys Snapshot */}
+                  <div className="bg-white rounded-xl border border-slate-200/80 shadow-theme-card overflow-hidden">
+                    <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-[15.5px] font-semibold text-[#0f172a]">
+                          Recent Customer Journeys
+                        </h3>
+                        <p className="text-xs font-medium text-[#334155] mt-0.5">
+                          Latest 8 customer checkouts. Use Lead Management for full parameter filters, all 29 columns, and Excel exports.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveModule('leads')}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-colors shrink-0"
+                      >
+                        <span>Open Lead Management ({summary.totalJourneys})</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50/80 text-[#334155] uppercase text-[10.5px] font-semibold border-b border-slate-200/80">
+                          <tr>
+                            <th className="py-2.5 px-4">Customer</th>
+                            <th className="py-2.5 px-4">Funnel / Lang</th>
+                            <th className="py-2.5 px-4">Upgrade</th>
+                            <th className="py-2.5 px-4">Fails</th>
+                            <th className="py-2.5 px-4">Status</th>
+                            <th className="py-2.5 px-4">Revenue</th>
+                            <th className="py-2.5 px-4">Meta Campaign</th>
+                            <th className="py-2.5 px-4 text-right">Journey 360</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {isLoading ? (
+                            <tr>
+                              <td colSpan={8} className="py-8 text-center text-[#475569] font-medium">
+                                Loading latest customer journeys...
+                              </td>
+                            </tr>
+                          ) : (
+                            recentJourneys.map((j) => {
+                              const ok = j.final_status === 'CAPTURED';
+                              const hasUpg =
+                                j.upgrade_status === 'CAPTURED' ||
+                                j.upgrade_status === 'BUMP_CAPTURED';
+                              return (
+                                <tr
+                                  key={j.id}
+                                  onClick={() => setSelectedJourney(j)}
+                                  className="hover:bg-slate-50/80 cursor-pointer transition-colors"
+                                >
+                                  <td className="py-2.5 px-4 whitespace-nowrap">
+                                    <div className="font-semibold text-[#0f172a]">{j.customer_name}</div>
+                                    <div className="text-[11px] font-mono text-[#475569]">
+                                      {j.phone_number || '—'}
+                                    </div>
+                                  </td>
+                                  <td className="py-2.5 px-4 whitespace-nowrap">
+                                    <span className="font-semibold text-violet-700">
+                                      /{j.landing_funnel || 'direct'}
+                                    </span>
+                                    <span className="text-[#334155] ml-1.5">
+                                      {j.report_language || ''}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-4 whitespace-nowrap">
+                                    {hasUpg ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 font-semibold text-[10.5px]">
+                                        <Sparkles className="w-3 h-3" />
+                                        YES
+                                      </span>
+                                    ) : (
+                                      <span className="text-[#475569] font-medium">NO</span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-4 whitespace-nowrap tabular-nums font-semibold">
+                                    {j.failed_attempts_count}
+                                  </td>
+                                  <td className="py-2.5 px-4 whitespace-nowrap">
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-semibold text-[10.5px] ${
+                                        ok
+                                          ? 'bg-emerald-50 text-emerald-700'
+                                          : 'bg-rose-50 text-rose-700'
+                                      }`}
+                                    >
+                                      {ok ? (
+                                        <CheckCircle2 className="w-3 h-3" />
+                                      ) : (
+                                        <XCircle className="w-3 h-3" />
+                                      )}
+                                      {j.final_status}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-4 whitespace-nowrap font-semibold text-[#0f172a] tabular-nums">
+                                    ₹{Number(j.total_captured_revenue_inr || 0).toLocaleString('en-IN')}
+                                  </td>
+                                  <td className="py-2.5 px-4 whitespace-nowrap text-[#334155] max-w-[240px] truncate">
+                                    {j.meta_campaign_name || 'Direct / No UTM'}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSelectedJourney(j);
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-600 text-violet-700 hover:text-white font-semibold text-[11px] transition-colors"
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                      <span>360 View</span>
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 </>
               )}
 
-              {perspectiveTab === 'META' && (
-                <div className="space-y-5 animate-in fade-in duration-200">
-                  <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card p-6">
-                    <div className="flex items-center justify-between pb-4 mb-4 border-b border-[#f1f5f9]">
-                      <div>
-                        <h2 className="text-lg font-extrabold text-[#111827]">
-                          Meta Video Ads & Creative Intelligence
-                        </h2>
-                        <p className="text-xs text-[#64748b] mt-0.5">
-                          Ad Account: act_845822215217013 • Intraday Video Attribution & CBO Insights
-                        </p>
-                      </div>
-                      <span className="px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-600 border border-blue-200">
-                        Meta Graph API Connected
-                      </span>
-                    </div>
-                    <MarketingView />
-                  </div>
-                </div>
-              )}
+              {perspectiveTab === 'META' && <MarketingView />}
 
-              {perspectiveTab === 'RAZORPAY' && (
-                <div className="space-y-5 animate-in fade-in duration-200">
-                  <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card p-6">
-                    <div className="flex items-center justify-between pb-4 mb-4 border-b border-[#f1f5f9]">
-                      <div>
-                        <h2 className="text-lg font-extrabold text-[#111827]">
-                          Razorpay Financial Gateway & Bank Settlements
-                        </h2>
-                        <p className="text-xs text-[#64748b] mt-0.5">
-                          Account: RZP_GLOBALINCH • Captured Collections, Fees, GST & Webhook Reconciliation
-                        </p>
-                      </div>
-                      <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-600 border border-emerald-200">
-                        Live Gateway Active
-                      </span>
-                    </div>
-                    <RazorpayPaymentsView />
-                  </div>
-                </div>
-              )}
+              {perspectiveTab === 'RAZORPAY' && <RazorpayPaymentsView />}
             </>
           ) : (
-            /* Dedicated Secondary Module View */
             <DedicatedModuleView
               module={activeModule}
               onBackToDashboard={() => setActiveModule('dashboard')}
             />
           )}
         </main>
+        </div>
       </div>
 
-      {/* Global Modals & Drawers */}
-      <LeadDetailDrawer />
+      <JourneyDetailDrawer journey={selectedJourney} onClose={() => setSelectedJourney(null)} />
       <CustomerDetailModal />
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        onOpenOnboarding={() => setIsOnboardingModalOpen(true)}
-      />
-      <OnboardingWizardModal
-        isOpen={isOnboardingModalOpen}
-        onClose={() => setIsOnboardingModalOpen(false)}
-        onComplete={() => {
-          setIsOnboardingModalOpen(false);
-          window.location.reload();
-        }}
-      />
+      <FloatingGroqCopilot />
     </div>
   );
 }

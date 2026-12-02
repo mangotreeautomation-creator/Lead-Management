@@ -20,27 +20,50 @@ import {
   Lock,
   ScrollText,
   Settings,
-  Crown,
   Activity,
 } from 'lucide-react';
 import { NavigationModule } from '../../lib/types';
+import { useApp } from '../../context/AppContext';
+import { apiClient } from '../../lib/api';
 
 interface SidebarProps {
   activeModule: NavigationModule;
   onSelectModule: (module: NavigationModule) => void;
+  collapsed?: boolean;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeModule, onSelectModule }) => {
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeModule,
+  onSelectModule,
+  collapsed = false,
+}) => {
+  const { selectedCompany, selectedVertical, selectedCategories, setAppStage } = useApp();
+  apiClient.setWorkspaceScope(selectedCompany, selectedVertical, selectedCategories);
+  const hasLive = apiClient.isWorkspaceActiveWithData();
+  const compName =
+    selectedCompany === 'ALL'
+      ? 'All Companies'
+      : selectedCompany === 'VASTU_SHIKHAR'
+      ? 'Vastu Shikhar'
+      : selectedCompany === 'MANGO_TREE'
+      ? 'Mango Tree Tech'
+      : 'GlobalInch';
+  const catName =
+    selectedVertical === 'VASTU_REPORT'
+      ? 'Vastu Wheel Report'
+      : selectedVertical === 'ALL'
+      ? 'All Categories'
+      : selectedVertical;
   const navSections = [
     {
-      group: 'OVERVIEW',
+      group: 'Overview',
       items: [
         { id: 'dashboard' as NavigationModule, label: 'Dashboard', icon: Home },
         { id: 'analytics' as NavigationModule, label: 'Analytics', icon: BarChart2 },
       ],
     },
     {
-      group: 'LEAD & CUSTOMERS',
+      group: 'Lead & Customers',
       items: [
         { id: 'leads' as NavigationModule, label: 'Lead Management', icon: Users },
         { id: 'customers' as NavigationModule, label: 'Customer 360 CRM', icon: UserCheck },
@@ -50,22 +73,22 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, onSelectModule }
       ],
     },
     {
-      group: 'BUSINESS & GROWTH',
+      group: 'Business & Growth',
       items: [
         { id: 'razorpay' as NavigationModule, label: 'Razorpay Gateway', icon: CreditCard },
         { id: 'meta-ads' as NavigationModule, label: 'Meta Video Ads', icon: Video },
         { id: 'reports' as NavigationModule, label: 'Revenue & Reports', icon: FileText },
         { id: 'landing-pages' as NavigationModule, label: 'Landing Pages', icon: Globe },
-        { id: 'ai-voice' as NavigationModule, label: 'AI Voice (Pooja)', icon: PhoneCall },
-        { id: 'wati' as NavigationModule, label: 'WATI WhatsApp', icon: MessageSquare },
+        { id: 'ai-voice' as NavigationModule, label: 'AI Telemate', icon: PhoneCall },
+        { id: 'wati' as NavigationModule, label: 'WhatsApp QR & Groq', icon: MessageSquare },
       ],
     },
     {
-      group: 'SYSTEM & RBAC',
+      group: 'System & Access',
       items: [
         { id: 'health' as NavigationModule, label: 'Integration Health', icon: ShieldCheck },
         { id: 'webhooks' as NavigationModule, label: 'Webhooks & APIs', icon: Webhook },
-        { id: 'rbac' as NavigationModule, label: 'Team & Access (RBAC)', icon: Lock },
+        { id: 'rbac' as NavigationModule, label: 'Team & Access', icon: Lock },
         { id: 'audit' as NavigationModule, label: 'Audit Logs', icon: ScrollText },
         { id: 'settings' as NavigationModule, label: 'Settings', icon: Settings },
       ],
@@ -73,26 +96,24 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, onSelectModule }
   ];
 
   return (
-    <aside className="w-[255px] flex-shrink-0 h-screen bg-white border-r border-[#eef0f6] flex flex-col justify-between overflow-y-auto select-none">
+    <aside
+      className={`${
+        collapsed ? 'w-[72px]' : 'w-[210px] lg:w-[244px]'
+      } flex-shrink-0 h-full bg-white border-r border-indigo-100/80 flex flex-col justify-between overflow-y-auto overflow-x-hidden transition-all duration-200 select-none`}
+    >
       <div>
-        {/* Brand Logo Header (80px height to match TopHeader exactly) */}
-        <div className="h-[80px] flex items-center px-6 gap-3">
-          <div className="w-8.5 h-8.5 rounded-xl bg-gradient-to-tr from-[#6366f1] via-[#7c3aed] to-[#8b5cf6] flex items-center justify-center shadow-md shadow-purple-500/25 text-white">
-            <Activity className="w-5 h-5 stroke-[2.5]" />
-          </div>
-          <span className="font-extrabold text-[20px] tracking-tight text-[#111827]">
-            LeadPulse
-          </span>
-        </div>
-
-        {/* Navigation Sections with Generous Spacing */}
-        <div className="px-3.5 py-1 space-y-5">
-          {navSections.map((sec, idx) => (
-            <div key={idx}>
-              <div className="text-[11px] font-black tracking-wider text-[#334155] uppercase px-4 mb-2">
-                {sec.group}
-              </div>
-              <div className="space-y-1">
+        {/* Navigation Groups with High-Contrast Indigo-Violet Palette */}
+        <div className={`${collapsed ? 'px-2 py-3 space-y-2' : 'px-3 py-4 space-y-5'}`}>
+          {navSections.map((sec, secIdx) => (
+            <div key={sec.group}>
+              {collapsed ? (
+                secIdx > 0 ? <div className="mx-2.5 my-2 border-t border-slate-200/70" /> : null
+              ) : (
+                <div className="text-[10.5px] font-bold tracking-[0.08em] text-[#6d28d9]/80 uppercase px-3 mb-1.5">
+                  {sec.group}
+                </div>
+              )}
+              <div className="space-y-0.5">
                 {sec.items.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeModule === item.id;
@@ -100,22 +121,32 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, onSelectModule }
                     <button
                       key={item.id}
                       id={`sidebar-nav-${item.id}`}
+                      type="button"
+                      title={item.label}
                       onClick={() => onSelectModule(item.id)}
-                      className={`relative w-full flex items-center gap-3.5 px-4 py-2.5 rounded-xl text-[13.5px] transition-all duration-150 text-left ${
+                      className={`group relative w-full flex items-center rounded-xl transition-all duration-150 ${
+                        collapsed
+                          ? 'justify-center px-0 py-2.5'
+                          : 'gap-3 px-3.5 py-2.5 text-left text-[13.5px]'
+                      } ${
                         isActive
-                          ? 'bg-[#ede9fe] text-[#7c3aed] font-black shadow-xs'
-                          : 'text-[#0f172a] hover:text-[#7c3aed] hover:bg-[#ede9fe]/40 font-bold'
+                          ? 'bg-[#ede9fe] text-[#5b21b6] font-bold shadow-2xs'
+                          : 'text-[#1e1b4b] hover:text-[#5b21b6] hover:bg-[#f5f3ff] font-semibold'
                       }`}
                     >
                       {isActive && (
-                        <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1.5 h-6 rounded-r-full bg-[#7c3aed] shadow-xs" />
+                        <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3.5px] h-5 rounded-r-full bg-[#6d28d9]" />
                       )}
                       <Icon
-                        className={`w-4.5 h-4.5 shrink-0 ${
-                          isActive ? 'text-[#7c3aed] stroke-[2.5]' : 'text-[#475569] group-hover:text-[#7c3aed]'
+                        className={`${
+                          collapsed ? 'w-[19px] h-[19px]' : 'w-[17px] h-[17px]'
+                        } shrink-0 transition-colors ${
+                          isActive
+                            ? 'text-[#6d28d9] stroke-[2.3]'
+                            : 'text-[#4338ca]/80 group-hover:text-[#6d28d9] stroke-[2]'
                         }`}
                       />
-                      <span className="truncate">{item.label}</span>
+                      {!collapsed && <span className="truncate">{item.label}</span>}
                     </button>
                   );
                 })}
@@ -125,18 +156,38 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeModule, onSelectModule }
         </div>
       </div>
 
-      {/* Upgrade to Pro Banner at bottom */}
-      <div className="p-4 mt-6">
-        <div className="relative overflow-hidden rounded-2xl p-4 bg-gradient-to-br from-[#6366f1] via-[#7c3aed] to-[#8b5cf6] text-white shadow-lg shadow-purple-500/20">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/95 mb-1">
-            <Crown className="w-3.5 h-3.5 text-amber-300" />
-            <span>Upgrade to Pro</span>
-          </div>
-          <h4 className="text-[14px] font-bold leading-tight">Save 50% Today</h4>
-          <p className="text-[10.5px] text-white/80 mt-1 leading-snug">
-            Get exclusive features and early access.
-          </p>
-        </div>
+      {/* Live Workspace Status */}
+      <div className={`${collapsed ? 'p-2.5' : 'p-3.5'} border-t border-indigo-50`}>
+        <button
+          type="button"
+          onClick={() => setAppStage('COMPANY_SELECT')}
+          title={`${compName} · ${catName}`}
+          className={`w-full rounded-xl bg-[#f5f3ff]/70 hover:bg-[#ede9fe]/80 border border-violet-200/70 transition-colors ${
+            collapsed ? 'p-2.5 flex items-center justify-center' : 'text-left p-3'
+          }`}
+        >
+          {collapsed ? (
+            <span
+              className={`w-2.5 h-2.5 rounded-full ${
+                hasLive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+              }`}
+            />
+          ) : (
+            <>
+              <div className="flex items-center gap-2 text-[11.5px] font-bold text-[#1e1b4b]">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    hasLive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                  }`}
+                />
+                <span className="truncate">{compName} · {catName}</span>
+              </div>
+              <p className="text-[10.5px] font-semibold text-[#5b21b6] mt-1">
+                {hasLive ? 'Razorpay + Meta Ads Synced' : '0 Records · Switch Workspace →'}
+              </p>
+            </>
+          )}
+        </button>
       </div>
     </aside>
   );

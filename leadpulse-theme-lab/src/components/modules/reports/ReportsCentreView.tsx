@@ -1,369 +1,306 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useApp } from '../../../context/AppContext';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
-import { Button } from '../../ui/Button';
+import React, { useState, useEffect } from 'react';
+import { themeLabApi } from '../../../lib/api';
 import { exportToXLSX, exportToCSV } from '../../../utils/exportUtils';
-import { formatCurrency, formatDate } from '../../../utils/formatters';
 import {
   FileSpreadsheet,
   Download,
-  Calendar,
-  Layers,
-  CheckCircle,
-  FileText,
   DollarSign,
   Users,
   CreditCard,
-  PhoneCall,
-  MessageSquare,
-  ShieldAlert,
-  Sparkles
+  TrendingUp,
+  Globe,
+  Bot,
+  Sparkles,
+  CheckCircle2,
 } from 'lucide-react';
 
 export const ReportsCentreView: React.FC = () => {
-  const { db } = useApp();
-  const [selectedCategory, setSelectedCategory] = useState<'ALL' | 'FINANCIAL' | 'MARKETING' | 'TELEPHONY' | 'OPERATIONS'>('ALL');
+  const [selectedCat, setSelectedCat] = useState<'ALL' | 'FINANCIAL' | 'MARKETING' | 'RECOVERY'>('ALL');
+  const [journeys, setJourneys] = useState<any[]>([]);
+  const [analytics, setAnalytics] = useState<any>(null);
+  const [rawRzp, setRawRzp] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [lastExportMsg, setLastExportMsg] = useState<string | null>(null);
 
-  // Generator functions for each of the 15 enterprise reports
-  const generateReportData = (reportId: string): any[] => {
-    switch (reportId) {
-      case 'exec_summary':
-        return [
-          { Metric: 'Total Captured Revenue', Value: db.capturedPayments.reduce((s, cp) => s + (cp.amount || cp.capturedAmount || 0), 0) },
-          { Metric: 'Total Refunds', Value: db.refunds.reduce((s, r) => s + (r.amount || r.refundAmount || 0), 0) },
-          { Metric: 'Net Revenue', Value: db.capturedPayments.reduce((s, cp) => s + (cp.amount || cp.capturedAmount || 0), 0) - db.refunds.reduce((s, r) => s + (r.amount || r.refundAmount || 0), 0) },
-          { Metric: 'Total Leads Ingested', Value: db.leads.length },
-          { Metric: 'Total Verified Customers', Value: db.customers.length },
-          { Metric: 'Total Payment Attempts', Value: db.paymentAttempts.length },
-          { Metric: 'Failed Payment Attempts', Value: db.paymentAttempts.filter(a => (a.status || a.attemptStatus) === 'FAILED').length },
-          { Metric: 'AI Voice Calls Triggered', Value: db.aiCalls.length },
-          { Metric: 'AI Calls Connected', Value: db.aiCalls.filter(c => (c.status || c.callStatus) === 'CONNECTED').length },
-          { Metric: 'Meta Marketing Spend', Value: db.metaDailyInsights.reduce((s, m) => s + m.spend, 0) }
-        ];
+  useEffect(() => {
+    (async () => {
+      setIsLoading(true);
+      try {
+        const [jRes, aRes, rRes] = await Promise.all([
+          themeLabApi.getJourneys({ limit: 500, excludeTests: true }),
+          themeLabApi.getJourneyAnalytics({ excludeTests: true }),
+          themeLabApi.getRawRazorpayPayments({ excludeTests: true }),
+        ]);
+        setJourneys(Array.isArray(jRes?.data) ? jRes.data : []);
+        setAnalytics(aRes || null);
+        setRawRzp(Array.isArray(rRes?.data) ? rRes.data : []);
+      } finally {
+        setIsLoading(false);
+      }
+    })();
+  }, []);
 
-      case 'leads_utm':
-        return db.leads.map(l => {
-          const c = db.customers.find(cust => cust.id === l.customerId);
-          return {
-            'Lead ID': l.id,
-            'Customer Name': c?.fullName || 'N/A',
-            'Phone': c?.phone || c?.primaryPhone || 'N/A',
-            'Email': c?.email || c?.primaryEmail || 'N/A',
-            'Vertical': l.businessUnit,
-            'Landing Page Slug': l.landingPageSlug || l.landingPageCode || '',
-            'Status': l.status || l.leadStatus || 'NEW',
-            'UTM Source': l.utmSource,
-            'UTM Medium': l.utmMedium,
-            'UTM Campaign': l.utmCampaign || '',
-            'Created At': l.createdAt
-          };
-        });
+  const kpis = analytics?.kpis || {};
 
-      case 'customer_ltv':
-        return db.customers.map(c => {
-          const leads = db.leads.filter(l => l.customerId === c.id);
-          const orders = db.orders.filter(o => o.customerId === c.id);
-          const orderIds = orders.map(o => o.id);
-          const captured = db.capturedPayments.filter(cp => orderIds.includes(cp.orderId));
-          const ltv = captured.reduce((s, cp) => s + (cp.amount || cp.capturedAmount || 0), 0);
-          return {
-            'Customer ID': c.id,
-            'Full Name': c.fullName,
-            'Phone': c.phone || c.primaryPhone || 'N/A',
-            'Email': c.email || c.primaryEmail || 'N/A',
-            'City': c.city || '',
-            'State': c.state || '',
-            'Total Leads': leads.length,
-            'Total Orders': orders.length,
-            'Captured LTV (INR)': ltv,
-            'First Seen': c.createdAt || c.firstSeenAt || ''
-          };
-        });
-
-      case 'razorpay_settlements':
-        return db.capturedPayments.map(cp => {
-          const ord = db.orders.find(o => o.id === cp.orderId);
-          const amt = cp.amount || cp.capturedAmount || 0;
-          return {
-            'Payment ID': cp.razorpayPaymentId || cp.gatewayPaymentId || '',
-            'Order ID': cp.razorpayOrderId || cp.orderNumber || '',
-            'Account Code': cp.accountCode || cp.razorpayAccount || '',
-            'Vertical': ord?.businessUnit || '',
-            'Amount (INR)': amt,
-            'Gateway Fee': cp.fee,
-            'GST Tax': cp.tax,
-            'Net Settled': amt - cp.fee - cp.tax,
-            'Captured At': cp.capturedAt
-          };
-        });
-
-      case 'payment_failures':
-        return db.paymentAttempts.filter(a => (a.status || a.attemptStatus) === 'FAILED').map(fa => {
-          const ord = db.orders.find(o => o.id === fa.orderId);
-          return {
-            'Attempt ID': fa.id,
-            'Payment ID': fa.razorpayPaymentId || fa.gatewayPaymentId || '',
-            'Order ID': fa.orderId,
-            'Business Unit': ord?.businessUnit || '',
-            'Account Code': ord?.accountCode || ord?.razorpayAccount || '',
-            'Method': fa.paymentMethod,
-            'Amount': fa.amount,
-            'Error Code': fa.errorCode || 'UNKNOWN',
-            'Error Description': fa.errorMessage || fa.errorDescription || '',
-            'Failed At': fa.createdAt || fa.timestamp || ''
-          };
-        });
-
-      case 'ai_voice_recovery':
-        return db.aiCalls.map(c => {
-          const cust = db.customers.find(cust => cust.id === c.customerId);
-          const lead = db.leads.find(l => l.id === c.leadId);
-          return {
-            'Call ID': c.id,
-            'Agent Name': c.agentName,
-            'Customer Name': cust?.fullName || 'N/A',
-            'Phone': cust?.phone || cust?.primaryPhone || 'N/A',
-            'Landing Page': lead?.landingPageSlug || lead?.landingPageCode || '',
-            'Call Status': c.status || c.callStatus || 'UNKNOWN',
-            'Duration (Seconds)': c.durationSeconds,
-            'Sentiment': c.sentiment || 'POSITIVE',
-            'Transcript Excerpt': c.transcript || '',
-            'Call Timestamp': c.createdAt || c.callStartAt || ''
-          };
-        });
-
-      case 'wati_broadcast':
-        return db.watiMessages.map(w => ({
-          'Message ID': w.id,
-          'WATI Account': w.accountCode || w.watiAccountName || 'WATI_ACC_1',
-          'Phone': w.phone || w.customerPhone || 'N/A',
-          'Template Name': w.templateName,
-          'Delivery Status': w.status || w.deliveryStatus || 'SENT',
-          'Sent Timestamp': w.sentAt
-        }));
-
-      case 'meta_marketing':
-        return db.metaDailyInsights.map(m => ({
-          'Date': m.date || '2026-10-29',
-          'Campaign ID': m.metaCampaignId || m.campaignId || '',
-          'Campaign Name': m.campaignName,
-          'Vertical': m.businessUnit || '',
-          'Spend': m.spend,
-          'Impressions': m.impressions,
-          'Clicks': m.clicks,
-          'Leads': m.leads || 0,
-          'Purchases': m.purchases || 0,
-          'Purchase Value': m.purchaseValue || 0,
-          'ROAS': m.spend > 0 ? ((m.purchaseValue || 0) / m.spend).toFixed(2) : '0'
-        }));
-
-      default:
-        return db.capturedPayments.slice(0, 10).map(cp => ({ ...cp }));
-    }
-  };
-
-  const reportsList = [
+  const reports = [
     {
-      id: 'exec_summary',
-      category: 'FINANCIAL' as const,
-      title: '1. Executive Financial & Multi-Channel Summary',
-      desc: 'High-level business telemetry covering net revenue, total leads, ROAS, and AI recovery.'
+      id: 'exec_pnl',
+      category: 'FINANCIAL',
+      title: 'Executive Revenue, Spend & ROAS Summary',
+      desc: 'Consolidated Gross Revenue, Gateway Fees, GST, Net Settlement, Meta Spend, Blended ROAS, and Net Profit.',
+      icon: DollarSign,
+      countLabel: '1 Summary Sheet',
+      buildRows: () => [
+        { Metric: 'Total Customer Journeys (Excl Tests)', Value: kpis.totalJourneys || 0 },
+        { Metric: 'Captured Customers', Value: kpis.capturedJourneys || 0 },
+        { Metric: 'Failed Only Customers (Last End)', Value: kpis.failedOnlyJourneys || 0 },
+        { Metric: 'Self-Recovered After Failures', Value: kpis.recoveredJourneys || 0 },
+        { Metric: 'Upgraded / Bump Buyers', Value: kpis.upgradedJourneys || 0 },
+        { Metric: 'Gross Captured Revenue (INR)', Value: kpis.grossRevenueInr || 0 },
+        { Metric: 'Razorpay Gateway Fee (INR)', Value: kpis.totalFeeInr || 0 },
+        { Metric: 'Razorpay GST Tax (INR)', Value: kpis.totalTaxInr || 0 },
+        { Metric: 'Net Bank Settlement (INR)', Value: kpis.netRevenueInr || 0 },
+        { Metric: 'Meta Ad Spend (INR)', Value: kpis.metaSpendInr || 0 },
+        { Metric: 'Net Profit After Ad Spend (INR)', Value: kpis.netProfitAfterAdSpendInr || 0 },
+        { Metric: 'Blended ROAS (x)', Value: kpis.blendedRoas || 0 },
+        { Metric: 'Average Order Value (INR)', Value: kpis.aovInr || 0 },
+        { Metric: 'Cost Per Acquisition (INR)', Value: kpis.cpaInr || 0 },
+      ],
     },
     {
-      id: 'leads_utm',
-      category: 'MARKETING' as const,
-      title: '2. All Leads with UTM Attribution Registry',
-      desc: 'Complete 520+ lead records with source, medium, campaign name, ad creative, and contact profile.'
+      id: 'all_journeys',
+      category: 'FINANCIAL',
+      title: 'Complete Customer Journeys Ledger (29 Fields)',
+      desc: 'Every unique customer row with base + upgrade spend, failed count, Meta campaign/adset/ad & Razorpay IDs.',
+      icon: Users,
+      countLabel: `${journeys.length} Customers`,
+      buildRows: () =>
+        journeys.map((j) => ({
+          'Customer ID': j.unique_customer_id || j.journey_key,
+          'Customer Name': j.customer_name,
+          Phone: j.phone_number || '',
+          Email: j.email_id || '',
+          'Landing Funnel': j.landing_funnel ? `/${j.landing_funnel}` : 'direct',
+          Language: j.report_language || '',
+          'Product Plan': j.product_plan || '',
+          'Upgrade Status': j.upgrade_status,
+          'Upgrade Amount (INR)': Number(j.upgrade_amount_inr || 0),
+          'Total Attempts': j.total_attempts_count,
+          'Failed Attempts': j.failed_attempts_count,
+          'Recovered After Fail': j.recovered_after_failure ? 'YES' : 'NO',
+          'Final Status': j.final_status,
+          'Gross Revenue (INR)': Number(j.total_captured_revenue_inr || 0),
+          'Net Settlement (INR)': Number(j.total_net_revenue_inr || 0),
+          'Payment Method': j.payment_method || '',
+          'Latest Order ID': j.latest_razorpay_order_id || '',
+          'Latest Payment ID': j.latest_razorpay_payment_id || '',
+          'Meta Campaign': j.meta_campaign_name || 'Direct',
+          'Meta Ad Set': j.meta_adset_name || '',
+          'Meta Ad': j.meta_ad_name || '',
+          Placement: j.placement || '',
+          'AI Telemate Status': j.ai_call_status || 'NOT_CALLED',
+          'AI Call Attempts': j.ai_call_attempts || 0,
+          'Last Activity': j.last_attempt_at ? new Date(j.last_attempt_at).toLocaleString('en-IN') : '',
+        })),
     },
     {
-      id: 'customer_ltv',
-      category: 'OPERATIONS' as const,
-      title: '3. Customer 360° Lifetime Value Ledger',
-      desc: 'Deduplicated customer ledger with cumulative order spend, geographical city, and total inquiries.'
+      id: 'failed_recovery',
+      category: 'RECOVERY',
+      title: 'Failed-Only AI Telemate Calling Queue',
+      desc: 'Customers whose final checkout attempt failed (0 captures). Ready for AI Telemate voice follow-up.',
+      icon: Bot,
+      countLabel: `${journeys.filter((j) => j.final_status === 'FAILED').length} Leads`,
+      buildRows: () =>
+        journeys
+          .filter((j) => j.final_status === 'FAILED')
+          .map((j) => ({
+            'Customer Name': j.customer_name,
+            Phone: j.phone_number || '',
+            Email: j.email_id || '',
+            Funnel: j.landing_funnel ? `/${j.landing_funnel}` : 'direct',
+            Language: j.report_language || '',
+            'Failed Attempts': j.failed_attempts_count,
+            'Last Failure Reason': j.last_failure_reason || '',
+            'Payment Method': j.payment_method || '',
+            'Order ID': j.latest_razorpay_order_id || '',
+            'Meta Campaign': j.meta_campaign_name || 'Direct',
+            'AI Call Status': j.ai_call_status || 'NOT_CALLED',
+            'Last Attempt (IST)': j.last_attempt_at
+              ? new Date(j.last_attempt_at).toLocaleString('en-IN')
+              : '',
+          })),
     },
     {
-      id: 'razorpay_settlements',
-      category: 'FINANCIAL' as const,
-      title: '4. Razorpay Multi-Account Settlements & Fees',
-      desc: 'Every captured transaction across GlobalInch, Webinar, and Vastu Shikhar accounts with MDR fees.'
+      id: 'upgraded_buyers',
+      category: 'FINANCIAL',
+      title: 'Upgraded & Bump High-LTV Buyers',
+      desc: 'Customers who purchased Base + Upgrade or Consultation Bump.',
+      icon: Sparkles,
+      countLabel: `${
+        journeys.filter((j) => j.upgrade_status === 'CAPTURED' || j.upgrade_status === 'BUMP_CAPTURED')
+          .length
+      } Buyers`,
+      buildRows: () =>
+        journeys
+          .filter((j) => j.upgrade_status === 'CAPTURED' || j.upgrade_status === 'BUMP_CAPTURED')
+          .map((j) => ({
+            'Customer Name': j.customer_name,
+            Phone: j.phone_number || '',
+            Email: j.email_id || '',
+            Funnel: j.landing_funnel ? `/${j.landing_funnel}` : '',
+            'Upgrade Type': j.upgrade_status,
+            'Base INR': Number(j.base_report_amount_inr || 0),
+            'Upgrade INR': Number(j.upgrade_amount_inr || 0),
+            'Total Revenue INR': Number(j.total_captured_revenue_inr || 0),
+            'Meta Campaign': j.meta_campaign_name || 'Direct',
+            'Meta Ad': j.meta_ad_name || '',
+          })),
     },
     {
-      id: 'payment_failures',
-      category: 'FINANCIAL' as const,
-      title: '5. Payment Failures & Drop-off Diagnostics',
-      desc: 'Chronological failed checkout attempts with error codes, decline reasons, and payment methods.'
+      id: 'campaign_roas',
+      category: 'MARKETING',
+      title: 'Meta Campaign Spend & ROAS Ledger',
+      desc: 'Every Meta campaign with Spend, Impressions, Clicks, CTR, CPC, Attributed Revenue, CPA & ROAS.',
+      icon: TrendingUp,
+      countLabel: `${(analytics?.campaigns || []).length} Campaigns`,
+      buildRows: () => analytics?.campaigns || [],
     },
     {
-      id: 'ai_voice_recovery',
-      category: 'TELEPHONY' as const,
-      title: '6. AI Element Voice Recovery & Telemetry Log',
-      desc: 'Outbound AI voice call sessions, agent names, duration, sentiment scoring, and transcripts.'
+      id: 'ad_creatives',
+      category: 'MARKETING',
+      title: 'Meta Video Ad Creatives Attribution',
+      desc: 'Ad-level spend, CTR, buyer conversions & revenue matched by utm_content.',
+      icon: TrendingUp,
+      countLabel: `${(analytics?.topAds || []).length} Creatives`,
+      buildRows: () => analytics?.topAds || [],
     },
     {
-      id: 'wati_broadcast',
-      category: 'TELEPHONY' as const,
-      title: '7. WATI WhatsApp Delivery & Read Receipts',
-      desc: 'Multi-account WhatsApp dispatch logs, template tracking, and blue-tick read rates.'
+      id: 'funnels_langs',
+      category: 'MARKETING',
+      title: 'Landing Funnels & Language Breakdown',
+      desc: 'Conversion rates, upgrade rates & revenue split across /fb4, /sales, /main, /fb1.',
+      icon: Globe,
+      countLabel: `${(analytics?.funnels || []).length} Funnels`,
+      buildRows: () => [
+        ...(analytics?.funnels || []).map((f: any) => ({ Type: 'Funnel', Name: `/${f.funnel}`, ...f })),
+        ...(analytics?.languages || []).map((l: any) => ({ Type: 'Language', Name: l.language, ...l })),
+      ],
     },
     {
-      id: 'meta_marketing',
-      category: 'MARKETING' as const,
-      title: '8. Meta Ads Campaign Performance & Daily Spend',
-      desc: 'Ingested marketing metrics preserving original campaign calculations, CPL, and ROAS.'
+      id: 'razorpay_tax_ledger',
+      category: 'FINANCIAL',
+      title: 'Raw Razorpay Gateway & GST Tax Ledger',
+      desc: 'All individual Razorpay payment attempts with exact gateway fee, GST tax, VPA/bank & error reasons.',
+      icon: CreditCard,
+      countLabel: `${rawRzp.length} Transactions`,
+      buildRows: () =>
+        rawRzp.map((r) => ({
+          'Payment ID': r.razorpay_payment_id,
+          'Order ID': r.order_id,
+          Status: r.status,
+          'Amount (INR)': Number(r.amount_inr || 0),
+          'Fee (INR)': Number(r.fee || 0) / 100,
+          'GST Tax (INR)': Number(r.tax || 0) / 100,
+          Method: r.method || '',
+          Customer: r.notes?.name || '',
+          Phone: r.contact || r.notes?.phone || '',
+          'Failure Reason': r.error_description || '',
+          'Created At (IST)': r.razorpay_created_at
+            ? new Date(r.razorpay_created_at).toLocaleString('en-IN')
+            : '',
+        })),
     },
-    {
-      id: 'vertical_palmistry',
-      category: 'OPERATIONS' as const,
-      title: '9. Palmistry Division Audit & Performance Report',
-      desc: 'Specialized reporting on palmistry landing pages, conversion rates, and orders.'
-    },
-    {
-      id: 'vertical_vastu',
-      category: 'OPERATIONS' as const,
-      title: '10. Vastu Reports Division Performance Matrix',
-      desc: 'Telemetry on Vastu Wheel and Floorplan residential audit reports.'
-    },
-    {
-      id: 'vertical_webinar',
-      category: 'OPERATIONS' as const,
-      title: '11. Vastu Live Webinar Ticket Sales & Registrations',
-      desc: 'Registrations, attendance status, and ticket revenue on Razorpay Account 2.'
-    },
-    {
-      id: 'vertical_consultancy',
-      category: 'OPERATIONS' as const,
-      title: '12. High-Ticket 1-on-1 Consultancy Pipeline',
-      desc: 'Bespoke site-visit consultations and settlement records on Vastu Shikhar.'
-    },
-    {
-      id: 'refunds_disputes',
-      category: 'FINANCIAL' as const,
-      title: '13. Refunds, Chargebacks & Reversals Registry',
-      desc: 'Audit trail of all processed customer refunds with reasons and operator ID.'
-    },
-    {
-      id: 'landing_pages_matrix',
-      category: 'MARKETING' as const,
-      title: '14. Landing Pages Comparative Traffic & Recovery Matrix',
-      desc: 'Comparison of leads, conversion rates, and AI-assisted recoveries by landing page slug.'
-    },
-    {
-      id: 'audit_security_log',
-      category: 'OPERATIONS' as const,
-      title: '15. Complete Security & Webhook Audit Log',
-      desc: 'System event log recording webhook payload deliveries, RBAC role changes, and security events.'
-    }
   ];
 
-  const filteredReports = reportsList.filter(r => {
-    if (selectedCategory !== 'ALL' && r.category !== selectedCategory) return false;
-    return true;
-  });
+  const visibleReports =
+    selectedCat === 'ALL' ? reports : reports.filter((r) => r.category === selectedCat);
 
-  const handleDownload = (reportId: string, format: 'xlsx' | 'csv') => {
-    const data = generateReportData(reportId);
-    const filename = `${reportId}_Report_${new Date().toISOString().slice(0, 10)}`;
-    if (format === 'xlsx') {
-      exportToXLSX(data, filename);
-    } else {
-      exportToCSV(data, filename);
-    }
+  const handleDownload = (rep: (typeof reports)[number], format: 'xlsx' | 'csv') => {
+    const data = rep.buildRows();
+    const fname = `LeadPulse_${rep.id}_${new Date().toISOString().slice(0, 10)}`;
+    if (format === 'xlsx') exportToXLSX(data, fname);
+    else exportToCSV(data, fname);
+    setLastExportMsg(`Downloaded ${rep.title} (${data.length} rows) as .${format}`);
+    setTimeout(() => setLastExportMsg(null), 4000);
   };
 
   return (
-    <div className="space-y-6 p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto animate-in fade-in duration-300">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-              Enterprise Reports & Export Centre
-            </h1>
-            <Badge variant="primary" size="sm">
-              15 PRODUCTION TEMPLATES
-            </Badge>
-          </div>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Generate and export instant client-side Excel (.xlsx) and CSV reports with strict data fidelity and no rate limits.
-          </p>
+    <div className="space-y-5">
+      {/* Category Tabs */}
+      <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {(['ALL', 'FINANCIAL', 'MARKETING', 'RECOVERY'] as const).map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setSelectedCat(cat)}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
+                selectedCat === cat
+                  ? 'bg-[#7c3aed] text-white'
+                  : 'bg-[#f8fafc] text-[#475569] border border-[#e2e8f0]'
+              }`}
+            >
+              {cat === 'ALL' ? 'All Reports' : cat}
+            </button>
+          ))}
         </div>
+        {lastExportMsg && (
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-xl border border-emerald-200">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>{lastExportMsg}</span>
+          </div>
+        )}
       </div>
 
-      {/* Category Pills */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
-        {[
-          { id: 'ALL', label: 'All 15 Reports' },
-          { id: 'FINANCIAL', label: 'Financial & Settlements' },
-          { id: 'MARKETING', label: 'Marketing & Attribution' },
-          { id: 'TELEPHONY', label: 'AI Voice & WhatsApp' },
-          { id: 'OPERATIONS', label: 'Operations & Governance' }
-        ].map(cat => (
-          <button
-            key={cat.id}
-            onClick={() => setSelectedCategory(cat.id as any)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
-              selectedCategory === cat.id
-                ? 'bg-brand-600 text-white shadow-sm'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-            }`}
-          >
-            {cat.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Reports Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filteredReports.map(rep => (
-          <div
-            key={rep.id}
-            className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm hover:shadow-md transition-shadow dark:border-slate-800 dark:bg-slate-900"
-          >
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-400 uppercase">
-                  {rep.category}
-                </span>
-                <span className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-                  <CheckCircle className="h-3 w-3" />
-                  <span>Real-time Ready</span>
+      {/* Report Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {visibleReports.map((rep) => {
+          const Icon = rep.icon;
+          return (
+            <div
+              key={rep.id}
+              className="bg-white rounded-2xl border border-[#e2e8f0] p-5 shadow-xs flex flex-col justify-between gap-4 hover:border-purple-300 transition-colors"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#ede9fe] text-[#7c3aed] flex items-center justify-center shrink-0">
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-semibold text-[#0f172a]">{rep.title}</h4>
+                    <p className="text-xs text-[#334155] mt-1 leading-relaxed">{rep.desc}</p>
+                  </div>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-[#0f172a] text-[10.5px] font-semibold shrink-0">
+                  {isLoading ? '...' : rep.countLabel}
                 </span>
               </div>
 
-              <h3 className="font-bold text-sm text-slate-900 dark:text-white leading-snug">
-                {rep.title}
-              </h3>
-
-              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                {rep.desc}
-              </p>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#f1f5f9]">
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => handleDownload(rep, 'csv')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#f8fafc] border border-[#cbd5e1] text-xs font-bold text-[#0f172a] hover:bg-slate-100 disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#7c3aed]" />
+                  <span>CSV</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => handleDownload(rep, 'xlsx')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#7c3aed] hover:bg-[#6d28d9] text-white text-xs font-bold shadow-xs disabled:opacity-50"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Download Excel (.xlsx)</span>
+                </button>
+              </div>
             </div>
-
-            <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => handleDownload(rep.id, 'xlsx')}
-                className="flex-1 flex items-center justify-center gap-1.5"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                <span>Excel (.xlsx)</span>
-              </Button>
-
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => handleDownload(rep.id, 'csv')}
-                className="flex items-center gap-1"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>CSV</span>
-              </Button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

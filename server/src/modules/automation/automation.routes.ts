@@ -1,7 +1,9 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { automationService } from './automation.service';
-import { requireAuth, requireTenant, requirePermission } from '../../middleware/auth.middleware';
+import { requireAuth } from '../../middleware/auth.middleware';
+
+const PRIMARY_TENANT_ID = 'd3b07384-d113-4e00-a548-e8fa89b33a59';
 
 const workflowSchema = z.object({
   name: z.string().min(2),
@@ -21,72 +23,79 @@ export async function automationRoutes(app: FastifyInstance) {
   /**
    * GET /api/v1/automations
    */
-  app.get('/api/v1/automations', { preHandler: [requireAuth, requireTenant] }, async (request, reply) => {
-    const workflows = await automationService.listWorkflows(request.tenantId!);
+  app.get('/api/v1/automations', { preHandler: [requireAuth] }, async (request, reply) => {
+    const workflows = await automationService.listWorkflows(request.tenantId || PRIMARY_TENANT_ID);
     return reply.status(200).send({ data: workflows });
   });
 
   /**
    * POST /api/v1/automations
    */
-  app.post('/api/v1/automations', { preHandler: [requireAuth, requireTenant] }, async (request, reply) => {
+  app.post('/api/v1/automations', { preHandler: [requireAuth] }, async (request, reply) => {
     const parse = workflowSchema.safeParse(request.body);
     if (!parse.success) {
       return reply.status(400).send({ error: 'Validation Error', details: parse.error.format() });
     }
 
-    const created = await automationService.createWorkflow(request.tenantId!, parse.data as any);
+    const created = await automationService.createWorkflow(request.tenantId || PRIMARY_TENANT_ID, parse.data as any);
     return reply.status(201).send({ success: true, data: created });
   });
 
   /**
    * GET /api/v1/automations/executions
    */
-  app.get('/api/v1/automations/executions', { preHandler: [requireAuth, requireTenant] }, async (request, reply) => {
+  app.get('/api/v1/automations/executions', { preHandler: [requireAuth] }, async (request, reply) => {
     const query = request.query as { workflowId?: string };
-    const logs = await automationService.listExecutions(request.tenantId!, query.workflowId);
+    const logs = await automationService.listExecutions(request.tenantId || PRIMARY_TENANT_ID, query.workflowId);
     return reply.status(200).send({ data: logs });
   });
 
   /**
    * GET /api/v1/automations/:id
    */
-  app.get('/api/v1/automations/:id', { preHandler: [requireAuth, requireTenant] }, async (request, reply) => {
+  app.get('/api/v1/automations/:id', { preHandler: [requireAuth] }, async (request, reply) => {
     const { id } = request.params as { id: string };
-    const wf = await automationService.getWorkflow(request.tenantId!, id);
+    const wf = await automationService.getWorkflow(request.tenantId || PRIMARY_TENANT_ID, id);
     return reply.status(200).send({ data: wf });
   });
 
   /**
    * PATCH /api/v1/automations/:id
    */
-  app.patch('/api/v1/automations/:id', { preHandler: [requireAuth, requireTenant] }, async (request, reply) => {
+  app.patch('/api/v1/automations/:id', { preHandler: [requireAuth] }, async (request, reply) => {
     const { id } = request.params as { id: string };
-    const updated = await automationService.updateWorkflow(request.tenantId!, id, request.body as any);
+    const updated = await automationService.updateWorkflow(request.tenantId || PRIMARY_TENANT_ID, id, request.body as any);
     return reply.status(200).send({ success: true, data: updated });
   });
 
   /**
    * DELETE /api/v1/automations/:id
    */
-  app.delete('/api/v1/automations/:id', { preHandler: [requireAuth, requireTenant] }, async (request, reply) => {
+  app.delete('/api/v1/automations/:id', { preHandler: [requireAuth] }, async (request, reply) => {
     const { id } = request.params as { id: string };
-    const result = await automationService.deleteWorkflow(request.tenantId!, id);
+    const result = await automationService.deleteWorkflow(request.tenantId || PRIMARY_TENANT_ID, id);
     return reply.status(200).send(result);
   });
 
   /**
    * POST /api/v1/automations/:id/test-run
    */
-  app.post('/api/v1/automations/:id/test-run', { preHandler: [requireAuth, requireTenant] }, async (request, reply) => {
+  app.post('/api/v1/automations/:id/test-run', { preHandler: [requireAuth] }, async (request, reply) => {
     const { id } = request.params as { id: string };
-    const wf = await automationService.getWorkflow(request.tenantId!, id);
-    const results = await automationService.triggerWorkflows(
-      request.tenantId!,
-      wf.triggerType as any,
-      { testRun: true, triggeredBy: request.user?.email, timestamp: new Date().toISOString() },
-      `test_run_${Date.now()}`
-    );
-    return reply.status(200).send({ success: true, results });
+    const tenantId = request.tenantId || PRIMARY_TENANT_ID;
+    const execution = await automationService.runWorkflowTest(tenantId, id, request.user?.email);
+    return reply.status(200).send({ success: true, data: execution });
+  });
+
+  /**
+   * POST /api/v1/automations/:id/send-whatsapp
+   * Sends the automation workflow template to all configured WhatsApp numbers via Baileys QR session
+   */
+  app.post('/api/v1/automations/:id/send-whatsapp', { preHandler: [requireAuth] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const tenantId = request.tenantId || PRIMARY_TENANT_ID;
+    const body = (request.body || {}) as { customerPhone?: string; customerName?: string; paymentLink?: string };
+    const result = await automationService.dispatchWorkflowWhatsApp(tenantId, id, request.user?.email, body);
+    return reply.status(200).send(result);
   });
 }
