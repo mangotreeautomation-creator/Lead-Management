@@ -18,13 +18,15 @@ interface EnterpriseDateRangePickerProps {
   align?: 'left' | 'right';
   compact?: boolean;
   dark?: boolean;
+  renderTrigger?: (opts: { isOpen: boolean; toggle: () => void; label: string }) => React.ReactNode;
 }
 
 export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps> = ({
   className = '',
   align = 'right',
   compact = false,
-  dark = false
+  dark = false,
+  renderTrigger,
 }) => {
   const { dateRange, setDateRange, customDateRange, setCustomDateRange } = useApp();
 
@@ -68,7 +70,13 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
 
   useEffect(() => {
     setActivePreset(dateRange);
-  }, [dateRange]);
+    if (customDateRange?.startDate) {
+      setSelectedStart(new Date(`${customDateRange.startDate}T00:00:00`));
+    }
+    if (customDateRange?.endDate) {
+      setSelectedEnd(new Date(`${customDateRange.endDate}T00:00:00`));
+    }
+  }, [dateRange, customDateRange]);
 
   const presets: { id: DateRangeOption; label: string; getRange: () => { start: Date; end: Date } }[] = [
     {
@@ -232,10 +240,10 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
       preset.id === 'TODAY'
         ? 'Today'
         : preset.id === 'YESTERDAY'
-        ? 'Yesterday'
-        : preset.id === 'ALL_TIME'
-        ? 'All Time'
-        : formatShortRange(range.start, range.end);
+          ? 'Yesterday'
+          : preset.id === 'ALL_TIME'
+            ? 'All Time'
+            : formatShortRange(range.start, range.end);
     setCustomDateRange({
       startDate: formatDateStr(range.start),
       endDate: formatDateStr(range.end),
@@ -372,34 +380,42 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
   return (
     <div className={`relative inline-block text-left select-none ${className}`} ref={containerRef}>
       {/* TRIGGER BUTTON */}
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={`h-[36px] flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all whitespace-nowrap ${
-          dark
-            ? 'border-white/20 bg-white/[0.10] text-white hover:bg-white/[0.16] hover:border-violet-400/60'
-            : 'border-[#eef0f6] bg-white text-[#1e293b] hover:border-purple-300 hover:bg-slate-50 shadow-sm'
-        } ${
-          isOpen
-            ? dark
-              ? 'ring-2 ring-violet-400/35 border-violet-400'
-              : 'ring-2 ring-purple-200 border-purple-400'
-            : ''
-          }`}
-      >
-        <CalendarIcon className={`w-3.5 h-3.5 shrink-0 ${dark ? 'text-violet-300' : 'text-[#7c3aed]'}`} />
-        <span className={`font-bold ${dark ? 'text-white' : 'text-[#111827]'}`}>{getTriggerLabel()}</span>
-        <ChevronDown
-          className={`w-3 h-3 transition-transform duration-200 ml-0.5 ${dark ? 'text-slate-300' : 'text-[#64748b]'
-            } ${isOpen ? (dark ? 'rotate-180 text-violet-300' : 'rotate-180 text-[#7c3aed]') : ''
+      {renderTrigger ? (
+        renderTrigger({
+          isOpen,
+          toggle: () => setIsOpen((v) => !v),
+          label: getTriggerLabel(),
+        })
+      ) : (
+        <button
+          type="button"
+          onClick={() => setIsOpen(!isOpen)}
+          className={`h-[36px] flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all whitespace-nowrap ${
+            dark
+              ? 'border-white/20 bg-white/[0.10] text-white hover:bg-white/[0.16] hover:border-violet-400/60'
+              : 'border-[#eef0f6] bg-white text-[#1e293b] hover:border-purple-300 hover:bg-slate-50 shadow-sm'
+          } ${
+            isOpen
+              ? dark
+                ? 'ring-2 ring-violet-400/35 border-violet-400'
+                : 'ring-2 ring-purple-200 border-purple-400'
+              : ''
             }`}
-        />
-      </button>
+        >
+          <CalendarIcon className={`w-3.5 h-3.5 shrink-0 ${dark ? 'text-violet-300' : 'text-[#7c3aed]'}`} />
+          <span className={`font-bold ${dark ? 'text-white' : 'text-[#111827]'}`}>{getTriggerLabel()}</span>
+          <ChevronDown
+            className={`w-3 h-3 transition-transform duration-200 ml-0.5 ${dark ? 'text-slate-300' : 'text-[#64748b]'
+              } ${isOpen ? (dark ? 'rotate-180 text-violet-300' : 'rotate-180 text-[#7c3aed]') : ''
+              }`}
+          />
+        </button>
+      )}
 
       {/* DUAL MONTH POPOVER */}
       {isOpen && (
         <div
-          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full mt-2 z-50 rounded-2xl border border-[#eef0f6] bg-white shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden text-[#1e293b]`}
+          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full mt-2 z-50 max-w-[calc(100vw-2rem)] rounded-2xl border border-[#eef0f6] bg-white shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden text-[#1e293b]`}
           style={{ width: '660px' }}
         >
           {/* Top Bar */}

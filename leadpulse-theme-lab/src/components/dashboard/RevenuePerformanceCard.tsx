@@ -1,11 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
+import { Calendar as CalendarIcon } from 'lucide-react';
 import { RevenueDailyPoint } from '../../lib/types';
+import { EnterpriseDateRangePicker } from '../ui/EnterpriseDateRangePicker';
 
 interface RevenuePerformanceCardProps {
   data?: RevenueDailyPoint[];
   activePreset?: 'MTD' | 'YTD' | '6M' | 'Custom';
+  activeDateLabel?: string;
   onPresetChange?: (preset: 'MTD' | 'YTD' | '6M' | 'Custom') => void;
   onSelectDate?: (date: string) => void;
 }
@@ -35,10 +38,10 @@ const SERIES_META: Array<{
 export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
   data,
   activePreset = 'MTD',
+  activeDateLabel = 'Nov 2026',
   onPresetChange,
   onSelectDate,
 }) => {
-  const [selectedPreset, setSelectedPreset] = useState<'MTD' | 'YTD' | '6M' | 'Custom'>(activePreset);
   const [hoverIndex, setHoverIndex] = useState<number>(0);
   const [isHovering, setIsHovering] = useState<boolean>(false);
   const [visibleLines, setVisibleLines] = useState<Record<SeriesKey, boolean>>({
@@ -49,8 +52,7 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
     refundAmount: true,
   });
 
-  const handlePreset = (p: 'MTD' | 'YTD' | '6M' | 'Custom') => {
-    setSelectedPreset(p);
+  const handlePreset = (p: 'MTD' | 'YTD' | '6M') => {
     onPresetChange?.(p);
     setHoverIndex(0);
   };
@@ -92,7 +94,8 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
   const chartH = height - padTop - padBottom;
 
   const safeHoverIdx = Math.min(points.length - 1, Math.max(0, hoverIndex));
-  const getX = (i: number) => padLeft + (i / Math.max(1, points.length - 1)) * chartW;
+  const getX = (i: number) =>
+    points.length === 1 ? padLeft + chartW / 2 : padLeft + (i / Math.max(1, points.length - 1)) * chartW;
   const getY = (val: number) => padTop + chartH - (Math.max(0, val) / maxVal) * chartH;
 
   const makeSmoothPath = (valKey: SeriesKey) => {
@@ -136,22 +139,30 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
       {/* Header and Preset Buttons */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 gap-2">
         <div>
-          <h3 className="text-[17px] font-bold text-[#1e1b4b] tracking-tight">
-            Revenue Performance
-          </h3>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h3 className="text-[17px] font-bold text-[#1e1b4b] tracking-tight">
+              Revenue Performance
+            </h3>
+            {activeDateLabel && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-violet-50 text-[#6d28d9] border border-violet-200/80">
+                <CalendarIcon className="w-3 h-3" />
+                <span>{activeDateLabel}</span>
+              </span>
+            )}
+          </div>
           <p className="text-[12.5px] font-medium text-[#334155] mt-0.5">
             Captured vs Net Revenue vs Meta Spend vs Failed vs Refund • Daily Trend
           </p>
         </div>
 
-        <div className="flex items-center gap-1 bg-[#f8fafc] border border-[#e2e8f0] p-1 rounded-xl self-start sm:self-auto">
-          {(['MTD', 'YTD', '6M', 'Custom'] as const).map((preset) => (
+        <div className="flex items-center gap-1 bg-[#f8fafc] border border-[#e2e8f0] p-1 rounded-xl self-start sm:self-auto relative z-30">
+          {(['MTD', 'YTD', '6M'] as const).map((preset) => (
             <button
               key={preset}
               type="button"
               onClick={() => handlePreset(preset)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                selectedPreset === preset
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                activePreset === preset
                   ? 'bg-[#7c3aed] text-white shadow-sm'
                   : 'text-[#334155] hover:text-[#1e1b4b] hover:bg-slate-100'
               }`}
@@ -159,6 +170,28 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
               {preset}
             </button>
           ))}
+
+          <EnterpriseDateRangePicker
+            align="right"
+            renderTrigger={({ isOpen, toggle, label }) => (
+              <button
+                type="button"
+                onClick={toggle}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  activePreset === 'Custom' || isOpen
+                    ? 'bg-[#7c3aed] text-white shadow-sm'
+                    : 'text-[#334155] hover:text-[#1e1b4b] hover:bg-slate-100'
+                }`}
+              >
+                <CalendarIcon className="w-3.5 h-3.5" />
+                <span>
+                  {activePreset === 'Custom' && label && label !== 'All Time' && label !== 'Nov 2026'
+                    ? label
+                    : 'Custom'}
+                </span>
+              </button>
+            )}
+          />
         </div>
       </div>
 
@@ -345,6 +378,27 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
               </text>
             );
           })}
+
+          {/* Single-point Day Markers (Visible when filtered to 1 day so curves don't collapse) */}
+          {points.length === 1 && (
+            <g>
+              {visibleLines.capturedRevenue && (
+                <circle cx={getX(0)} cy={getY(points[0].capturedRevenue || 0)} r="6" fill="#7c3aed" stroke="#fff" strokeWidth="2.5" />
+              )}
+              {visibleLines.netRevenue && (
+                <circle cx={getX(0)} cy={getY(points[0].netRevenue || 0)} r="5.5" fill="#10b981" stroke="#fff" strokeWidth="2" />
+              )}
+              {visibleLines.metaSpend && (
+                <circle cx={getX(0)} cy={getY(points[0].metaSpend || 0)} r="5" fill="#2563eb" stroke="#fff" strokeWidth="2" />
+              )}
+              {visibleLines.failedAmount && (
+                <circle cx={getX(0)} cy={getY(points[0].failedAmount || 0)} r="5" fill="#f43f5e" stroke="#fff" strokeWidth="2" />
+              )}
+              {visibleLines.refundAmount && (
+                <circle cx={getX(0)} cy={getY(points[0].refundAmount || 0)} r="4.5" fill="#f59e0b" stroke="#fff" strokeWidth="2" />
+              )}
+            </g>
+          )}
 
           {/* Hover Vertical Crosshair + Active Dots (Only while hovering) */}
           {isHovering && (

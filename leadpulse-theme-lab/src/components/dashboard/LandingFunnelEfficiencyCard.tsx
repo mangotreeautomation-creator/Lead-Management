@@ -91,7 +91,7 @@ export const LandingFunnelEfficiencyCard: React.FC<LandingFunnelEfficiencyCardPr
       </div>
 
       {/* Rounded Gradient Funnel Columns */}
-      <div className="flex-1 min-h-[260px] flex items-end justify-between gap-3 px-2 pt-8 relative">
+      <div className="flex-1 min-h-[260px] flex items-end justify-between gap-3 px-2 pt-4 relative">
         {top5.length === 0 ? (
           <div className="w-full h-full flex items-center justify-center text-xs font-medium text-[#475569]">
             Loading landing funnel bars...
@@ -104,6 +104,7 @@ export const LandingFunnelEfficiencyCard: React.FC<LandingFunnelEfficiencyCardPr
             const barHeight = metricMode === 'revenue' ? revPct : convPct;
             const isHovered = hoveredIdx === idx;
             const isHighConv = conv >= 80;
+            const alignRightOfBar = idx <= 2;
 
             return (
               <div
@@ -112,9 +113,11 @@ export const LandingFunnelEfficiencyCard: React.FC<LandingFunnelEfficiencyCardPr
                 onMouseLeave={() => setHoveredIdx(null)}
                 className="flex-1 flex flex-col items-center h-full justify-end group cursor-pointer min-w-0 relative"
               >
-                {/* Top Pill: Conversion % or Revenue */}
+                {/* Top Pill: Conversion % (Always stays 100% uncovered) */}
                 <span
-                  className={`mb-2 px-2 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums border ${
+                  className={`mb-2 px-2 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums border transition-transform duration-150 ${
+                    isHovered ? 'scale-105 ring-2 ring-violet-200' : ''
+                  } ${
                     isHighConv
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                       : 'bg-slate-100 text-[#334155] border-slate-200'
@@ -136,11 +139,20 @@ export const LandingFunnelEfficiencyCard: React.FC<LandingFunnelEfficiencyCardPr
                     style={{ height: `${barHeight}%` }}
                   />
 
-                  {/* Frosted Hover Tooltip */}
+                  {/* Smart Side-Anchored Tooltip (Sits cleanly BELOW % pills & beside the bar) */}
                   {isHovered && (
-                    <div className="absolute -top-20 left-1/2 -translate-x-1/2 z-40 bg-[#0f172a]/95 backdrop-blur-sm text-white text-[11px] px-3.5 py-2.5 rounded-xl shadow-xl pointer-events-none whitespace-nowrap border border-slate-700 min-w-[185px]">
-                      <div className="text-[11.5px] font-bold text-purple-200 mb-1">
-                        /{f.funnel}
+                    <div
+                      className={`absolute top-1 z-50 bg-[#0f172a]/95 backdrop-blur-md text-white text-[11px] px-3.5 py-2.5 rounded-xl shadow-[0_14px_34px_rgba(15,23,42,0.32)] pointer-events-none whitespace-nowrap border border-violet-400/30 min-w-[185px] animate-fade-scale ${
+                        alignRightOfBar
+                          ? 'left-[calc(50%+30px)]'
+                          : 'right-[calc(50%+30px)]'
+                      }`}
+                    >
+                      <div className="text-[11.5px] font-bold text-purple-200 mb-1 flex items-center justify-between gap-3">
+                        <span>/{f.funnel}</span>
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/10 text-slate-200">
+                          {conv}%
+                        </span>
                       </div>
                       <div className="flex justify-between gap-4 tabular-nums">
                         <span className="text-slate-300">Revenue:</span>
@@ -151,10 +163,10 @@ export const LandingFunnelEfficiencyCard: React.FC<LandingFunnelEfficiencyCardPr
                       <div className="flex justify-between gap-4 tabular-nums">
                         <span className="text-slate-300">Paid / Total:</span>
                         <span className="font-bold">
-                          {f.captured} / {f.journeys} ({conv}%)
+                          {f.captured} / {f.journeys}
                         </span>
                       </div>
-                      <div className="flex justify-between gap-4 tabular-nums text-[10.5px] text-slate-300 mt-0.5 pt-0.5 border-t border-slate-700/80">
+                      <div className="flex justify-between gap-4 tabular-nums text-[10.5px] text-slate-300 mt-1 pt-1 border-t border-slate-700/80">
                         <span>{f.upgraded} Upgrades</span>
                         <span>{f.failed_only} Failed</span>
                       </div>

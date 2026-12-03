@@ -7,6 +7,7 @@ import { TopHeader } from '../components/layout/TopHeader';
 import { AnalyticsPerspectiveBar } from '../components/dashboard/AnalyticsPerspectiveBar';
 import { RevenuePerformanceCard } from '../components/dashboard/RevenuePerformanceCard';
 import { CheckoutConversionFunnelCard } from '../components/dashboard/CheckoutConversionFunnelCard';
+import { CheckoutCohortExplorerModal, CohortStageKey } from '../components/dashboard/CheckoutCohortExplorerModal';
 import { FunnelCard } from '../components/dashboard/FunnelCard';
 import { PaymentDistributionCard } from '../components/dashboard/PaymentDistributionCard';
 import { MiniBarChart, MiniBarDetail } from '../components/dashboard/MiniBarChart';
@@ -103,6 +104,7 @@ export default function ThemeLabDashboardPage() {
   >([]);
   const [analyticsSnapshot, setAnalyticsSnapshot] = useState<any>(null);
   const [selectedJourney, setSelectedJourney] = useState<CustomerJourneyItem | null>(null);
+  const [cohortModalStage, setCohortModalStage] = useState<CohortStageKey | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   useEffect(() => {
@@ -305,6 +307,36 @@ export default function ThemeLabDashboardPage() {
     }));
   }, [journeys]);
 
+  const derivedChartPreset: 'MTD' | 'YTD' | '6M' | 'Custom' = useMemo(() => {
+    if (dateRange === 'THIS_MONTH' || dateRange === 'ALL_TIME') return 'MTD';
+    if (dateRange === 'CUSTOM' && customDateRange?.label === 'YTD 2026') return 'YTD';
+    if (dateRange === 'CUSTOM' && customDateRange?.label === 'Last 6M') return '6M';
+    return 'Custom';
+  }, [dateRange, customDateRange]);
+
+  const activeDateBadgeLabel = useMemo(() => {
+    if (dateRange === 'ALL_TIME') return 'All Time';
+    if (dateRange === 'TODAY') return 'Today';
+    if (dateRange === 'YESTERDAY') return 'Yesterday';
+    if (dateRange === 'THIS_MONTH') return 'Nov 2026';
+    if (customDateRange?.label) return customDateRange.label;
+    return String(dateRange || 'All Time').replace(/_/g, ' ');
+  }, [dateRange, customDateRange]);
+
+  const handleRevenuePresetChange = (preset: 'MTD' | 'YTD' | '6M' | 'Custom') => {
+    setDatePreset(preset);
+    if (preset === 'MTD') {
+      setDateRange('THIS_MONTH');
+      setCustomDateRange({ startDate: '2026-11-01', endDate: '2026-11-30', label: 'Nov 2026' });
+    } else if (preset === 'YTD') {
+      setDateRange('CUSTOM');
+      setCustomDateRange({ startDate: '2026-01-01', endDate: '2026-12-31', label: 'YTD 2026' });
+    } else if (preset === '6M') {
+      setDateRange('CUSTOM');
+      setCustomDateRange({ startDate: '2026-06-01', endDate: '2026-11-30', label: 'Last 6M' });
+    }
+  };
+
   const handleSelectDate = (dateStr: string) => {
     const cleanDate = dateStr.slice(0, 10);
     if (
@@ -315,7 +347,11 @@ export default function ThemeLabDashboardPage() {
       setCustomDateRange(null);
       setDateRange('ALL_TIME');
     } else {
-      setCustomDateRange({ startDate: cleanDate, endDate: cleanDate, label: cleanDate });
+      const pretty = new Date(`${cleanDate}T00:00:00`).toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+      });
+      setCustomDateRange({ startDate: cleanDate, endDate: cleanDate, label: pretty });
       setDateRange('CUSTOM');
     }
   };
@@ -414,13 +450,18 @@ export default function ThemeLabDashboardPage() {
               {perspectiveTab === 'ALL' && (
                 <>
                   {/* Single Crisp 4-Card Executive KPI Strip with Original MiniBarCharts */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                    <div className="bg-white rounded-2xl p-5 border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all flex flex-col justify-between min-h-[146px]">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 relative z-20">
+                    <div
+                      onClick={() => setActiveModule('razorpay')}
+                      title="Open Razorpay Financial Gateway Ledger"
+                      className="group relative hover:z-30 bg-white rounded-2xl p-5 border border-[#eef0f6] hover:border-emerald-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
+                    >
                       <div className="flex items-center justify-between">
                         <span className="text-[13px] font-bold text-[#1e1b4b] flex items-center gap-1.5">
                           <IndianRupee className="w-4 h-4 text-emerald-600" />
                           <span>Gross Captured Revenue</span>
                         </span>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-emerald-600 group-hover:translate-x-0.5 transition-all shrink-0" />
                       </div>
                       <div className="mt-4 flex items-end justify-between gap-2">
                         <div className="min-w-0">
@@ -435,12 +476,17 @@ export default function ThemeLabDashboardPage() {
                       </div>
                     </div>
 
-                    <div className="bg-white rounded-2xl p-5 border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all flex flex-col justify-between min-h-[146px]">
+                    <div
+                      onClick={() => setActiveModule('meta-ads')}
+                      title="Open Meta Video Ads & ROAS Intelligence"
+                      className="group relative hover:z-30 bg-white rounded-2xl p-5 border border-[#eef0f6] hover:border-violet-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
+                    >
                       <div className="flex items-center justify-between">
                         <span className="text-[13px] font-bold text-[#1e1b4b] flex items-center gap-1.5">
                           <Target className="w-4 h-4 text-violet-600" />
                           <span>Meta Ad Spend &amp; ROAS</span>
                         </span>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-violet-600 group-hover:translate-x-0.5 transition-all shrink-0" />
                       </div>
                       <div className="mt-4 flex items-end justify-between gap-2">
                         <div className="min-w-0">
@@ -455,12 +501,17 @@ export default function ThemeLabDashboardPage() {
                       </div>
                     </div>
 
-                    <div className="bg-white rounded-2xl p-5 border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all flex flex-col justify-between min-h-[146px]">
+                    <div
+                      onClick={() => setActiveModule('leads')}
+                      title="Open Lead Management & Customer Journeys"
+                      className="group relative hover:z-30 bg-white rounded-2xl p-5 border border-[#eef0f6] hover:border-amber-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
+                    >
                       <div className="flex items-center justify-between">
                         <span className="text-[13px] font-bold text-[#1e1b4b] flex items-center gap-1.5">
                           <Users className="w-4 h-4 text-amber-500" />
                           <span>Customer Conversion</span>
                         </span>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-amber-600 group-hover:translate-x-0.5 transition-all shrink-0" />
                       </div>
                       <div className="mt-4 flex items-end justify-between gap-2">
                         <div className="min-w-0">
@@ -477,13 +528,15 @@ export default function ThemeLabDashboardPage() {
 
                     <div
                       onClick={() => setActiveModule('ai-voice')}
-                      className="bg-white rounded-2xl p-5 border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
+                      title="Open AI Telemate Recovery Queue"
+                      className="group relative hover:z-30 bg-white rounded-2xl p-5 border border-[#eef0f6] hover:border-rose-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-[13px] font-bold text-[#1e1b4b] flex items-center gap-1.5">
                           <Bot className="w-4 h-4 text-rose-500" />
                           <span>AI Telemate Queue</span>
                         </span>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-rose-500 group-hover:translate-x-0.5 transition-all shrink-0" />
                       </div>
                       <div className="mt-4 flex items-end justify-between gap-2">
                         <div className="min-w-0">
@@ -504,8 +557,9 @@ export default function ThemeLabDashboardPage() {
                     <div className="lg:col-span-8">
                       <RevenuePerformanceCard
                         data={revenuePoints}
-                        activePreset={datePreset}
-                        onPresetChange={setDatePreset}
+                        activePreset={derivedChartPreset}
+                        activeDateLabel={activeDateBadgeLabel}
+                        onPresetChange={handleRevenuePresetChange}
                         onSelectDate={handleSelectDate}
                       />
                     </div>
@@ -514,9 +568,14 @@ export default function ThemeLabDashboardPage() {
                         summary={summary}
                         analyticsKpis={kpis}
                         onSelectStage={(stage) => {
-                          if (stage === 'CAPTURED') setStatusQuickFilter('CAPTURED');
-                          else if (stage === 'ALL') setStatusQuickFilter('ALL');
-                          else setActiveModule('leads');
+                          const normalized: CohortStageKey =
+                            stage === 'CAPTURED' ||
+                            stage === 'DIRECT' ||
+                            stage === 'RECOVERED' ||
+                            stage === 'UPGRADED'
+                              ? stage
+                              : 'ALL';
+                          setCohortModalStage(normalized);
                         }}
                       />
                     </div>
@@ -695,6 +754,14 @@ export default function ThemeLabDashboardPage() {
         </div>
       </div>
 
+      <CheckoutCohortExplorerModal
+        isOpen={cohortModalStage !== null}
+        initialStage={cohortModalStage || 'CAPTURED'}
+        initialStartDate={resolveActiveDateRange(dateRange, customDateRange).startDate}
+        initialEndDate={resolveActiveDateRange(dateRange, customDateRange).endDate}
+        onClose={() => setCohortModalStage(null)}
+        onInspectJourney={(j) => setSelectedJourney(j)}
+      />
       <JourneyDetailDrawer journey={selectedJourney} onClose={() => setSelectedJourney(null)} />
       <CustomerDetailModal />
       <FloatingGroqCopilot />

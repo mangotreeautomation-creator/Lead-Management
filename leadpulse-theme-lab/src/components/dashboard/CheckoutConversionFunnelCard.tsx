@@ -152,9 +152,10 @@ export const CheckoutConversionFunnelCard: React.FC<CheckoutConversionFunnelCard
               onMouseEnter={() => setHoveredIdx(idx)}
               onMouseLeave={() => setHoveredIdx(null)}
               onClick={() => onSelectStage?.(st.key)}
-              className={`cursor-pointer transition-all duration-200 ${
-                isDimmed ? 'opacity-55' : 'opacity-100'
-              }`}
+              title={`Click to analyze & export ${st.label} cohort (${st.count})`}
+              className={`cursor-pointer rounded-xl px-1.5 py-1 -mx-1.5 transition-all duration-200 ${
+                isHovered ? 'bg-violet-50/70' : ''
+              } ${isDimmed ? 'opacity-55' : 'opacity-100'}`}
             >
               <div className="flex items-center justify-between text-xs mb-1.5">
                 <span className="font-semibold text-[#1e1b4b] flex items-center gap-1.5 truncate pr-2">

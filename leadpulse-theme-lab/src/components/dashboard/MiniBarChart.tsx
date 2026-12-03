@@ -58,10 +58,13 @@ export const MiniBarChart: React.FC<MiniBarChartProps> = ({
 
   const activeDetails = details && details.length === bars.length ? details : defaultDetails;
 
+  const hoveredItem = hoveredIdx !== null ? activeDetails[hoveredIdx] : null;
+  // Exact center offset from right edge for upward pointer arrow (bars w=22px, gap=7px -> step 29px)
+  const arrowRightPx = hoveredIdx !== null ? 11 + (bars.length - 1 - hoveredIdx) * 29 - 4 : 11;
+
   return (
     <div className="relative flex items-end gap-[7px] h-[66px] select-none pl-1">
       {bars.map((height, i) => {
-        const item = activeDetails[i];
         const isHovered = hoveredIdx === i;
 
         return (
@@ -81,36 +84,39 @@ export const MiniBarChart: React.FC<MiniBarChartProps> = ({
               className="w-full h-[5px] rounded-t-[6px] flex-shrink-0"
               style={{ backgroundColor: capColor }}
             />
-
-            {/* Rich Floating Tooltip on Hover */}
-            {isHovered && (
-              <div
-                className="absolute -top-16 left-1/2 -translate-x-1/2 z-50 bg-[#0f172a] text-white rounded-lg px-2.5 py-1.5 shadow-xl text-left pointer-events-none whitespace-nowrap animate-in fade-in zoom-in-95 duration-150 border border-slate-700/60"
-              >
-                <div className="text-[10px] font-medium text-slate-400">
-                  {item.period}
-                </div>
-                <div className="text-[12px] font-extrabold text-white leading-tight flex items-center gap-1.5 mt-0.5">
-                  <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: capColor }} />
-                  {item.value}
-                </div>
-                {item.previousValue && (
-                  <div className="text-[9.5px] text-slate-400 flex items-center justify-between gap-2 mt-0.5 pt-0.5 border-t border-slate-800">
-                    <span>Prev: {item.previousValue}</span>
-                    {item.change && (
-                      <span className={item.change.startsWith('+') ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
-                        {item.change}
-                      </span>
-                    )}
-                  </div>
-                )}
-                {/* Tooltip Arrow */}
-                <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-[#0f172a] rotate-45 border-r border-b border-slate-700/60" />
-              </div>
-            )}
           </div>
         );
       })}
+
+      {/* Rich Floating Tooltip Positioned Cleanly BELOW All Bars (Never covers title, numbers, or bars) */}
+      {hoveredItem && (
+        <div
+          className="absolute top-[calc(100%+10px)] right-0 z-50 min-w-[146px] bg-[#0f172a]/95 backdrop-blur-md text-white rounded-xl px-3 py-2 shadow-[0_14px_34px_rgba(15,23,42,0.3)] text-left pointer-events-none whitespace-nowrap border border-violet-400/25 animate-fade-scale"
+        >
+          {/* Upward Pointer Arrow pointing directly to hovered bar */}
+          <div
+            style={{ right: `${arrowRightPx}px` }}
+            className="absolute -top-1 w-2 h-2 bg-[#0f172a] rotate-45 border-l border-t border-violet-400/25"
+          />
+          <div className="text-[10px] font-semibold text-slate-400">
+            {hoveredItem.period}
+          </div>
+          <div className="text-[12px] font-extrabold text-white leading-tight flex items-center gap-1.5 mt-0.5 tabular-nums">
+            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: capColor }} />
+            {hoveredItem.value}
+          </div>
+          {hoveredItem.previousValue && (
+            <div className="text-[9.5px] text-slate-300 flex items-center justify-between gap-2 mt-1 pt-1 border-t border-slate-700/80 tabular-nums">
+              <span>Prev: {hoveredItem.previousValue}</span>
+              {hoveredItem.change && (
+                <span className={hoveredItem.change.startsWith('+') ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                  {hoveredItem.change}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

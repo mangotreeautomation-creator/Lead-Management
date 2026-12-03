@@ -625,8 +625,27 @@ export class JourneysService {
       values
     );
 
-    // Daily trend across November (Meta Spend vs Razorpay Captured Revenue)
-    const dailyRes = await pool.query(`
+    const dateParams: string[] = [];
+    const dailyWhereParts: string[] = [];
+    const metaWhereParts: string[] = [];
+    if (filters.startDate) {
+      dateParams.push(filters.startDate.slice(0, 10));
+      const pIdx = dateParams.length;
+      dailyWhereParts.push(`COALESCE(r.dt, m.dt) >= $${pIdx}::date`);
+      metaWhereParts.push(`date_start::date >= $${pIdx}::date`);
+    }
+    if (filters.endDate) {
+      dateParams.push(filters.endDate.slice(0, 10));
+      const pIdx = dateParams.length;
+      dailyWhereParts.push(`COALESCE(r.dt, m.dt) <= $${pIdx}::date`);
+      metaWhereParts.push(`date_start::date <= $${pIdx}::date`);
+    }
+    const dailyWhereSql = dailyWhereParts.length > 0 ? `WHERE ${dailyWhereParts.join(' AND ')}` : '';
+    const metaWhereSql = metaWhereParts.length > 0 ? `WHERE ${metaWhereParts.join(' AND ')}` : '';
+
+    // Daily trend across selected date range (Meta Spend vs Razorpay Captured Revenue)
+    const dailyRes = await pool.query(
+      `
       WITH rzp_daily AS (
         SELECT
           (razorpay_created_at AT TIME ZONE 'Asia/Kolkata')::date AS dt,
@@ -657,8 +676,11 @@ export class JourneysService {
         coalesce(m.clicks, 0)::int AS clicks
       FROM rzp_daily r
       FULL OUTER JOIN meta_daily m ON r.dt = m.dt
+      ${dailyWhereSql}
       ORDER BY 1 ASC
-    `);
+    `,
+      dateParams
+    );
 
     // Filter dropdown options from real DB rows
     const optsRes = await pool.query(`
@@ -694,7 +716,10 @@ export class JourneysService {
     `);
 
     const agg = aggRes.rows[0];
-    const totalMetaSpendRes = await pool.query(`SELECT coalesce(sum(spend), 0)::numeric(12,2) AS spend FROM meta_november_raw_insights`);
+    const totalMetaSpendRes = await pool.query(
+      `SELECT coalesce(sum(spend), 0)::numeric(12,2) AS spend FROM meta_november_raw_insights ${metaWhereSql}`,
+      dateParams
+    );
 
     return {
       data: rowsRes.rows,

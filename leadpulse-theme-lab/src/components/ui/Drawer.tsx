@@ -46,7 +46,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
+    <div className="fixed inset-0 z-[70] overflow-hidden">
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-slate-900/35 backdrop-blur-[2px] transition-opacity"
