@@ -1,7 +1,11 @@
-import { Pool } from 'pg';
-import { env } from '../../config/env';
+import { pool } from '../../database/client';
+import { swrCache } from '../../utils/swr-cache';
 
-const pool = new Pool({ connectionString: env.DATABASE_URL });
+const JOURNEY_SWR_OPTIONS = { freshMs: 45_000, staleMs: 600_000 };
+
+export function invalidateJourneysCache() {
+  swrCache.invalidatePrefix('journeys:');
+}
 
 function normPhone(raw: any): string | null {
   if (!raw) return null;
@@ -148,6 +152,7 @@ export class JourneysService {
    * Rebuild all unified customer journeys by correlating razorpay_november_raw_payments + meta_november_raw_insights
    */
   async rebuildJourneys(): Promise<{ totalRawPayments: number; totalJourneys: number; capturedJourneys: number; failedOnlyJourneys: number }> {
+    invalidateJourneysCache();
     await this.ensureSchema();
 
     const rzpRes = await pool.query('SELECT * FROM razorpay_november_raw_payments ORDER BY razorpay_created_at ASC');
@@ -594,36 +599,44 @@ export class JourneysService {
    * List paginated unified customer journeys + real filter metadata + KPI aggregates
    */
   async listJourneys(filters: JourneyFilterParams) {
+    const normalized = {
+      page: Math.max(1, filters.page || 1),
+      limit: Math.min(1000, filters.limit || 500),
+      finalStatus: filters.finalStatus || undefined,
+      recoveredOnly: Boolean(filters.recoveredOnly),
+      upgradeStatus: filters.upgradeStatus || undefined,
+      minFailedCount: filters.minFailedCount || undefined,
+      landingFunnel: filters.landingFunnel || undefined,
+      reportLanguage: filters.reportLanguage || undefined,
+      metaCampaignId: filters.metaCampaignId || undefined,
+      metaAdsetId: filters.metaAdsetId || undefined,
+      metaAdId: filters.metaAdId || undefined,
+      placement: filters.placement || undefined,
+      attributionStatus: filters.attributionStatus || undefined,
+      paymentMethod: filters.paymentMethod || undefined,
+      propertyType: filters.propertyType || undefined,
+      aiCallStatus: filters.aiCallStatus || undefined,
+      aiCallOutcome: filters.aiCallOutcome || undefined,
+      excludeTests: Boolean(filters.excludeTests),
+      search: filters.search || undefined,
+      startDate: filters.startDate || undefined,
+      endDate: filters.endDate || undefined,
+    };
+    const cacheKey = `journeys:list:${JSON.stringify(normalized)}`;
+    return swrCache.getOrRevalidate(
+      cacheKey,
+      () => this.computeListJourneys(normalized),
+      JOURNEY_SWR_OPTIONS
+    );
+  }
+
+  private async computeListJourneys(filters: JourneyFilterParams) {
+
     const page = Math.max(1, filters.page || 1);
     const limit = Math.min(1000, filters.limit || 500);
     const offset = (page - 1) * limit;
 
     const { whereSql, values } = this.buildWhereClause(filters);
-
-    const rowsRes = await pool.query(
-      `SELECT * FROM customer_journeys ${whereSql} ORDER BY last_attempt_at DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
-      [...values, limit, offset]
-    );
-
-    const aggRes = await pool.query(
-      `SELECT
-        count(*)::int AS total_journeys,
-        count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured_journeys,
-        count(*) FILTER (WHERE final_status = 'FAILED')::int AS failed_only_journeys,
-        count(*) FILTER (WHERE recovered_after_failure = TRUE)::int AS recovered_journeys,
-        count(*) FILTER (WHERE upgrade_status IN ('CAPTURED', 'BUMP_CAPTURED'))::int AS upgraded_journeys,
-        count(*) FILTER (WHERE is_internal_test = TRUE)::int AS test_journeys,
-        coalesce(sum(total_captured_revenue_inr), 0)::numeric(12,2) AS gross_revenue_inr,
-        coalesce(sum(total_fee_inr), 0)::numeric(12,2) AS total_fee_inr,
-        coalesce(sum(total_tax_inr), 0)::numeric(12,2) AS total_tax_inr,
-        coalesce(sum(total_net_revenue_inr), 0)::numeric(12,2) AS net_revenue_inr,
-        coalesce(sum(refund_amount_inr), 0)::numeric(12,2) AS refund_inr,
-        coalesce(sum(failed_attempts_count), 0)::int AS total_failed_attempts,
-        count(*) FILTER (WHERE ai_call_attempts > 0)::int AS ai_called_journeys,
-        count(*) FILTER (WHERE ai_call_status = 'RECOVERED_BY_AI')::int AS ai_recovered_journeys
-      FROM customer_journeys ${whereSql}`,
-      values
-    );
 
     const dateParams: string[] = [];
     const dailyWhereParts: string[] = [];
@@ -643,85 +656,113 @@ export class JourneysService {
     const dailyWhereSql = dailyWhereParts.length > 0 ? `WHERE ${dailyWhereParts.join(' AND ')}` : '';
     const metaWhereSql = metaWhereParts.length > 0 ? `WHERE ${metaWhereParts.join(' AND ')}` : '';
 
-    // Daily trend across selected date range (Meta Spend vs Razorpay Captured Revenue)
-    const dailyRes = await pool.query(
-      `
-      WITH rzp_daily AS (
-        SELECT
-          (razorpay_created_at AT TIME ZONE 'Asia/Kolkata')::date AS dt,
-          coalesce(sum(amount_inr) FILTER (WHERE status = 'captured' AND amount_inr > 1), 0)::numeric(12,2) AS captured_inr,
-          coalesce(sum(amount_inr - (coalesce(fee, 0) + coalesce(tax, 0)) / 100.0) FILTER (WHERE status = 'captured' AND amount_inr > 1), 0)::numeric(12,2) AS net_inr,
-          coalesce(sum(amount_inr) FILTER (WHERE status = 'failed' AND amount_inr > 1), 0)::numeric(12,2) AS failed_inr,
-          coalesce(sum(amount_refunded) / 100.0, 0)::numeric(12,2) AS refund_inr
-        FROM razorpay_november_raw_payments
-        GROUP BY 1
+    // Execute all 8 independent PostgreSQL queries in parallel to slash remote Supabase/cloud latency
+    const [
+      rowsRes,
+      aggRes,
+      dailyRes,
+      optsRes,
+      campaignsRes,
+      adsetsRes,
+      adsRes,
+      totalMetaSpendRes,
+    ] = await Promise.all([
+      pool.query(
+        `SELECT * FROM customer_journeys ${whereSql} ORDER BY last_attempt_at DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+        [...values, limit, offset]
       ),
-      meta_daily AS (
+      pool.query(
+        `SELECT
+          count(*)::int AS total_journeys,
+          count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured_journeys,
+          count(*) FILTER (WHERE final_status = 'FAILED')::int AS failed_only_journeys,
+          count(*) FILTER (WHERE recovered_after_failure = TRUE)::int AS recovered_journeys,
+          count(*) FILTER (WHERE upgrade_status IN ('CAPTURED', 'BUMP_CAPTURED'))::int AS upgraded_journeys,
+          count(*) FILTER (WHERE is_internal_test = TRUE)::int AS test_journeys,
+          coalesce(sum(total_captured_revenue_inr), 0)::numeric(12,2) AS gross_revenue_inr,
+          coalesce(sum(total_fee_inr), 0)::numeric(12,2) AS total_fee_inr,
+          coalesce(sum(total_tax_inr), 0)::numeric(12,2) AS total_tax_inr,
+          coalesce(sum(total_net_revenue_inr), 0)::numeric(12,2) AS net_revenue_inr,
+          coalesce(sum(refund_amount_inr), 0)::numeric(12,2) AS refund_inr,
+          coalesce(sum(failed_attempts_count), 0)::int AS total_failed_attempts,
+          count(*) FILTER (WHERE ai_call_attempts > 0)::int AS ai_called_journeys,
+          count(*) FILTER (WHERE ai_call_status = 'RECOVERED_BY_AI')::int AS ai_recovered_journeys
+        FROM customer_journeys ${whereSql}`,
+        values
+      ),
+      pool.query(
+        `
+        WITH rzp_daily AS (
+          SELECT
+            (razorpay_created_at AT TIME ZONE 'Asia/Kolkata')::date AS dt,
+            coalesce(sum(amount_inr) FILTER (WHERE status = 'captured' AND amount_inr > 1), 0)::numeric(12,2) AS captured_inr,
+            coalesce(sum(amount_inr - (coalesce(fee, 0) + coalesce(tax, 0)) / 100.0) FILTER (WHERE status = 'captured' AND amount_inr > 1), 0)::numeric(12,2) AS net_inr,
+            coalesce(sum(amount_inr) FILTER (WHERE status = 'failed' AND amount_inr > 1), 0)::numeric(12,2) AS failed_inr,
+            coalesce(sum(amount_refunded) / 100.0, 0)::numeric(12,2) AS refund_inr
+          FROM razorpay_november_raw_payments
+          GROUP BY 1
+        ),
+        meta_daily AS (
+          SELECT
+            date_start::date AS dt,
+            coalesce(sum(spend), 0)::numeric(12,2) AS spend_inr,
+            coalesce(sum(impressions), 0)::bigint AS impressions,
+            coalesce(sum(clicks), 0)::bigint AS clicks
+          FROM meta_november_raw_insights
+          GROUP BY 1
+        )
         SELECT
-          date_start::date AS dt,
-          coalesce(sum(spend), 0)::numeric(12,2) AS spend_inr,
-          coalesce(sum(impressions), 0)::bigint AS impressions,
-          coalesce(sum(clicks), 0)::bigint AS clicks
+          COALESCE(r.dt, m.dt)::text AS date,
+          coalesce(r.captured_inr, 0)::float AS captured_revenue,
+          coalesce(r.net_inr, 0)::float AS net_revenue,
+          coalesce(r.failed_inr, 0)::float AS failed_amount,
+          coalesce(r.refund_inr, 0)::float AS refund_amount,
+          coalesce(m.spend_inr, 0)::float AS meta_spend,
+          coalesce(m.impressions, 0)::int AS impressions,
+          coalesce(m.clicks, 0)::int AS clicks
+        FROM rzp_daily r
+        FULL OUTER JOIN meta_daily m ON r.dt = m.dt
+        ${dailyWhereSql}
+        ORDER BY 1 ASC
+      `,
+        dateParams
+      ),
+      pool.query(`
+        SELECT
+          array_remove(array_agg(DISTINCT landing_funnel), NULL) AS funnels,
+          array_remove(array_agg(DISTINCT report_language), NULL) AS languages,
+          array_remove(array_agg(DISTINCT placement), NULL) AS placements,
+          array_remove(array_agg(DISTINCT payment_method), NULL) AS methods,
+          array_remove(array_agg(DISTINCT property_type), NULL) AS property_types,
+          array_remove(array_agg(DISTINCT attribution_status), NULL) AS attribution_statuses,
+          array_remove(array_agg(DISTINCT ai_call_status), NULL) AS ai_call_statuses,
+          array_remove(array_agg(DISTINCT ai_call_outcome), NULL) AS ai_call_outcomes
+        FROM customer_journeys
+      `),
+      pool.query(`
+        SELECT DISTINCT campaign_id, campaign_name, coalesce(sum(spend), 0)::numeric(12,2) AS spend, coalesce(sum(impressions), 0)::bigint AS impressions, coalesce(sum(clicks), 0)::bigint AS clicks
         FROM meta_november_raw_insights
-        GROUP BY 1
-      )
-      SELECT
-        COALESCE(r.dt, m.dt)::text AS date,
-        coalesce(r.captured_inr, 0)::float AS captured_revenue,
-        coalesce(r.net_inr, 0)::float AS net_revenue,
-        coalesce(r.failed_inr, 0)::float AS failed_amount,
-        coalesce(r.refund_inr, 0)::float AS refund_amount,
-        coalesce(m.spend_inr, 0)::float AS meta_spend,
-        coalesce(m.impressions, 0)::int AS impressions,
-        coalesce(m.clicks, 0)::int AS clicks
-      FROM rzp_daily r
-      FULL OUTER JOIN meta_daily m ON r.dt = m.dt
-      ${dailyWhereSql}
-      ORDER BY 1 ASC
-    `,
-      dateParams
-    );
-
-    // Filter dropdown options from real DB rows
-    const optsRes = await pool.query(`
-      SELECT
-        array_remove(array_agg(DISTINCT landing_funnel), NULL) AS funnels,
-        array_remove(array_agg(DISTINCT report_language), NULL) AS languages,
-        array_remove(array_agg(DISTINCT placement), NULL) AS placements,
-        array_remove(array_agg(DISTINCT payment_method), NULL) AS methods,
-        array_remove(array_agg(DISTINCT property_type), NULL) AS property_types,
-        array_remove(array_agg(DISTINCT attribution_status), NULL) AS attribution_statuses,
-        array_remove(array_agg(DISTINCT ai_call_status), NULL) AS ai_call_statuses,
-        array_remove(array_agg(DISTINCT ai_call_outcome), NULL) AS ai_call_outcomes
-      FROM customer_journeys
-    `);
-
-    const campaignsRes = await pool.query(`
-      SELECT DISTINCT campaign_id, campaign_name, coalesce(sum(spend), 0)::numeric(12,2) AS spend, coalesce(sum(impressions), 0)::bigint AS impressions, coalesce(sum(clicks), 0)::bigint AS clicks
-      FROM meta_november_raw_insights
-      GROUP BY campaign_id, campaign_name
-      ORDER BY spend DESC
-    `);
-
-    const adsetsRes = await pool.query(`
-      SELECT DISTINCT adset_id, adset_name, campaign_id
-      FROM meta_november_raw_insights
-      ORDER BY adset_name ASC
-    `);
-
-    const adsRes = await pool.query(`
-      SELECT DISTINCT ad_id, ad_name, creative_name, adset_id, campaign_id
-      FROM meta_november_raw_insights
-      ORDER BY ad_name ASC
-    `);
+        GROUP BY campaign_id, campaign_name
+        ORDER BY spend DESC
+      `),
+      pool.query(`
+        SELECT DISTINCT adset_id, adset_name, campaign_id
+        FROM meta_november_raw_insights
+        ORDER BY adset_name ASC
+      `),
+      pool.query(`
+        SELECT DISTINCT ad_id, ad_name, creative_name, adset_id, campaign_id
+        FROM meta_november_raw_insights
+        ORDER BY ad_name ASC
+      `),
+      pool.query(
+        `SELECT coalesce(sum(spend), 0)::numeric(12,2) AS spend FROM meta_november_raw_insights ${metaWhereSql}`,
+        dateParams
+      ),
+    ]);
 
     const agg = aggRes.rows[0];
-    const totalMetaSpendRes = await pool.query(
-      `SELECT coalesce(sum(spend), 0)::numeric(12,2) AS spend FROM meta_november_raw_insights ${metaWhereSql}`,
-      dateParams
-    );
-
-    return {
+    const responsePayload = {
       data: rowsRes.rows,
       summary: {
         totalJourneys: agg.total_journeys,
@@ -754,12 +795,22 @@ export class JourneysService {
         totalPages: Math.ceil(agg.total_journeys / limit) || 1,
       },
     };
+    return responsePayload;
   }
 
   /**
    * Deep Growth, ROAS, Funnel, Failure & Demographic Analytics
    */
   async getAnalytics(filters: { excludeTests?: boolean; startDate?: string; endDate?: string }) {
+    const cacheKey = `journeys:analytics:${JSON.stringify(filters)}`;
+    return swrCache.getOrRevalidate(
+      cacheKey,
+      () => this.computeAnalytics(filters),
+      JOURNEY_SWR_OPTIONS
+    );
+  }
+
+  private async computeAnalytics(filters: { excludeTests?: boolean; startDate?: string; endDate?: string }) {
     const conds: string[] = [];
     const vals: any[] = [];
     const pushV = (v: any) => {
@@ -1209,7 +1260,7 @@ export class JourneysService {
     const failedOnly = Number(kpi.failed_only_journeys || 0);
     const upgraded = Number(kpi.upgraded_journeys || 0);
 
-    return {
+    const analyticsPayload = {
       kpis: {
         totalJourneys: totalJ,
         capturedJourneys: captured,
@@ -1265,100 +1316,147 @@ export class JourneysService {
       attributionMix: attrMixRes.rows,
       audienceCohorts: cohortRes.rows,
     };
+    return analyticsPayload;
   }
 
   /**
-   * Raw Razorpay Payments from razorpay_november_raw_payments (All 384 records)
+   * Raw Razorpay Payments from razorpay_november_raw_payments (All 384 records, excluding heavy raw_payload JSONB)
    */
   async getRawRazorpay(params: { status?: string; method?: string; search?: string; excludeTests?: boolean }) {
-    const conds: string[] = [];
-    const vals: any[] = [];
-    const pushV = (v: any) => {
-      vals.push(v);
-      return `$${vals.length}`;
-    };
-    if (params.excludeTests) {
-      conds.push(`amount_inr > 1`);
-    }
-    if (params.status && params.status !== 'ALL') {
-      conds.push(`lower(status) = ${pushV(params.status.toLowerCase())}`);
-    }
-    if (params.method && params.method !== 'ALL') {
-      conds.push(`lower(method) = ${pushV(params.method.toLowerCase())}`);
-    }
-    if (params.search && params.search.trim()) {
-      const q = pushV(`%${params.search.trim()}%`);
-      conds.push(`(
-        razorpay_payment_id ILIKE ${q}
-        OR order_id ILIKE ${q}
-        OR contact ILIKE ${q}
-        OR email ILIKE ${q}
-        OR coalesce(notes->>'name', '') ILIKE ${q}
-        OR coalesce(vpa, '') ILIKE ${q}
-      )`);
-    }
-    const whereSql = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-    const [rowsRes, sumRes] = await Promise.all([
-      pool.query(
-        `SELECT * FROM razorpay_november_raw_payments ${whereSql} ORDER BY razorpay_created_at DESC`,
-        vals
-      ),
-      pool.query(
-        `SELECT
-          count(*)::int AS total_payments,
-          count(*) FILTER (WHERE status = 'captured')::int AS captured_count,
-          count(*) FILTER (WHERE status = 'failed')::int AS failed_count,
-          count(DISTINCT order_id)::int AS distinct_orders,
-          coalesce(sum(amount_inr) FILTER (WHERE status = 'captured'), 0)::float AS gross_captured_inr,
-          coalesce(sum(fee) FILTER (WHERE status = 'captured') / 100.0, 0)::float AS total_fee_inr,
-          coalesce(sum(tax) FILTER (WHERE status = 'captured') / 100.0, 0)::float AS total_tax_inr,
-          coalesce(sum(amount_refunded) / 100.0, 0)::float AS refunded_inr
-        FROM razorpay_november_raw_payments ${whereSql}`,
-        vals
-      ),
-    ]);
-    return {
-      data: rowsRes.rows,
-      summary: sumRes.rows[0],
-    };
+    const cacheKey = `journeys:raw-razorpay:${JSON.stringify(params)}`;
+    return swrCache.getOrRevalidate(
+      cacheKey,
+      async () => {
+        const conds: string[] = [];
+        const vals: any[] = [];
+        const pushV = (v: any) => {
+          vals.push(v);
+          return `$${vals.length}`;
+        };
+        if (params.excludeTests) {
+          conds.push(`amount_inr > 1`);
+        }
+        if (params.status && params.status !== 'ALL') {
+          conds.push(`lower(status) = ${pushV(params.status.toLowerCase())}`);
+        }
+        if (params.method && params.method !== 'ALL') {
+          conds.push(`lower(method) = ${pushV(params.method.toLowerCase())}`);
+        }
+        if (params.search && params.search.trim()) {
+          const q = pushV(`%${params.search.trim()}%`);
+          conds.push(`(
+            razorpay_payment_id ILIKE ${q}
+            OR order_id ILIKE ${q}
+            OR contact ILIKE ${q}
+            OR email ILIKE ${q}
+            OR coalesce(notes->>'name', '') ILIKE ${q}
+            OR coalesce(vpa, '') ILIKE ${q}
+          )`);
+        }
+        const whereSql = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+        const [rowsRes, sumRes] = await Promise.all([
+          pool.query(
+            `SELECT id, razorpay_payment_id, entity, amount, amount_inr, currency, status, order_id, invoice_id,
+                    international, method, amount_refunded, refund_status, captured, description, card_id,
+                    card_details, bank, wallet, vpa, email, contact, fee, tax, error_code, error_description,
+                    error_source, error_step, error_reason, acquirer_data, upi, notes,
+                    razorpay_created_at_unix, razorpay_created_at, fetched_at
+             FROM razorpay_november_raw_payments ${whereSql} ORDER BY razorpay_created_at DESC`,
+            vals
+          ),
+          pool.query(
+            `SELECT
+              count(*)::int AS total_payments,
+              count(*) FILTER (WHERE status = 'captured')::int AS captured_count,
+              count(*) FILTER (WHERE status = 'failed')::int AS failed_count,
+              count(DISTINCT order_id)::int AS distinct_orders,
+              coalesce(sum(amount_inr) FILTER (WHERE status = 'captured'), 0)::float AS gross_captured_inr,
+              coalesce(sum(fee) FILTER (WHERE status = 'captured') / 100.0, 0)::float AS total_fee_inr,
+              coalesce(sum(tax) FILTER (WHERE status = 'captured') / 100.0, 0)::float AS total_tax_inr,
+              coalesce(sum(amount_refunded) / 100.0, 0)::float AS refunded_inr
+            FROM razorpay_november_raw_payments ${whereSql}`,
+            vals
+          ),
+        ]);
+        return {
+          data: rowsRes.rows,
+          summary: sumRes.rows[0],
+        };
+      },
+      JOURNEY_SWR_OPTIONS
+    );
   }
 
   /**
-   * Raw Meta Insights from meta_november_raw_insights + Attributed Revenue
+   * Raw Meta Insights from meta_november_raw_insights + Attributed Revenue (excluding heavy raw_payload JSONB)
    */
   async getRawMeta(params: { search?: string }) {
-    const conds: string[] = [];
-    const vals: any[] = [];
-    if (params.search && params.search.trim()) {
-      vals.push(`%${params.search.trim()}%`);
-      conds.push(`(campaign_name ILIKE $1 OR adset_name ILIKE $1 OR ad_name ILIKE $1 OR campaign_id ILIKE $1 OR adset_id ILIKE $1 OR ad_id ILIKE $1)`);
-    }
-    const whereSql = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const cacheKey = `journeys:raw-meta:${JSON.stringify(params)}`;
+    return swrCache.getOrRevalidate(
+      cacheKey,
+      async () => {
+        const conds: string[] = [];
+        const vals: any[] = [];
+        if (params.search && params.search.trim()) {
+          vals.push(`%${params.search.trim()}%`);
+          conds.push(`(campaign_name ILIKE $1 OR adset_name ILIKE $1 OR ad_name ILIKE $1 OR campaign_id ILIKE $1 OR adset_id ILIKE $1 OR ad_id ILIKE $1)`);
+        }
+        const whereSql = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
 
-    const [rowsRes, sumRes] = await Promise.all([
-      pool.query(
-        `SELECT * FROM meta_november_raw_insights ${whereSql} ORDER BY date_start DESC, spend DESC LIMIT 1000`,
-        vals
-      ),
-      pool.query(
-        `SELECT
-          count(*)::int AS total_rows,
-          count(DISTINCT campaign_id)::int AS distinct_campaigns,
-          count(DISTINCT adset_id)::int AS distinct_adsets,
-          count(DISTINCT ad_id)::int AS distinct_ads,
-          coalesce(sum(spend), 0)::float AS total_spend,
-          coalesce(sum(impressions), 0)::bigint AS total_impressions,
-          coalesce(sum(clicks), 0)::bigint AS total_clicks,
-          coalesce(sum(inline_link_clicks), 0)::bigint AS total_link_clicks
-        FROM meta_november_raw_insights ${whereSql}`,
-        vals
-      ),
+        const [rowsRes, sumRes] = await Promise.all([
+          pool.query(
+            `SELECT id, ad_account_id, account_name, account_currency, campaign_id, campaign_name, objective,
+                    buying_type, adset_id, adset_name, optimization_goal, ad_id, ad_name, effective_status,
+                    creative_id, creative_name, thumbnail_url, date_start, date_stop, spend, impressions,
+                    reach, frequency, clicks, unique_clicks, ctr, unique_ctr, cpc, cpm, cpp,
+                    cost_per_unique_click, inline_link_clicks, inline_link_click_ctr,
+                    cost_per_inline_link_click, inline_post_engagement, cost_per_inline_post_engagement,
+                    social_spend, outbound_clicks, outbound_clicks_ctr, cost_per_outbound_click,
+                    actions, unique_actions, action_values, cost_per_action_type,
+                    cost_per_unique_action_type, conversions, conversion_values, cost_per_conversion,
+                    purchase_roas, website_purchase_roas, website_ctr, video_play_actions,
+                    video_p25_watched_actions, video_p50_watched_actions, video_p75_watched_actions,
+                    video_p95_watched_actions, video_p100_watched_actions,
+                    video_thruplay_watched_actions, video_30_sec_watched_actions,
+                    video_avg_time_watched_actions, quality_ranking, engagement_rate_ranking,
+                    conversion_rate_ranking, fetched_at
+             FROM meta_november_raw_insights ${whereSql} ORDER BY date_start DESC, spend DESC LIMIT 1000`,
+            vals
+          ),
+          pool.query(
+            `SELECT
+              count(*)::int AS total_rows,
+              count(DISTINCT campaign_id)::int AS distinct_campaigns,
+              count(DISTINCT adset_id)::int AS distinct_adsets,
+              count(DISTINCT ad_id)::int AS distinct_ads,
+              coalesce(sum(spend), 0)::float AS total_spend,
+              coalesce(sum(impressions), 0)::bigint AS total_impressions,
+              coalesce(sum(clicks), 0)::bigint AS total_clicks,
+              coalesce(sum(inline_link_clicks), 0)::bigint AS total_link_clicks
+            FROM meta_november_raw_insights ${whereSql}`,
+            vals
+          ),
+        ]);
+
+        return {
+          data: rowsRes.rows,
+          summary: sumRes.rows[0],
+        };
+      },
+      JOURNEY_SWR_OPTIONS
+    );
+  }
+
+  /**
+   * Pre-warm hot journey, analytics, Razorpay, and Meta datasets on boot so first UI click is 0ms DB wait
+   */
+  async prewarm(): Promise<void> {
+    await Promise.allSettled([
+      this.getAnalytics({ excludeTests: true }),
+      this.listJourneys({ limit: 500, excludeTests: true }),
+      this.getRawRazorpay({ excludeTests: true }),
+      this.getRawMeta({}),
     ]);
-
-    return {
-      data: rowsRes.rows,
-      summary: sumRes.rows[0],
-    };
   }
 }
 

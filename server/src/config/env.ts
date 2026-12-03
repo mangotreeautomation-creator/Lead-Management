@@ -28,7 +28,7 @@ const envSchema = z.object({
   // Security & Sessions
   COOKIE_SECRET: z.string().min(16).default(() => generateDevSecret('COOKIE_SECRET')),
   SESSION_TTL_HOURS: z.coerce.number().default(72),
-  ALLOWED_ORIGINS: z.string().default('http://localhost:3000,http://localhost:5173'),
+  ALLOWED_ORIGINS: z.string().default('http://localhost:3001'),
 
   // Meta Marketing API (v21.0)
   META_GRAPH_API_VERSION: z.string().default('v21.0'),

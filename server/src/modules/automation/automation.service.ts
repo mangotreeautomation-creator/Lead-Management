@@ -8,6 +8,7 @@ import {
 } from '../../database/schema/index';
 import { BadRequestError, NotFoundError } from '../../utils/errors';
 import { baileysService } from '../whatsapp-baileys/baileys.service';
+import { swrCache } from '../../utils/swr-cache';
 
 export interface WorkflowDefinition {
   name: string;
@@ -26,13 +27,16 @@ export class AutomationService {
    * List all workflows for a tenant (auto-seeding GlobalInch - VastuWheel defaults if empty)
    */
   async listWorkflows(tenantId: string) {
-    let wfs = await db
-      .select()
-      .from(automationWorkflows)
-      .where(eq(automationWorkflows.tenantId, tenantId))
-      .orderBy(desc(automationWorkflows.createdAt));
+    return swrCache.getOrRevalidate(
+      `automation:wf:${tenantId}`,
+      async () => {
+        let wfs = await db
+          .select()
+          .from(automationWorkflows)
+          .where(eq(automationWorkflows.tenantId, tenantId))
+          .orderBy(desc(automationWorkflows.createdAt));
 
-    if (wfs.length === 0) {
+        if (wfs.length === 0) {
       const defaults: WorkflowDefinition[] = [
         {
           name: 'Failed Checkout → AI Telemate Recovery Queue',
@@ -108,7 +112,10 @@ export class AutomationService {
         .orderBy(desc(automationWorkflows.createdAt));
     }
 
-    return wfs;
+        return wfs;
+      },
+      { freshMs: 30_000, staleMs: 300_000 }
+    );
   }
 
   /**
@@ -142,6 +149,7 @@ export class AutomationService {
       })
       .returning();
 
+    swrCache.invalidatePrefix('automation:');
     return created;
   }
 
@@ -187,23 +195,25 @@ export class AutomationService {
       })
       .returning();
 
-    await db
-      .update(automationWorkflows)
-      .set({
-        executionCount: wf.executionCount + 1,
-        lastTriggeredAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(automationWorkflows.id, wf.id));
+    await Promise.all([
+      db
+        .update(automationWorkflows)
+        .set({
+          executionCount: wf.executionCount + 1,
+          lastTriggeredAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(automationWorkflows.id, wf.id)),
+      db.insert(auditLogs).values({
+        tenantId,
+        action: 'AUTOMATION_TEST_RUN',
+        entityName: 'automation_workflows',
+        entityId: wf.id,
+        newValues: { workflowName: wf.name, triggerType: wf.triggerType, status: 'SUCCESS' },
+      }),
+    ]);
 
-    await db.insert(auditLogs).values({
-      tenantId,
-      action: 'AUTOMATION_TEST_RUN',
-      entityName: 'automation_workflows',
-      entityId: wf.id,
-      newValues: { workflowName: wf.name, triggerType: wf.triggerType, status: 'SUCCESS' },
-    });
-
+    swrCache.invalidatePrefix('automation:');
     return exec;
   }
 
@@ -228,6 +238,7 @@ export class AutomationService {
       .where(eq(automationWorkflows.id, id))
       .returning();
 
+    swrCache.invalidatePrefix('automation:');
     return updated;
   }
 
@@ -241,6 +252,7 @@ export class AutomationService {
       .returning();
 
     if (!deleted) throw new NotFoundError('Workflow not found', 'WORKFLOW_NOT_FOUND');
+    swrCache.invalidatePrefix('automation:');
     return { success: true, message: 'Workflow deleted' };
   }
 
@@ -336,28 +348,34 @@ export class AutomationService {
    * List recent execution logs
    */
   async listExecutions(tenantId: string, workflowId?: string) {
-    const conditions = [eq(automationExecutions.tenantId, tenantId)];
-    if (workflowId) {
-      conditions.push(eq(automationExecutions.workflowId, workflowId));
-    }
+    return swrCache.getOrRevalidate(
+      `automation:exec:${tenantId}:${workflowId || 'all'}`,
+      async () => {
+        const conditions = [eq(automationExecutions.tenantId, tenantId)];
+        if (workflowId) {
+          conditions.push(eq(automationExecutions.workflowId, workflowId));
+        }
 
-    return db
-      .select({
-        id: automationExecutions.id,
-        workflowId: automationExecutions.workflowId,
-        workflowName: automationWorkflows.name,
-        triggerEventId: automationExecutions.triggerEventId,
-        status: automationExecutions.status,
-        startedAt: automationExecutions.startedAt,
-        completedAt: automationExecutions.completedAt,
-        executionLogs: automationExecutions.executionLogs,
-        errorMessage: automationExecutions.errorMessage,
-      })
-      .from(automationExecutions)
-      .innerJoin(automationWorkflows, eq(automationExecutions.workflowId, automationWorkflows.id))
-      .where(and(...conditions))
-      .orderBy(desc(automationExecutions.startedAt))
-      .limit(50);
+        return db
+          .select({
+            id: automationExecutions.id,
+            workflowId: automationExecutions.workflowId,
+            workflowName: automationWorkflows.name,
+            triggerEventId: automationExecutions.triggerEventId,
+            status: automationExecutions.status,
+            startedAt: automationExecutions.startedAt,
+            completedAt: automationExecutions.completedAt,
+            executionLogs: automationExecutions.executionLogs,
+            errorMessage: automationExecutions.errorMessage,
+          })
+          .from(automationExecutions)
+          .innerJoin(automationWorkflows, eq(automationExecutions.workflowId, automationWorkflows.id))
+          .where(and(...conditions))
+          .orderBy(desc(automationExecutions.startedAt))
+          .limit(50);
+      },
+      { freshMs: 25_000, staleMs: 300_000 }
+    );
   }
 
   /**
@@ -558,23 +576,25 @@ Executive Note: {{memo}}`;
       })
       .returning();
 
-    await db
-      .update(automationWorkflows)
-      .set({
-        executionCount: wf.executionCount + 1,
-        lastTriggeredAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(automationWorkflows.id, wf.id));
+    await Promise.all([
+      db
+        .update(automationWorkflows)
+        .set({
+          executionCount: wf.executionCount + 1,
+          lastTriggeredAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(automationWorkflows.id, wf.id)),
+      db.insert(auditLogs).values({
+        tenantId,
+        action: 'AUTOMATION_WHATSAPP_DISPATCH',
+        entityName: 'automation_workflows',
+        entityId: wf.id,
+        newValues: { workflowName: wf.name, sentCount, failedCount, targets: results },
+      }),
+    ]);
 
-    await db.insert(auditLogs).values({
-      tenantId,
-      action: 'AUTOMATION_WHATSAPP_DISPATCH',
-      entityName: 'automation_workflows',
-      entityId: wf.id,
-      newValues: { workflowName: wf.name, sentCount, failedCount, targets: results },
-    });
-
+    swrCache.invalidatePrefix('automation:');
     return {
       success: sentCount > 0,
       sentCount,

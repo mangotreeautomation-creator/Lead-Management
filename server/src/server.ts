@@ -2,6 +2,10 @@ import { buildApp } from './app';
 import { env } from './config/env';
 import { backgroundScheduler } from './jobs/scheduler';
 import { baileysService } from './modules/whatsapp-baileys/baileys.service';
+import { journeysService } from './modules/journeys/journeys.service';
+import { groqAgentService } from './modules/groq-agent/groq-agent.service';
+
+import { automationService } from './modules/automation/automation.service';
 
 // Prevent process exit on Windows broken pipe (EPIPE)
 process.stdout.on('error', (err: any) => {
@@ -31,9 +35,16 @@ async function bootstrap() {
       host: env.HOST,
     });
 
-    // Restore linked Baileys QR WhatsApp session (if previously connected) & start automation scheduler
+    // Restore linked Baileys QR WhatsApp session (if previously connected), start scheduler & pre-warm hot caches in parallel
     baileysService.autoRestoreOnBoot().catch(() => {});
     backgroundScheduler.start();
+    void Promise.allSettled([
+      journeysService.prewarm(),
+      groqAgentService.getPublicConfig(),
+      groqAgentService.getAutomationConfiguredPhones(),
+      automationService.listWorkflows('d3b07384-d113-4e00-a548-e8fa89b33a59'),
+      automationService.listExecutions('d3b07384-d113-4e00-a548-e8fa89b33a59'),
+    ]);
 
     console.log(`\n============================================================`);
     console.log(`🚀 LEADPULSE ENTERPRISE BACKEND SERVER RUNNING`);

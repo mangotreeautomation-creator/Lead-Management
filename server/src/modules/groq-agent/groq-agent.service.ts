@@ -6,6 +6,7 @@ import {
   whatsappAiMessages,
 } from '../../database/schema/index';
 import { env } from '../../config/env';
+import { swrCache } from '../../utils/swr-cache';
 
 const PRIMARY_TENANT_ID = 'd3b07384-d113-4e00-a548-e8fa89b33a59';
 
@@ -211,35 +212,41 @@ export class GroqAgentService {
   }
 
   async getRawConfig(tenantId: string = PRIMARY_TENANT_ID) {
-    await this.ensureTable();
-    let [cfg] = await db
-      .select()
-      .from(groqAgentConfigs)
-      .where(eq(groqAgentConfigs.tenantId, tenantId))
-      .limit(1);
+    return swrCache.getOrRevalidate(
+      `groq:config:${tenantId}`,
+      async () => {
+        await this.ensureTable();
+        let [cfg] = await db
+          .select()
+          .from(groqAgentConfigs)
+          .where(eq(groqAgentConfigs.tenantId, tenantId))
+          .limit(1);
 
-    if (!cfg) {
-      [cfg] = await db
-        .insert(groqAgentConfigs)
-        .values({
-          tenantId,
-          apiKey: env.GROQ_API_KEY || '',
-          model: env.GROQ_MODEL || 'openai/gpt-oss-120b',
-          isEnabled: Boolean(env.GROQ_API_KEY),
-          replyScope: 'ALL_INBOUND',
-          systemPrompt: DEFAULT_HUMAN_SYSTEM_PROMPT,
-          temperature: 0.35,
-          includeLiveTelemetry: true,
-        })
-        .returning();
-    }
+        if (!cfg) {
+          [cfg] = await db
+            .insert(groqAgentConfigs)
+            .values({
+              tenantId,
+              apiKey: env.GROQ_API_KEY || '',
+              model: env.GROQ_MODEL || 'openai/gpt-oss-120b',
+              isEnabled: Boolean(env.GROQ_API_KEY),
+              replyScope: 'ALL_INBOUND',
+              systemPrompt: DEFAULT_HUMAN_SYSTEM_PROMPT,
+              temperature: 0.35,
+              includeLiveTelemetry: true,
+            })
+            .returning();
+        }
 
-    const effectiveKey = (cfg.apiKey || env.GROQ_API_KEY || '').trim();
-    return {
-      ...cfg,
-      systemPrompt: cfg.systemPrompt?.trim() || DEFAULT_HUMAN_SYSTEM_PROMPT,
-      effectiveKey,
-    };
+        const effectiveKey = (cfg.apiKey || env.GROQ_API_KEY || '').trim();
+        return {
+          ...cfg,
+          systemPrompt: cfg.systemPrompt?.trim() || DEFAULT_HUMAN_SYSTEM_PROMPT,
+          effectiveKey,
+        };
+      },
+      { freshMs: 60_000, staleMs: 600_000 }
+    );
   }
 
   async getPublicConfig(tenantId: string = PRIMARY_TENANT_ID) {
@@ -283,6 +290,8 @@ export class GroqAgentService {
       .where(eq(groqAgentConfigs.tenantId, tenantId))
       .returning();
 
+    swrCache.invalidatePrefix('groq:');
+
     const effectiveKey = (updated.apiKey || env.GROQ_API_KEY || '').trim();
     return {
       id: updated.id,
@@ -299,30 +308,37 @@ export class GroqAgentService {
   }
 
   async getAutomationConfiguredPhones(tenantId: string = PRIMARY_TENANT_ID): Promise<Set<string>> {
-    const rows = await db
-      .select()
-      .from(automationWorkflows)
-      .where(eq(automationWorkflows.tenantId, tenantId));
+    const phonesArray = await swrCache.getOrRevalidate(
+      `automation:phones:${tenantId}`,
+      async () => {
+        const rows = await db
+          .select()
+          .from(automationWorkflows)
+          .where(eq(automationWorkflows.tenantId, tenantId));
 
-    const phoneSet = new Set<string>();
-    for (const wf of rows) {
-      const tc: any = wf.triggerConditions || {};
-      const actions: any[] = Array.isArray(wf.actions) ? wf.actions : [];
-      const cfg =
-        actions.find((a) => a?.parameters?.studioConfig)?.parameters?.studioConfig ||
-        tc?.studioConfig ||
-        {};
-      const recipients: any[] = Array.isArray(cfg.recipients) ? cfg.recipients : [];
-      for (const r of recipients) {
-        if (r?.sendWhatsapp && r?.whatsapp) {
-          const digits = String(r.whatsapp).replace(/\D/g, '');
-          if (digits.length >= 10) {
-            phoneSet.add(digits.slice(-10));
+        const phoneSet = new Set<string>();
+        for (const wf of rows) {
+          const tc: any = wf.triggerConditions || {};
+          const actions: any[] = Array.isArray(wf.actions) ? wf.actions : [];
+          const cfg =
+            actions.find((a) => a?.parameters?.studioConfig)?.parameters?.studioConfig ||
+            tc?.studioConfig ||
+            {};
+          const recipients: any[] = Array.isArray(cfg.recipients) ? cfg.recipients : [];
+          for (const r of recipients) {
+            if (r?.sendWhatsapp && r?.whatsapp) {
+              const digits = String(r.whatsapp).replace(/\D/g, '');
+              if (digits.length >= 10) {
+                phoneSet.add(digits.slice(-10));
+              }
+            }
           }
         }
-      }
-    }
-    return phoneSet;
+        return Array.from(phoneSet);
+      },
+      { freshMs: 45_000, staleMs: 600_000 }
+    );
+    return new Set(phonesArray);
   }
 
   private async queryPeriodMetrics(startDate: string, endDate: string) {

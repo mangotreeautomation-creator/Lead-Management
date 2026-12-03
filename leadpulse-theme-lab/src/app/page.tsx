@@ -25,7 +25,6 @@ import {
   NavigationModule,
   FunnelData,
   PaymentDistributionData,
-  PlanRevenueItem,
   RevenueDailyPoint,
   CustomerJourneyItem,
   JourneySummary,
@@ -86,7 +85,6 @@ export default function ThemeLabDashboardPage() {
   const [activeModule, setActiveModuleState] = useState<NavigationModule>('dashboard');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isLiveMode, setIsLiveMode] = useState<boolean>(true);
-  const [datePreset, setDatePreset] = useState<'MTD' | 'YTD' | '6M' | 'Custom'>('MTD');
   const [statusQuickFilter, setStatusQuickFilter] = useState<'ALL' | 'CAPTURED' | 'FAILED'>('ALL');
   const [journeys, setJourneys] = useState<CustomerJourneyItem[]>([]);
   const [summary, setSummary] = useState<JourneySummary>(ZERO_SUMMARY);
@@ -126,7 +124,9 @@ export default function ThemeLabDashboardPage() {
 
   const loadExecutiveDashboard = useCallback(async () => {
     apiClient.setWorkspaceScope(selectedCompany, selectedVertical, selectedCategories);
-    setIsLoading(true);
+    if (journeys.length === 0) {
+      setIsLoading(true);
+    }
     try {
       const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
       const [jRes, aRes] = await Promise.all([
@@ -151,6 +151,7 @@ export default function ThemeLabDashboardPage() {
       setSummary(jRes?.summary || ZERO_SUMMARY);
       setDailyTrend(Array.isArray(jRes?.dailyTrend) ? jRes.dailyTrend : []);
       setAnalyticsSnapshot(aRes || null);
+      themeLabApi.prefetchCoreModules();
     } catch {
       setJourneys([]);
       setSummary(ZERO_SUMMARY);
@@ -277,36 +278,6 @@ export default function ThemeLabDashboardPage() {
     [weeklyBuckets],
   );
 
-  const planRevenueItems: PlanRevenueItem[] = useMemo(() => {
-    const bucketMap = new Map<string, number>();
-    for (const j of journeys) {
-      if (j.final_status !== 'CAPTURED') continue;
-      const rev = Number(j.total_captured_revenue_inr || 0);
-      if (rev <= 0) continue;
-      const baseAmt = Number(j.base_report_amount_inr || 0);
-      let label = j.product_plan || '16-Zone';
-      if (j.upgrade_status === 'CAPTURED') label = 'Upgrade';
-      else if (j.upgrade_status === 'BUMP_CAPTURED') label = 'Bump';
-      else if (baseAmt >= 1499) label = 'Base ₹1,499';
-      else if (label.toLowerCase().includes('qrv2')) label = 'QR Direct';
-      else if (label.toLowerCase().includes('vastu')) label = 'Vastu';
-      bucketMap.set(label, (bucketMap.get(label) || 0) + rev);
-    }
-
-    const entries = Array.from(bucketMap.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5);
-    const maxRev = Math.max(1, ...entries.map((e) => e[1]));
-    const totalRev = Math.max(1, entries.reduce((sum, e) => sum + e[1], 0));
-
-    return entries.map(([planName, revenue]) => ({
-      planName,
-      revenue: Math.round(revenue),
-      percentage: Number(((revenue / totalRev) * 100).toFixed(1)),
-      heightPercentage: Math.max(12, Math.round((revenue / maxRev) * 100)),
-    }));
-  }, [journeys]);
-
   const derivedChartPreset: 'MTD' | 'YTD' | '6M' | 'Custom' = useMemo(() => {
     if (dateRange === 'THIS_MONTH' || dateRange === 'ALL_TIME') return 'MTD';
     if (dateRange === 'CUSTOM' && customDateRange?.label === 'YTD 2026') return 'YTD';
@@ -324,7 +295,6 @@ export default function ThemeLabDashboardPage() {
   }, [dateRange, customDateRange]);
 
   const handleRevenuePresetChange = (preset: 'MTD' | 'YTD' | '6M' | 'Custom') => {
-    setDatePreset(preset);
     if (preset === 'MTD') {
       setDateRange('THIS_MONTH');
       setCustomDateRange({ startDate: '2026-11-01', endDate: '2026-11-30', label: 'Nov 2026' });
@@ -452,6 +422,7 @@ export default function ThemeLabDashboardPage() {
                   {/* Single Crisp 4-Card Executive KPI Strip with Original MiniBarCharts */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 relative z-20">
                     <div
+                      onMouseEnter={() => themeLabApi.prefetchModule('razorpay')}
                       onClick={() => setActiveModule('razorpay')}
                       title="Open Razorpay Financial Gateway Ledger"
                       className="group relative hover:z-30 bg-white rounded-2xl p-5 border border-[#eef0f6] hover:border-emerald-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
@@ -477,6 +448,7 @@ export default function ThemeLabDashboardPage() {
                     </div>
 
                     <div
+                      onMouseEnter={() => themeLabApi.prefetchModule('meta-ads')}
                       onClick={() => setActiveModule('meta-ads')}
                       title="Open Meta Video Ads & ROAS Intelligence"
                       className="group relative hover:z-30 bg-white rounded-2xl p-5 border border-[#eef0f6] hover:border-violet-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
@@ -502,6 +474,7 @@ export default function ThemeLabDashboardPage() {
                     </div>
 
                     <div
+                      onMouseEnter={() => themeLabApi.prefetchModule('leads')}
                       onClick={() => setActiveModule('leads')}
                       title="Open Lead Management & Customer Journeys"
                       className="group relative hover:z-30 bg-white rounded-2xl p-5 border border-[#eef0f6] hover:border-amber-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
@@ -527,6 +500,7 @@ export default function ThemeLabDashboardPage() {
                     </div>
 
                     <div
+                      onMouseEnter={() => themeLabApi.prefetchModule('ai-voice')}
                       onClick={() => setActiveModule('ai-voice')}
                       title="Open AI Telemate Recovery Queue"
                       className="group relative hover:z-30 bg-white rounded-2xl p-5 border border-[#eef0f6] hover:border-rose-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"

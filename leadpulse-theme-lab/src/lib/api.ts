@@ -5,10 +5,18 @@
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
+const SWR_STORAGE_PREFIX = 'lp_swr:';
+const SWR_FRESH_TTL_MS = 30_000;
+const SWR_STALE_TTL_MS = 300_000; // 5 minutes
+const SWR_MAX_STORAGE_BYTES = 420_000;
+
 export class ApiClient {
   private baseUrl: string;
   private token: string | null = null;
   private loginPromise: Promise<string | null> | null = null;
+  private getCache = new Map<string, { data: any; ts: number }>();
+  private inFlightGets = new Map<string, Promise<any>>();
+  private lastCorePrefetchAt = 0;
   private workspaceCompany: string = 'GLOBALINCH';
   private workspaceCategory: string = 'VASTU_REPORT';
   private workspaceCategories: string[] = ['VASTU_REPORT'];
@@ -53,6 +61,17 @@ export class ApiClient {
     if (typeof window !== 'undefined') {
       try {
         this.token = localStorage.getItem('leadpulse_token');
+        const now = Date.now();
+        for (let i = 0; i < sessionStorage.length; i++) {
+          const k = sessionStorage.key(i);
+          if (!k || !k.startsWith(SWR_STORAGE_PREFIX)) continue;
+          const raw = sessionStorage.getItem(k);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed.ts === 'number' && now - parsed.ts < SWR_STALE_TTL_MS) {
+            this.getCache.set(k.slice(SWR_STORAGE_PREFIX.length), parsed);
+          }
+        }
       } catch {
         // ignore storage errors
       }
@@ -103,7 +122,136 @@ export class ApiClient {
     return this.loginPromise;
   }
 
-  private async request<T>(endpoint: string, options: RequestInit = {}, isRetry = false): Promise<T> {
+  private setCacheEntry(cacheKey: string, data: any) {
+    const entry = { data, ts: Date.now() };
+    this.getCache.set(cacheKey, entry);
+    if (typeof window !== 'undefined') {
+      try {
+        const serialized = JSON.stringify(entry);
+        if (serialized.length <= SWR_MAX_STORAGE_BYTES) {
+          sessionStorage.setItem(`${SWR_STORAGE_PREFIX}${cacheKey}`, serialized);
+        }
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  }
+
+  clearCache() {
+    this.getCache.clear();
+    if (typeof window !== 'undefined') {
+      try {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < sessionStorage.length; i++) {
+          const k = sessionStorage.key(i);
+          if (k && k.startsWith(SWR_STORAGE_PREFIX)) keysToRemove.push(k);
+        }
+        keysToRemove.forEach((k) => sessionStorage.removeItem(k));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+
+  /**
+   * Prefetch data needed for a specific sidebar module or card on hover so clicks resolve in 0ms
+   */
+  prefetchModule(moduleId: string) {
+    if (!this.isWorkspaceActiveWithData() || typeof window === 'undefined') return;
+    switch (moduleId) {
+      case 'dashboard':
+        void this.getJourneys({ limit: 500, excludeTests: true }).catch(() => {});
+        void this.getJourneyAnalytics({ excludeTests: true }).catch(() => {});
+        break;
+      case 'analytics':
+      case 'landing-pages':
+      case 'accounts':
+        void this.getJourneyAnalytics({ excludeTests: true }).catch(() => {});
+        break;
+      case 'razorpay':
+        void this.getRawRazorpayPayments({ excludeTests: true }).catch(() => {});
+        void this.getJourneyAnalytics({ excludeTests: true }).catch(() => {});
+        break;
+      case 'meta-ads':
+        void this.getRawMetaInsights({}).catch(() => {});
+        void this.getJourneyAnalytics({ excludeTests: true }).catch(() => {});
+        break;
+      case 'leads':
+      case 'customers':
+      case 'ai-voice':
+        void this.getJourneys({ limit: 500, excludeTests: true }).catch(() => {});
+        break;
+      case 'reports':
+        void this.getJourneys({ limit: 500, excludeTests: true }).catch(() => {});
+        void this.getJourneyAnalytics({ excludeTests: true }).catch(() => {});
+        void this.getRawRazorpayPayments({ excludeTests: true }).catch(() => {});
+        break;
+      case 'automation':
+        void this.getAutomations().catch(() => {});
+        void this.getAutomationExecutions().catch(() => {});
+        void this.getTeamUsers().catch(() => {});
+        void this.getJourneyAnalytics({ excludeTests: true }).catch(() => {});
+        break;
+      case 'wati':
+        void this.getGroqConfig().catch(() => {});
+        break;
+      case 'team':
+      case 'rbac':
+        void this.getTeamUsers().catch(() => {});
+        break;
+      case 'audit':
+        void this.getAuditLogs().catch(() => {});
+        break;
+      case 'health':
+      case 'settings':
+      case 'webhooks':
+        void this.getIntegrationsStatus().catch(() => {});
+        break;
+      default:
+        break;
+    }
+  }
+
+  /**
+   * Silently pre-warm core dashboard, analytics, meta ads, razorpay, automation & team payloads
+   * in staggered parallel waves so every sidebar switch feels instant (0ms) even on remote Vercel/Supabase.
+   */
+  prefetchCoreModules() {
+    const scope = this.isWorkspaceActiveWithData();
+    if (!scope || typeof window === 'undefined') return;
+    const now = Date.now();
+    if (now - this.lastCorePrefetchAt < SWR_FRESH_TTL_MS) return;
+    this.lastCorePrefetchAt = now;
+
+    const warmWave1 = () => {
+      void Promise.allSettled([
+        this.getJourneyAnalytics({ excludeTests: true }),
+        this.getRawRazorpayPayments({ excludeTests: true }),
+        this.getRawMetaInsights({}),
+        this.getAutomations(),
+        this.getGroqConfig(),
+      ]);
+      setTimeout(() => {
+        void Promise.allSettled([
+          this.getAutomationExecutions(),
+          this.getTeamUsers(),
+          this.getAuditLogs(),
+          this.getIntegrationsStatus(),
+          this.getMetaCampaignPerformance(),
+          this.getVideoCreatives(),
+          this.getRefunds(),
+        ]);
+      }, 250);
+    };
+    const ric = (window as any).requestIdleCallback;
+    if (typeof ric === 'function') {
+      ric(warmWave1, { timeout: 600 });
+    } else {
+      setTimeout(warmWave1, 120);
+    }
+  }
+
+  private async fetchRaw<T>(endpoint: string, options: RequestInit = {}, isRetry = false): Promise<T> {
     if (!this.token && !endpoint.includes('/auth/login') && !endpoint.includes('/health')) {
       await this.autoLogin();
     }
@@ -126,7 +274,7 @@ export class ApiClient {
       this.setToken(null);
       const freshToken = await this.autoLogin();
       if (freshToken) {
-        return this.request<T>(endpoint, options, true);
+        return this.fetchRaw<T>(endpoint, options, true);
       }
     }
 
@@ -143,9 +291,65 @@ export class ApiClient {
     return response.json();
   }
 
+  private async request<T>(endpoint: string, options: RequestInit = {}, isRetry = false): Promise<T> {
+    const method = (options.method || 'GET').toUpperCase();
+    const isLivePollingEndpoint =
+      endpoint.includes('/whatsapp-ai/') ||
+      endpoint.includes('/whatsapp-baileys/') ||
+      endpoint.includes('/health');
+
+    // Mutation clears SWR cache immediately so fresh updates show everywhere
+    if (method !== 'GET') {
+      this.clearCache();
+      return this.fetchRaw<T>(endpoint, options, isRetry);
+    }
+
+    // Read-only GET requests benefit from in-flight deduplication + instant SWR memory & session cache
+    if (!isLivePollingEndpoint) {
+      const cacheKey = `${this.workspaceCompany}:${this.workspaceCategory}:${endpoint}`;
+      const cached = this.getCache.get(cacheKey);
+      const now = Date.now();
+
+      if (cached && now - cached.ts < SWR_STALE_TTL_MS) {
+        if (now - cached.ts > SWR_FRESH_TTL_MS && !this.inFlightGets.has(cacheKey)) {
+          const revalidate = this.fetchRaw<T>(endpoint, options, isRetry)
+            .then((fresh) => {
+              this.setCacheEntry(cacheKey, fresh);
+              return fresh;
+            })
+            .catch(() => cached.data)
+            .finally(() => {
+              this.inFlightGets.delete(cacheKey);
+            });
+          this.inFlightGets.set(cacheKey, revalidate);
+        }
+        return cached.data as T;
+      }
+
+      const existingInFlight = this.inFlightGets.get(cacheKey);
+      if (existingInFlight) {
+        return existingInFlight as Promise<T>;
+      }
+
+      const promise = this.fetchRaw<T>(endpoint, options, isRetry)
+        .then((fresh) => {
+          this.setCacheEntry(cacheKey, fresh);
+          return fresh;
+        })
+        .finally(() => {
+          this.inFlightGets.delete(cacheKey);
+        });
+      this.inFlightGets.set(cacheKey, promise);
+      return promise;
+    }
+
+    return this.fetchRaw<T>(endpoint, options, isRetry);
+  }
+
   // Health check
   async checkHealth(): Promise<{ status: string; uptimeSeconds: number; database: { ok: boolean } }> {
-    const res = await fetch('http://localhost:4000/health');
+    const rootUrl = this.baseUrl.replace(/\/api\/v1\/?$/, '');
+    const res = await fetch(`${rootUrl}/health`);
     return res.json();
   }
 

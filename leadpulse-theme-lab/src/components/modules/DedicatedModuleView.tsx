@@ -184,7 +184,7 @@ export const DedicatedModuleView: React.FC<DedicatedModuleViewProps> = ({
   const meta = getHeaderMeta();
 
   return (
-    <div className="space-y-5 min-w-0 w-full">
+    <div key={module} className="space-y-5 min-w-0 w-full animate-tab-switch">
       {/* Clean 2026 Minimal Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-1">
         <div>

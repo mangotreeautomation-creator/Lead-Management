@@ -5,12 +5,22 @@ import { env } from '../config/env';
 
 const { Pool } = pg;
 
+// Automatically enable TLS for cloud Postgres / Supabase pooler connections
+const dbUrl = env.DATABASE_URL || '';
+const isCloudPostgres =
+  !dbUrl.includes('localhost') &&
+  !dbUrl.includes('127.0.0.1') &&
+  (dbUrl.includes('supabase') || dbUrl.includes('sslmode=') || dbUrl.startsWith('postgres'));
+
 export const pool = new Pool({
-  connectionString: env.DATABASE_URL,
+  connectionString: dbUrl,
   min: env.DB_POOL_MIN,
   max: env.DB_POOL_MAX,
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 5000,
+  connectionTimeoutMillis: 8000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
+  ...(isCloudPostgres ? { ssl: { rejectUnauthorized: false } } : {}),
 });
 
 pool.on('error', (err) => {

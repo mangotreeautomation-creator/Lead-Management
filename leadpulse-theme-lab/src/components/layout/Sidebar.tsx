@@ -123,6 +123,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       id={`sidebar-nav-${item.id}`}
                       type="button"
                       title={item.label}
+                      onMouseEnter={() => apiClient.prefetchModule(item.id)}
                       onClick={() => onSelectModule(item.id)}
                       className={`group relative w-full flex items-center rounded-xl transition-all duration-150 ${
                         collapsed

@@ -28,7 +28,26 @@ export interface AuthenticatedUser {
   }>;
 }
 
+const SESSION_CACHE_TTL_MS = 60_000;
+const SESSION_CACHE_MAX_SIZE = 500;
+
+interface CachedSession {
+  user: AuthenticatedUser;
+  expiresAtMs: number;
+  cachedAt: number;
+}
+
 export class AuthService {
+  private sessionCache = new Map<string, CachedSession>();
+
+  private setSessionCache(tokenHash: string, user: AuthenticatedUser, expiresAtMs: number) {
+    if (this.sessionCache.size >= SESSION_CACHE_MAX_SIZE) {
+      const oldestKey = this.sessionCache.keys().next().value;
+      if (oldestKey) this.sessionCache.delete(oldestKey);
+    }
+    this.sessionCache.set(tokenHash, { user, expiresAtMs, cachedAt: Date.now() });
+  }
+
   /**
    * Authenticate user with email and password, creating a persistent session
    */
@@ -58,19 +77,20 @@ export class AuthService {
     const tokenHash = hashToken(token);
     const expiresAt = new Date(Date.now() + env.SESSION_TTL_HOURS * 3600 * 1000);
 
-    // Store session in DB
-    await db.insert(sessions).values({
-      userId: user.id,
-      tokenHash,
-      ipAddress: ipAddress || null,
-      userAgent: userAgent || null,
-      expiresAt,
-    });
+    // Store session & update lastLoginAt + fetch user details concurrently
+    const [, , authenticatedUser] = await Promise.all([
+      db.insert(sessions).values({
+        userId: user.id,
+        tokenHash,
+        ipAddress: ipAddress || null,
+        userAgent: userAgent || null,
+        expiresAt,
+      }),
+      db.update(userAccounts).set({ lastLoginAt: new Date() }).where(eq(userAccounts.id, user.id)),
+      this.getAuthenticatedUserDetails(user.id),
+    ]);
 
-    // Update last login
-    await db.update(userAccounts).set({ lastLoginAt: new Date() }).where(eq(userAccounts.id, user.id));
-
-    const authenticatedUser = await this.getAuthenticatedUserDetails(user.id);
+    this.setSessionCache(tokenHash, authenticatedUser, expiresAt.getTime());
 
     return {
       user: authenticatedUser,
@@ -88,6 +108,12 @@ export class AuthService {
     }
 
     const tokenHash = hashToken(rawToken);
+    const now = Date.now();
+    const cached = this.sessionCache.get(tokenHash);
+    if (cached && now - cached.cachedAt < SESSION_CACHE_TTL_MS && now < cached.expiresAtMs) {
+      return cached.user;
+    }
+
     const [session] = await db
       .select()
       .from(sessions)
@@ -95,10 +121,13 @@ export class AuthService {
       .limit(1);
 
     if (!session) {
+      this.sessionCache.delete(tokenHash);
       throw new UnauthorizedError('Session has expired or is invalid', 'INVALID_SESSION');
     }
 
-    return this.getAuthenticatedUserDetails(session.userId);
+    const user = await this.getAuthenticatedUserDetails(session.userId);
+    this.setSessionCache(tokenHash, user, session.expiresAt.getTime());
+    return user;
   }
 
   /**
@@ -107,6 +136,7 @@ export class AuthService {
   async logout(rawToken: string): Promise<void> {
     if (!rawToken) return;
     const tokenHash = hashToken(rawToken);
+    this.sessionCache.delete(tokenHash);
     await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
   }
 
@@ -114,27 +144,38 @@ export class AuthService {
    * Aggregate user roles, permissions and company/category scopes
    */
   async getAuthenticatedUserDetails(userId: string): Promise<AuthenticatedUser> {
-    const [user] = await db.select().from(userAccounts).where(eq(userAccounts.id, userId)).limit(1);
+    const [[user], assignedRoles, scopes] = await Promise.all([
+      db.select().from(userAccounts).where(eq(userAccounts.id, userId)).limit(1),
+      db
+        .select({
+          roleCode: roles.code,
+          roleId: roles.id,
+        })
+        .from(userRoleAssignments)
+        .innerJoin(roles, eq(userRoleAssignments.roleId, roles.id))
+        .where(eq(userRoleAssignments.userId, userId)),
+      db
+        .select({
+          companyId: userScopes.companyId,
+          categoryId: userScopes.categoryId,
+          accessLevel: userScopes.accessLevel,
+        })
+        .from(userScopes)
+        .where(eq(userScopes.userId, userId)),
+    ]);
+
     if (!user || !user.isActive) {
       throw new UnauthorizedError('User account not found or deactivated', 'ACCOUNT_DISABLED');
     }
 
-    // Get user roles
-    const assignedRoles = await db
-      .select({
-        roleCode: roles.code,
-        roleId: roles.id,
-      })
-      .from(userRoleAssignments)
-      .innerJoin(roles, eq(userRoleAssignments.roleId, roles.id))
-      .where(eq(userRoleAssignments.userId, userId));
-
     const roleCodes = assignedRoles.map((r) => r.roleCode);
     const roleIds = assignedRoles.map((r) => r.roleId);
 
-    // Get permissions for assigned roles
+    // If Super Admin, grant all permissions immediately without extra query
     let permissionCodes: string[] = [];
-    if (roleIds.length > 0) {
+    if (roleCodes.includes('SUPER_ADMIN')) {
+      permissionCodes = ['*'];
+    } else if (roleIds.length > 0) {
       const perms = await db
         .select({
           code: permissions.code,
@@ -145,21 +186,6 @@ export class AuthService {
 
       permissionCodes = Array.from(new Set(perms.map((p) => p.code)));
     }
-
-    // If Super Admin, grant all permissions
-    if (roleCodes.includes('SUPER_ADMIN')) {
-      permissionCodes = ['*'];
-    }
-
-    // Get user scopes
-    const scopes = await db
-      .select({
-        companyId: userScopes.companyId,
-        categoryId: userScopes.categoryId,
-        accessLevel: userScopes.accessLevel,
-      })
-      .from(userScopes)
-      .where(eq(userScopes.userId, userId));
 
     return {
       id: user.id,

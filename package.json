@@ -1,30 +1,13 @@
 {
-  "name": "enterprise-lead-management-platform",
+  "name": "leadpulse-enterprise-workspace",
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "cd leadpulse-theme-lab && npm run dev",
+    "build:frontend": "cd leadpulse-theme-lab && npm run build",
+    "start:frontend": "cd leadpulse-theme-lab && npm run start",
     "dev:server": "cd server && npm run dev",
-    "dev:themelab": "cd leadpulse-theme-lab && npm run dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint"
-  },
-  "dependencies": {
-    "clsx": "^2.1.1",
-    "lucide-react": "^0.453.0",
-    "next": "14.2.15",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "tailwind-merge": "^2.5.4",
-    "xlsx": "^0.18.5"
-  },
-  "devDependencies": {
-    "@types/node": "^20",
-    "@types/react": "^18",
-    "@types/react-dom": "^18",
-    "postcss": "^8",
-    "tailwindcss": "^3.4.14",
-    "typescript": "^5"
+    "build:server": "cd server && npm run build",
+    "start:server": "cd server && npm run start"
   }
 }

@@ -3,6 +3,7 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
+import { gzipSync } from 'zlib';
 import { env } from './config/env';
 import { handleFastifyError } from './utils/errors';
 import { checkDatabaseHealth } from './database/client';
@@ -63,16 +64,47 @@ export function buildApp(): FastifyInstance {
     contentSecurityPolicy: false, // Managed by Next.js frontend
   });
 
-  const origins = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim());
+  const origins = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean);
   app.register(cors, {
     origin: (origin, cb) => {
-      if (!origin || origins.includes(origin) || origin.includes('localhost')) {
+      if (
+        !origin ||
+        origins.includes(origin) ||
+        origin.includes('localhost') ||
+        origin.includes('127.0.0.1') ||
+        origin.endsWith('.vercel.app')
+      ) {
         cb(null, true);
         return;
       }
       cb(new Error('CORS Not Allowed'), false);
     },
     credentials: true,
+  });
+
+  // High-speed native Gzip compression for JSON payloads > 1KB (dramatically speeds up cloud/Supabase responses)
+  app.addHook('onSend', async (request, reply, payload) => {
+    const acceptEncoding = String(request.headers['accept-encoding'] || '');
+    if (!acceptEncoding.includes('gzip') || reply.getHeader('content-encoding')) {
+      return payload;
+    }
+    const contentType = String(reply.getHeader('content-type') || '');
+    if (!contentType.includes('application/json') && !contentType.includes('text/')) {
+      return payload;
+    }
+    const rawBuf = Buffer.isBuffer(payload)
+      ? payload
+      : typeof payload === 'string'
+        ? Buffer.from(payload, 'utf8')
+        : null;
+    if (!rawBuf || rawBuf.length < 1024) {
+      return payload;
+    }
+    const compressed = gzipSync(rawBuf, { level: 6 });
+    reply.header('Content-Encoding', 'gzip');
+    reply.header('Vary', 'Accept-Encoding');
+    reply.removeHeader('content-length');
+    return compressed;
   });
 
   app.register(cookie, {
