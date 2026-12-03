@@ -17,7 +17,13 @@ import {
   DateRangeOption,
   CustomDateRange
 } from '../data/types';
-import { apiClient } from '../lib/api';
+import { apiClient, AuthenticatedUserClient } from '../lib/api';
+
+const COMPANY_CATEGORY_KEYS: Record<string, string[]> = {
+  GLOBALINCH: ['VASTU_REPORT', 'PALMISTRY'],
+  VASTU_SHIKHAR: ['ASTROLOGY', 'VASTU', 'CONSULTANCY'],
+  MANGO_TREE: ['ASTROSHI'],
+};
 
 const INTERNAL_USERS: UserAccount[] = [
   {
@@ -218,6 +224,16 @@ interface AppContextType {
   globalSearch: string;
   setGlobalSearch: (s: string) => void;
 
+  // Real Database Authentication & Company/Category Access Control
+  authUser: AuthenticatedUserClient | null;
+  isSessionRestoring: boolean;
+  isSuperAdmin: boolean;
+  isAdminOrOwner: boolean;
+  canAccessCompany: (companyCode: CompanyCode | string) => boolean;
+  canAccessCategory: (companyCode: CompanyCode | string, categoryCode: string) => boolean;
+  applyAuthSession: (user: AuthenticatedUserClient) => void;
+  logout: () => Promise<void>;
+
   // Demo Authentication
   currentUser: UserAccount;
   switchDemoRole: (role: DemoRole) => void;
@@ -313,6 +329,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Entrance & Stage Flow (1: LOGIN -> 2: COMPANY_SELECT -> 3: CATEGORY_SELECT -> 4: PORTAL)
   const [appStage, setAppStage] = useState<AppStage>('LOGIN');
+  const [isSessionRestoring, setIsSessionRestoring] = useState<boolean>(true);
+  const [authUser, setAuthUser] = useState<AuthenticatedUserClient | null>(null);
   const [selectedLens, setSelectedLens] = useState<SelectedLens>('CATEGORY');
   const [selectedCompany, setSelectedCompany] = useState<CompanyCode>('GLOBALINCH');
   const [perspectiveTab, setPerspectiveTab] = useState<'ALL' | 'META' | 'RAZORPAY'>('ALL');
@@ -390,7 +408,157 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
+  // Scope checks (Strict Owner vs Scoped Member access)
+  const isSuperAdmin = useMemo(() => {
+    if (!authUser) return false;
+    if (authUser.roles?.includes('SUPER_ADMIN') || authUser.permissions?.includes('*')) return true;
+    return Boolean(authUser.scopes?.some((s) => !s.companyId && !s.companyCode));
+  }, [authUser]);
+
+  const isAdminOrOwner = useMemo(() => {
+    if (isSuperAdmin) return true;
+    return Boolean(authUser?.roles?.includes('ADMIN'));
+  }, [authUser, isSuperAdmin]);
+
+  const canAccessCompany = (companyCode: CompanyCode | string): boolean => {
+    if (!authUser) return false;
+    if (isSuperAdmin) return true;
+    const code = String(companyCode || '').toUpperCase();
+    if (code === 'ALL') return false;
+    return (authUser.scopes || []).some((s) => String(s.companyCode || '').toUpperCase() === code);
+  };
+
+  const canAccessCategory = (companyCode: CompanyCode | string, categoryCode: string): boolean => {
+    if (!authUser) return false;
+    if (isSuperAdmin) return true;
+    const comp = String(companyCode || '').toUpperCase();
+    const cat = String(categoryCode || '').toUpperCase();
+    const compScopes = (authUser.scopes || []).filter(
+      (s) => String(s.companyCode || '').toUpperCase() === comp
+    );
+    if (compScopes.length === 0) return false;
+    const hasWholeCompany = compScopes.some((s) => !s.categoryCode && !s.uiCategoryCode);
+    if (hasWholeCompany) return true;
+    if (cat === 'ALL') {
+      const allKnown = COMPANY_CATEGORY_KEYS[comp] || [];
+      return (
+        allKnown.length > 0 &&
+        allKnown.every((k) =>
+          compScopes.some((s) => String(s.uiCategoryCode || s.categoryCode || '').toUpperCase() === k)
+        )
+      );
+    }
+    return compScopes.some((s) => String(s.uiCategoryCode || s.categoryCode || '').toUpperCase() === cat);
+  };
+
+  const applyAuthSession = (user: AuthenticatedUserClient) => {
+    apiClient.setAuthenticatedUser(user);
+    setAuthUser(user);
+    setCurrentUser({
+      id: user.id,
+      name: user.fullName,
+      fullName: user.fullName,
+      email: user.email,
+      role: (user.roles?.[0] || 'READ_ONLY') as DemoRole,
+      assignedVerticals: (user.scopes || [])
+        .map((s) => s.uiCategoryCode)
+        .filter(Boolean) as BusinessUnitCode[],
+      isActive: true,
+      createdDate: new Date().toISOString().slice(0, 10),
+    });
+
+    // Align workspace scope with first authorized company/category if user is restricted
+    const isOwner =
+      user.roles?.includes('SUPER_ADMIN') ||
+      user.permissions?.includes('*') ||
+      user.scopes?.some((s) => !s.companyId && !s.companyCode);
+    if (!isOwner && user.scopes && user.scopes.length > 0) {
+      const firstComp = (String(user.scopes[0].companyCode || 'GLOBALINCH').toUpperCase()) as CompanyCode;
+      const firstCat = (user.scopes[0].uiCategoryCode || 'ALL') as 'ALL' | BusinessUnitCode;
+      const cats: BusinessUnitCode[] = firstCat === 'ALL' ? [] : [firstCat];
+      setSelectedCompany(firstComp);
+      setSelectedVertical(firstCat);
+      setSelectedCategories(cats);
+      apiClient.setWorkspaceScope(firstComp, firstCat, firstCat === 'ALL' ? ['ALL'] : cats);
+    }
+  };
+
+  const logout = async () => {
+    await apiClient.logout();
+    setAuthUser(null);
+    setAppStage('LOGIN');
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem('leadpulse_stage');
+        localStorage.removeItem('leadpulse_company');
+        localStorage.removeItem('leadpulse_vertical');
+        localStorage.removeItem('leadpulse_categories');
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
+
+  // Restore session seamlessly across browser refresh (never drops logged-in users back to LOGIN)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let active = true;
+    const onUnauthorized = () => {
+      if (!active) return;
+      setAuthUser(null);
+      setAppStage('LOGIN');
+      localStorage.removeItem('leadpulse_stage');
+    };
+    window.addEventListener('leadpulse:unauthorized', onUnauthorized);
+
+    try {
+      const savedToken = localStorage.getItem('leadpulse_token');
+      const savedUserRaw = localStorage.getItem('leadpulse_user');
+      const savedStage = localStorage.getItem('leadpulse_stage') as AppStage | null;
+      const savedCompany = localStorage.getItem('leadpulse_company') as CompanyCode | null;
+      const savedVertical = localStorage.getItem('leadpulse_vertical') as ('ALL' | BusinessUnitCode) | null;
+      const savedCatsRaw = localStorage.getItem('leadpulse_categories');
+
+      if (savedToken && savedUserRaw) {
+        const parsedUser = JSON.parse(savedUserRaw) as AuthenticatedUserClient;
+        applyAuthSession(parsedUser);
+        if (savedCompany) setSelectedCompany(savedCompany);
+        if (savedVertical) setSelectedVertical(savedVertical);
+        if (savedCatsRaw) {
+          const parsedCats = JSON.parse(savedCatsRaw);
+          if (Array.isArray(parsedCats)) setSelectedCategories(parsedCats);
+        }
+        const restoredStage = savedStage && savedStage !== 'LOGIN' ? savedStage : 'COMPANY_SELECT';
+        setAppStage(restoredStage);
+
+        // Silently verify token & pull latest roles/scopes from Supabase in background
+        apiClient
+          .getMe()
+          .then((res) => {
+            if (!active) return;
+            if (res?.user) {
+              applyAuthSession(res.user);
+            }
+          })
+          .catch(() => {
+            if (!active) return;
+            void logout();
+          });
+      }
+    } catch {
+      // ignore storage errors
+    } finally {
+      if (active) setIsSessionRestoring(false);
+    }
+
+    return () => {
+      active = false;
+      window.removeEventListener('leadpulse:unauthorized', onUnauthorized);
+    };
+  }, []);
+
   const enterCompanyWorkflow = (company: CompanyCode) => {
+    if (!canAccessCompany(company)) return;
     setSelectedCompany(company);
     setDynamicFilter(prev => ({ ...prev, company, category: 'ALL' }));
     if (company === 'ALL') {
@@ -409,6 +577,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const enterCategoryWorkflow = (company: CompanyCode, category: 'ALL' | BusinessUnitCode) => {
+    if (!canAccessCompany(company) || !canAccessCategory(company, category)) return;
     const cats: BusinessUnitCode[] = category === 'ALL' ? [] : [category];
     apiClient.setWorkspaceScope(company, category, category === 'ALL' ? ['ALL'] : cats);
     setSelectedCompany(company);
@@ -427,19 +596,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const setWorkspaceSelection = (company: CompanyCode, categories: BusinessUnitCode[]) => {
+    if (!canAccessCompany(company)) return;
+    const allowedCats = categories.filter((c) => canAccessCategory(company, c));
+    if (categories.length > 0 && allowedCats.length === 0) return;
+
     const nextVertical: 'ALL' | BusinessUnitCode =
-      company === 'ALL' || categories.length === 0 || categories.length > 1
-        ? 'ALL'
-        : categories[0];
+      company === 'ALL' || allowedCats.length === 0 || allowedCats.length > 1
+        ? canAccessCategory(company, 'ALL')
+          ? 'ALL'
+          : (allowedCats[0] || 'ALL')
+        : allowedCats[0];
 
     apiClient.setWorkspaceScope(
       company,
       nextVertical,
-      categories.length === 0 ? ['ALL'] : categories
+      allowedCats.length === 0 ? ['ALL'] : allowedCats
     );
     setSelectedCompany(company);
     setSelectedVertical(nextVertical);
-    setSelectedCategories(categories);
+    setSelectedCategories(allowedCats);
     setDynamicFilter(prev => ({ ...prev, company, category: nextVertical }));
 
     if (company === 'VASTU_SHIKHAR') setSelectedAccount('VASTU_SHIKHAR');
@@ -475,6 +650,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [dateRange, setDateRange] = useState<DateRangeOption>('ALL_TIME');
   const [customDateRange, setCustomDateRange] = useState<CustomDateRange | null>(null);
   const [globalSearch, setGlobalSearch] = useState('');
+
+  // Persist current stage & workspace scope whenever authenticated
+  useEffect(() => {
+    if (typeof window === 'undefined' || isSessionRestoring) return;
+    try {
+      if (appStage !== 'LOGIN' && authUser) {
+        localStorage.setItem('leadpulse_stage', appStage);
+        localStorage.setItem('leadpulse_company', selectedCompany);
+        localStorage.setItem('leadpulse_vertical', selectedVertical);
+        localStorage.setItem('leadpulse_categories', JSON.stringify(selectedCategories));
+      }
+    } catch {
+      // ignore
+    }
+  }, [appStage, authUser, selectedCompany, selectedVertical, selectedCategories, isSessionRestoring]);
 
   // Internal Users & Role Management
   const [demoUsers, setDemoUsers] = useState<UserAccount[]>(INTERNAL_USERS);
@@ -864,6 +1054,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsCategorySelectorOpen,
         appStage,
         setAppStage,
+        authUser,
+        isSessionRestoring,
+        isSuperAdmin,
+        isAdminOrOwner,
+        canAccessCompany,
+        canAccessCategory,
+        applyAuthSession,
+        logout,
         perspectiveTab,
         setPerspectiveTab,
         selectedCompany,

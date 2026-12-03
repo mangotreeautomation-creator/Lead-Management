@@ -8,6 +8,8 @@ import {
   userScopes,
   permissions,
   rolePermissions,
+  companies,
+  categories,
 } from '../../database/schema/index';
 import {
   comparePassword,
@@ -16,8 +18,19 @@ import {
   signStatelessToken,
   verifyStatelessToken,
 } from '../../utils/crypto';
+import { toUiCategoryCode } from '../../utils/scope-access';
 import { UnauthorizedError } from '../../utils/errors';
 import { env } from '../../config/env';
+
+export interface AuthenticatedScope {
+  companyId: string | null;
+  companyCode: string | null;
+  companyName: string | null;
+  categoryId: string | null;
+  categoryCode: string | null;
+  uiCategoryCode: string | null;
+  accessLevel: string;
+}
 
 export interface AuthenticatedUser {
   id: string;
@@ -27,11 +40,7 @@ export interface AuthenticatedUser {
   avatarUrl: string | null;
   roles: string[];
   permissions: string[];
-  scopes: Array<{
-    companyId: string | null;
-    categoryId: string | null;
-    accessLevel: string;
-  }>;
+  scopes: AuthenticatedScope[];
 }
 
 const SESSION_CACHE_TTL_MS = 60_000;
@@ -182,10 +191,15 @@ export class AuthService {
       db
         .select({
           companyId: userScopes.companyId,
+          companyCode: companies.code,
+          companyName: companies.name,
           categoryId: userScopes.categoryId,
+          categoryCode: categories.code,
           accessLevel: userScopes.accessLevel,
         })
         .from(userScopes)
+        .leftJoin(companies, eq(userScopes.companyId, companies.id))
+        .leftJoin(categories, eq(userScopes.categoryId, categories.id))
         .where(eq(userScopes.userId, userId)),
     ]);
 
@@ -212,6 +226,16 @@ export class AuthService {
       permissionCodes = Array.from(new Set(perms.map((p) => p.code)));
     }
 
+    const enrichedScopes: AuthenticatedScope[] = scopes.map((s) => ({
+      companyId: s.companyId,
+      companyCode: s.companyCode || null,
+      companyName: s.companyName || null,
+      categoryId: s.categoryId,
+      categoryCode: s.categoryCode || null,
+      uiCategoryCode: toUiCategoryCode(s.categoryCode),
+      accessLevel: s.accessLevel,
+    }));
+
     return {
       id: user.id,
       tenantId: user.tenantId,
@@ -220,7 +244,7 @@ export class AuthService {
       avatarUrl: user.avatarUrl,
       roles: roleCodes,
       permissions: permissionCodes,
-      scopes,
+      scopes: enrichedScopes,
     };
   }
 }

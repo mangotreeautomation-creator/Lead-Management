@@ -76,12 +76,15 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   /**
-   * GET /api/v1/auth/me
+   * GET /api/v1/auth/me (always loads fresh DB roles/scopes & active status on session restore)
    */
   app.get('/api/v1/auth/me', { preHandler: [requireAuth] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    const freshUser = request.user?.id
+      ? await authService.getAuthenticatedUserDetails(request.user.id)
+      : request.user;
     return reply.status(200).send({
       success: true,
-      user: request.user,
+      user: freshUser,
     });
   });
 }

@@ -85,7 +85,15 @@ export const CompanyCategoryDropdown: React.FC<{ dark?: boolean }> = ({ dark = f
     setWorkspaceSelection,
     enterCategoryWorkflow,
     setAppStage,
+    canAccessCompany,
+    canAccessCategory,
+    logout,
   } = useApp();
+
+  const visibleCatalog = WORKSPACE_CATALOG.filter((c) => canAccessCompany(c.code)).map((c) => ({
+    ...c,
+    categories: c.categories.filter((cat) => canAccessCategory(c.code, cat.code)),
+  }));
 
   const [open, setOpen] = useState(false);
   const [hoveredCompany, setHoveredCompany] = useState<CompanyCode>(selectedCompany);
@@ -109,9 +117,9 @@ export const CompanyCategoryDropdown: React.FC<{ dark?: boolean }> = ({ dark = f
   const hasLiveTelemetry = apiClient.isWorkspaceActiveWithData();
 
   const activeCompanyMeta =
-    WORKSPACE_CATALOG.find((c) => c.code === selectedCompany) || WORKSPACE_CATALOG[0];
+    visibleCatalog.find((c) => c.code === selectedCompany) || visibleCatalog[0] || WORKSPACE_CATALOG[0];
   const inspectedCompanyMeta =
-    WORKSPACE_CATALOG.find((c) => c.code === hoveredCompany) || activeCompanyMeta;
+    visibleCatalog.find((c) => c.code === hoveredCompany) || activeCompanyMeta;
 
   // Compact trigger text: "GlobalInch · Vastu Wheel" or "GlobalInch · 2 Selected"
   const compShort = activeCompanyMeta.shortName;
@@ -130,8 +138,8 @@ export const CompanyCategoryDropdown: React.FC<{ dark?: boolean }> = ({ dark = f
   }
 
   const handleToggleCategory = (compCode: CompanyCode, catCode: BusinessUnitCode) => {
-    const compMeta = WORKSPACE_CATALOG.find((c) => c.code === compCode);
-    if (!compMeta) return;
+    const compMeta = visibleCatalog.find((c) => c.code === compCode);
+    if (!compMeta || !canAccessCategory(compCode, catCode)) return;
 
     // Switching to another company starts with that category ticked
     if (selectedCompany !== compCode) {
@@ -143,7 +151,6 @@ export const CompanyCategoryDropdown: React.FC<{ dark?: boolean }> = ({ dark = f
     let next: BusinessUnitCode[];
     if (exists) {
       next = selectedCategories.filter((c) => c !== catCode);
-      // Keep at least 1 category checked (or fall back to ALL if user unchecks last)
       if (next.length === 0) {
         next = [catCode];
       }
@@ -154,15 +161,16 @@ export const CompanyCategoryDropdown: React.FC<{ dark?: boolean }> = ({ dark = f
   };
 
   const handleSelectAllForCompany = (compCode: CompanyCode) => {
-    const compMeta = WORKSPACE_CATALOG.find((c) => c.code === compCode);
+    const compMeta = visibleCatalog.find((c) => c.code === compCode);
     if (!compMeta) return;
     if (compCode === 'ALL') {
+      if (!canAccessCompany('ALL')) return;
       setWorkspaceSelection('ALL', []);
       setOpen(false);
       return;
     }
     const allCodes = compMeta.categories.map((c) => c.code);
-    setWorkspaceSelection(compCode, allCodes);
+    if (allCodes.length > 0) setWorkspaceSelection(compCode, allCodes);
   };
 
   const isAllInInspectedSelected =
@@ -227,9 +235,9 @@ export const CompanyCategoryDropdown: React.FC<{ dark?: boolean }> = ({ dark = f
             {/* LEFT 5 COLS: COMPANIES */}
             <div className="col-span-5 border-r border-slate-100 bg-slate-50/50 p-2 space-y-1">
               <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#64748b]">
-                Companies ({WORKSPACE_CATALOG.length - 1})
+                Companies ({visibleCatalog.filter((c) => !c.isCombined).length})
               </div>
-              {WORKSPACE_CATALOG.map((comp) => {
+              {visibleCatalog.map((comp) => {
                 const isInspected = hoveredCompany === comp.code;
                 const isSelected = selectedCompany === comp.code;
                 const anyLive = comp.isCombined || comp.categories.some((c) => c.hasLive);
@@ -306,6 +314,7 @@ export const CompanyCategoryDropdown: React.FC<{ dark?: boolean }> = ({ dark = f
                     <span className="text-[11px] font-bold text-[#0f172a] truncate">
                       {inspectedCompanyMeta.shortName} Categories
                     </span>
+                    {inspectedCompanyMeta.categories.length > 1 && (
                     <button
                       type="button"
                       onClick={() => handleSelectAllForCompany(inspectedCompanyMeta.code)}
@@ -317,6 +326,7 @@ export const CompanyCategoryDropdown: React.FC<{ dark?: boolean }> = ({ dark = f
                     >
                       {isAllInInspectedSelected ? '✓ Combined Active' : 'Select All Combined'}
                     </button>
+                    )}
                   </div>
 
                   <div className="space-y-1.5 pt-1">
@@ -396,7 +406,7 @@ export const CompanyCategoryDropdown: React.FC<{ dark?: boolean }> = ({ dark = f
             </button>
 
             <div className="flex items-center gap-3">
-              {!hasLiveTelemetry && (
+              {!hasLiveTelemetry && canAccessCategory('GLOBALINCH', 'VASTU_REPORT') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -412,7 +422,7 @@ export const CompanyCategoryDropdown: React.FC<{ dark?: boolean }> = ({ dark = f
                 type="button"
                 onClick={() => {
                   setOpen(false);
-                  setAppStage('LOGIN');
+                  void logout();
                 }}
                 className="inline-flex items-center gap-1 font-semibold text-rose-600 hover:text-rose-700"
               >

@@ -22,16 +22,79 @@ const SWR_FRESH_TTL_MS = 30_000;
 const SWR_STALE_TTL_MS = 300_000; // 5 minutes
 const SWR_MAX_STORAGE_BYTES = 420_000;
 
+export interface AuthenticatedScopeClient {
+  companyId?: string | null;
+  companyCode?: string | null;
+  companyName?: string | null;
+  categoryId?: string | null;
+  categoryCode?: string | null;
+  uiCategoryCode?: string | null;
+  accessLevel?: string;
+}
+
+export interface AuthenticatedUserClient {
+  id: string;
+  tenantId?: string | null;
+  email: string;
+  fullName: string;
+  roles: string[];
+  permissions: string[];
+  scopes: AuthenticatedScopeClient[];
+}
+
 export class ApiClient {
   private baseUrl: string;
   private token: string | null = null;
-  private loginPromise: Promise<string | null> | null = null;
+  private authUser: AuthenticatedUserClient | null = null;
   private getCache = new Map<string, { data: any; ts: number }>();
   private inFlightGets = new Map<string, Promise<any>>();
   private lastCorePrefetchAt = 0;
   private workspaceCompany: string = 'GLOBALINCH';
   private workspaceCategory: string = 'VASTU_REPORT';
   private workspaceCategories: string[] = ['VASTU_REPORT'];
+
+  setAuthenticatedUser(user: AuthenticatedUserClient | null) {
+    this.authUser = user;
+    if (typeof window !== 'undefined') {
+      try {
+        if (user) {
+          localStorage.setItem('leadpulse_user', JSON.stringify(user));
+        } else {
+          localStorage.removeItem('leadpulse_user');
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+
+  getAuthenticatedUser(): AuthenticatedUserClient | null {
+    return this.authUser;
+  }
+
+  isSuperAdmin(): boolean {
+    if (!this.authUser) return false;
+    if (this.authUser.roles?.includes('SUPER_ADMIN') || this.authUser.permissions?.includes('*')) {
+      return true;
+    }
+    return Boolean(this.authUser.scopes?.some((s) => !s.companyId && !s.companyCode));
+  }
+
+  isAdminOrOwner(): boolean {
+    if (this.isSuperAdmin()) return true;
+    return Boolean(this.authUser?.roles?.includes('ADMIN'));
+  }
+
+  hasGlobalInchVastuAccess(): boolean {
+    if (!this.authUser) return false;
+    if (this.isSuperAdmin()) return true;
+    return (this.authUser.scopes || []).some((s) => {
+      const comp = String(s.companyCode || '').toUpperCase();
+      if (comp !== 'GLOBALINCH') return false;
+      const cat = String(s.uiCategoryCode || s.categoryCode || '').toUpperCase();
+      return !cat || cat === 'VASTU_REPORT' || cat === 'VASTUWHEEL';
+    });
+  }
 
   setWorkspaceScope(company: string, category: string, categories?: string[]) {
     this.workspaceCompany = company || 'GLOBALINCH';
@@ -58,6 +121,7 @@ export class ApiClient {
    * All other operating companies & categories isolate cleanly to 0 until connected.
    */
   isWorkspaceActiveWithData(): boolean {
+    if (!this.hasGlobalInchVastuAccess()) return false;
     if (this.workspaceCompany === 'ALL') return true;
     if (this.workspaceCompany === 'GLOBALINCH') {
       if (this.workspaceCategories.includes('ALL') || this.workspaceCategories.includes('VASTU_REPORT')) {
@@ -73,6 +137,10 @@ export class ApiClient {
     if (typeof window !== 'undefined') {
       try {
         this.token = localStorage.getItem('leadpulse_token');
+        const savedUser = localStorage.getItem('leadpulse_user');
+        if (savedUser) {
+          this.authUser = JSON.parse(savedUser);
+        }
         const now = Date.now();
         for (let i = 0; i < sessionStorage.length; i++) {
           const k = sessionStorage.key(i);
@@ -110,35 +178,6 @@ export class ApiClient {
       return this.baseUrl;
     }
     return resolveApiBaseUrl();
-  }
-
-  async autoLogin(): Promise<string | null> {
-    if (this.loginPromise) {
-      return this.loginPromise;
-    }
-
-    this.loginPromise = (async () => {
-      try {
-        const res = await fetch(`${this.getEffectiveBaseUrl()}/auth/login`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ email: 'admin@leadpulse.io', password: 'Admin@2026!' }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          this.setToken(data.token || null);
-          return data.token || null;
-        }
-      } catch {
-        // ignore network errors when backend is offline
-      } finally {
-        this.loginPromise = null;
-      }
-      return null;
-    })();
-
-    return this.loginPromise;
   }
 
   private setCacheEntry(cacheKey: string, data: any) {
@@ -251,12 +290,14 @@ export class ApiClient {
         this.getGroqConfig(),
       ]);
       setTimeout(() => {
-        void Promise.allSettled([
+        const tasks: Promise<any>[] = [
           this.getAutomationExecutions(),
-          this.getTeamUsers(),
-          this.getAuditLogs(),
           this.getIntegrationsStatus(),
-        ]);
+        ];
+        if (this.isAdminOrOwner()) {
+          tasks.push(this.getTeamUsers(), this.getAuditLogs());
+        }
+        void Promise.allSettled(tasks);
       }, 250);
     };
     const ric = (window as any).requestIdleCallback;
@@ -267,9 +308,9 @@ export class ApiClient {
     }
   }
 
-  private async fetchRaw<T>(endpoint: string, options: RequestInit = {}, isRetry = false): Promise<T> {
+  private async fetchRaw<T>(endpoint: string, options: RequestInit = {}, _isRetry = false): Promise<T> {
     if (!this.token && !endpoint.includes('/auth/login') && !endpoint.includes('/health')) {
-      await this.autoLogin();
+      throw new Error('Authentication required. Please sign in.');
     }
 
     const url = `${this.getEffectiveBaseUrl()}${endpoint}`;
@@ -282,16 +323,17 @@ export class ApiClient {
     const response = await fetch(url, {
       ...options,
       headers,
-      credentials: 'include', // Include HTTP-only session cookies
+      credentials: 'include',
     });
 
-    if (response.status === 401 && !isRetry && !endpoint.includes('/auth/login')) {
-      // Stale/expired session token — refresh once and retry
+    if (response.status === 401 && !endpoint.includes('/auth/login')) {
       this.setToken(null);
-      const freshToken = await this.autoLogin();
-      if (freshToken) {
-        return this.fetchRaw<T>(endpoint, options, true);
+      this.setAuthenticatedUser(null);
+      this.clearCache();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('leadpulse:unauthorized'));
       }
+      throw new Error('Session expired. Please sign in again.');
     }
 
     if (!response.ok) {
@@ -608,17 +650,29 @@ export class ApiClient {
 
   // Authentication
   async login(body: { email: string; password: string }): Promise<any> {
+    this.clearCache();
     const res = await this.request<any>('/auth/login', { method: 'POST', body: JSON.stringify(body) });
     if (res.token) {
       this.setToken(res.token);
     }
+    if (res.user) {
+      this.setAuthenticatedUser(res.user);
+    }
     return res;
   }
 
-  async logout(): Promise<any> {
-    const res = await this.request('/auth/logout', { method: 'POST' });
-    this.setToken(null);
-    return res;
+  async logout(): Promise<void> {
+    try {
+      if (this.token) {
+        await this.request('/auth/logout', { method: 'POST' });
+      }
+    } catch {
+      // ignore logout network errors
+    } finally {
+      this.setToken(null);
+      this.setAuthenticatedUser(null);
+      this.clearCache();
+    }
   }
 
   async getMe(): Promise<any> {
@@ -920,13 +974,20 @@ export class ApiClient {
     email: string;
     password: string;
     roleCode: string;
+    scopes?: Array<{ companyCode: string; categoryCodes?: string[] }>;
   }): Promise<any> {
     return this.request('/users', { method: 'POST', body: JSON.stringify(body) });
   }
 
   async updateTeamUser(
     id: string,
-    body: { fullName?: string; roleCode?: string; isActive?: boolean },
+    body: {
+      fullName?: string;
+      password?: string;
+      roleCode?: string;
+      isActive?: boolean;
+      scopes?: Array<{ companyCode: string; categoryCodes?: string[] }>;
+    },
   ): Promise<any> {
     return this.request(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
   }

@@ -37,7 +37,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectModule,
   collapsed = false,
 }) => {
-  const { selectedCompany, selectedVertical, selectedCategories, setAppStage } = useApp();
+  const { selectedCompany, selectedVertical, selectedCategories, setAppStage, isAdminOrOwner } = useApp();
   apiClient.setWorkspaceScope(selectedCompany, selectedVertical, selectedCategories);
   const hasLive = apiClient.isWorkspaceActiveWithData();
   const compName =
@@ -68,7 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'leads' as NavigationModule, label: 'Lead Management', icon: Users },
         { id: 'customers' as NavigationModule, label: 'Customer 360 CRM', icon: UserCheck },
         { id: 'accounts' as NavigationModule, label: 'Accounts', icon: Building2 },
-        { id: 'team' as NavigationModule, label: 'Team & Roles', icon: UserPlus },
+        ...(isAdminOrOwner ? [{ id: 'team' as NavigationModule, label: 'Team & Roles', icon: UserPlus }] : []),
         { id: 'automation' as NavigationModule, label: 'Automation Hub', icon: Zap },
       ],
     },
@@ -88,8 +88,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items: [
         { id: 'health' as NavigationModule, label: 'Integration Health', icon: ShieldCheck },
         { id: 'webhooks' as NavigationModule, label: 'Webhooks & APIs', icon: Webhook },
-        { id: 'rbac' as NavigationModule, label: 'Team & Access', icon: Lock },
-        { id: 'audit' as NavigationModule, label: 'Audit Logs', icon: ScrollText },
+        ...(isAdminOrOwner ? [
+          { id: 'rbac' as NavigationModule, label: 'Team & Access', icon: Lock },
+          { id: 'audit' as NavigationModule, label: 'Audit Logs', icon: ScrollText },
+        ] : []),
         { id: 'settings' as NavigationModule, label: 'Settings', icon: Settings },
       ],
     },

@@ -34,6 +34,9 @@ async function getServerlessApp(): Promise<ReturnType<typeof buildApp>> {
     const app = buildApp();
     serverlessAppPromise = (async () => {
       await app.ready();
+      if (process.env.DATABASE_URL) {
+        void journeysService.prewarm().catch(() => { });
+      }
       return app;
     })();
   }

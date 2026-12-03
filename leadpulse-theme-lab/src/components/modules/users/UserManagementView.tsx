@@ -19,6 +19,17 @@ import {
   Lock,
 } from 'lucide-react';
 
+interface UserScopeItem {
+  companyId?: string | null;
+  companyCode?: string | null;
+  companyName?: string | null;
+  categoryId?: string | null;
+  categoryCode?: string | null;
+  uiCategoryCode?: string | null;
+  categoryName?: string | null;
+  accessLevel?: string;
+}
+
 interface TeamUser {
   id: string;
   fullName: string;
@@ -28,7 +39,153 @@ interface TeamUser {
   createdAt: string;
   roleCode: string;
   roleName: string;
+  isProtectedOwner?: boolean;
+  scopes?: UserScopeItem[];
 }
+
+const SCOPE_TREE: Array<{
+  companyCode: string;
+  companyName: string;
+  categories: Array<{ uiCode: string; label: string }>;
+}> = [
+  {
+    companyCode: 'GLOBALINCH',
+    companyName: 'GlobalInch',
+    categories: [
+      { uiCode: 'VASTU_REPORT', label: 'Vastu Wheel Report' },
+      { uiCode: 'PALMISTRY', label: 'Palmistry' },
+    ],
+  },
+  {
+    companyCode: 'VASTU_SHIKHAR',
+    companyName: 'Vastu Shikhar',
+    categories: [
+      { uiCode: 'ASTROLOGY', label: 'Astrology' },
+      { uiCode: 'VASTU', label: 'Vastu' },
+      { uiCode: 'CONSULTANCY', label: 'Consultancy' },
+    ],
+  },
+  {
+    companyCode: 'MANGO_TREE',
+    companyName: 'Mango Tree Technology',
+    categories: [
+      { uiCode: 'ASTROSHI', label: 'Astroshi' },
+    ],
+  },
+];
+
+function scopesToMap(scopes?: UserScopeItem[]): Record<string, string[]> {
+  const map: Record<string, string[]> = {};
+  for (const s of scopes || []) {
+    const comp = String(s.companyCode || '').toUpperCase();
+    if (!comp) continue;
+    const cat = String(s.uiCategoryCode || s.categoryCode || '').toUpperCase();
+    if (!cat) {
+      const def = SCOPE_TREE.find((c) => c.companyCode === comp);
+      map[comp] = def ? def.categories.map((x) => x.uiCode) : [];
+    } else {
+      map[comp] = Array.from(new Set([...(map[comp] || []), cat]));
+    }
+  }
+  return map;
+}
+
+function mapToScopesPayload(map: Record<string, string[]>): Array<{ companyCode: string; categoryCodes: string[] }> {
+  return Object.entries(map)
+    .filter(([, cats]) => Array.isArray(cats) && cats.length > 0)
+    .map(([companyCode, categoryCodes]) => ({ companyCode, categoryCodes }));
+}
+
+const ScopeCheckboxTree: React.FC<{
+  value: Record<string, string[]>;
+  onChange: (next: Record<string, string[]>) => void;
+}> = ({ value, onChange }) => {
+  const toggleCompany = (compCode: string, allCats: string[]) => {
+    const current = value[compCode] || [];
+    const next = { ...value };
+    if (current.length > 0) {
+      delete next[compCode];
+    } else {
+      next[compCode] = [...allCats];
+    }
+    onChange(next);
+  };
+
+  const toggleCategory = (compCode: string, uiCode: string) => {
+    const current = value[compCode] || [];
+    const exists = current.includes(uiCode);
+    const updated = exists ? current.filter((c) => c !== uiCode) : [...current, uiCode];
+    const next = { ...value };
+    if (updated.length === 0) {
+      delete next[compCode];
+    } else {
+      next[compCode] = updated;
+    }
+    onChange(next);
+  };
+
+  return (
+    <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
+      {SCOPE_TREE.map((comp) => {
+        const selectedCats = value[comp.companyCode] || [];
+        const allCatCodes = comp.categories.map((c) => c.uiCode);
+        const isCompChecked = selectedCats.length > 0;
+        const isPartial = selectedCats.length > 0 && selectedCats.length < allCatCodes.length;
+
+        return (
+          <div
+            key={comp.companyCode}
+            className={`rounded-xl border p-3 transition-colors ${
+              isCompChecked ? 'border-violet-300 bg-violet-50/40' : 'border-slate-200 bg-[#f8fafc]'
+            }`}
+          >
+            <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
+              <span className="flex items-center gap-2.5">
+                <input
+                  type="checkbox"
+                  checked={isCompChecked}
+                  ref={(el) => {
+                    if (el) el.indeterminate = isPartial;
+                  }}
+                  onChange={() => toggleCompany(comp.companyCode, allCatCodes)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#6d28d9] focus:ring-[#6d28d9]"
+                />
+                <span className="text-xs font-bold text-[#1e1b4b]">{comp.companyName}</span>
+              </span>
+              <span className="text-[10px] font-bold text-[#6d28d9]">
+                {selectedCats.length}/{allCatCodes.length} Categories
+              </span>
+            </label>
+
+            <div className="mt-2.5 pl-6 flex flex-wrap gap-2">
+              {comp.categories.map((cat) => {
+                const isCatChecked = selectedCats.includes(cat.uiCode);
+                return (
+                  <label
+                    key={cat.uiCode}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer select-none transition-all ${
+                      isCatChecked
+                        ? 'border-[#6d28d9] bg-white text-[#5b21b6] shadow-2xs'
+                        : 'border-slate-200 bg-white/70 text-[#475569] hover:border-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isCatChecked}
+                      onChange={() => toggleCategory(comp.companyCode, cat.uiCode)}
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-[#6d28d9] focus:ring-[#6d28d9]"
+                    />
+                    <span>{cat.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
 
 interface RbacRole {
   id: string;
@@ -104,7 +261,17 @@ export const UserManagementView: React.FC = () => {
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newRoleCode, setNewRoleCode] = useState('MANAGER');
+  const [newScopesMap, setNewScopesMap] = useState<Record<string, string[]>>({
+    GLOBALINCH: ['VASTU_REPORT'],
+  });
   const [isCreating, setIsCreating] = useState(false);
+
+  // Edit Scopes & Access Modal State
+  const [editingUser, setEditingUser] = useState<TeamUser | null>(null);
+  const [editRoleCode, setEditRoleCode] = useState('MANAGER');
+  const [editPassword, setEditPassword] = useState('');
+  const [editScopesMap, setEditScopesMap] = useState<Record<string, string[]>>({});
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   const loadUsers = useCallback(async () => {
     setIsLoading(true);
@@ -139,6 +306,11 @@ export const UserManagementView: React.FC = () => {
       showToast('error', 'Please fill full name, valid email, and password (min 6 chars).');
       return;
     }
+    const scopesPayload = mapToScopesPayload(newScopesMap);
+    if (scopesPayload.length === 0) {
+      showToast('error', 'Please tick at least 1 Company and Category access for this member.');
+      return;
+    }
     setIsCreating(true);
     try {
       await themeLabApi.createTeamUser({
@@ -146,17 +318,52 @@ export const UserManagementView: React.FC = () => {
         email: newEmail.trim(),
         password: newPassword,
         roleCode: newRoleCode,
+        scopes: scopesPayload,
       });
       setIsAddModalOpen(false);
       setNewFullName('');
       setNewEmail('');
       setNewPassword('');
-      showToast('success', `Team account created & saved to PostgreSQL.`);
+      setNewScopesMap({ GLOBALINCH: ['VASTU_REPORT'] });
+      showToast('success', `Team account created with scoped access & saved to Supabase.`);
       await loadUsers();
     } catch (err: any) {
       showToast('error', err?.message || 'Failed to create team member.');
     } finally {
       setIsCreating(false);
+    }
+  };
+
+  const openEditUserModal = (u: TeamUser) => {
+    setEditingUser(u);
+    setEditRoleCode(u.roleCode || 'MANAGER');
+    setEditPassword('');
+    setEditScopesMap(scopesToMap(u.scopes));
+  };
+
+  const handleSaveUserEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    const scopesPayload = mapToScopesPayload(editScopesMap);
+    if (scopesPayload.length === 0) {
+      showToast('error', 'Select at least 1 Company and Category access for this user.');
+      return;
+    }
+    setIsSavingEdit(true);
+    try {
+      await themeLabApi.updateTeamUser(editingUser.id, {
+        roleCode: editRoleCode,
+        ...(editPassword.trim().length >= 6 ? { password: editPassword.trim() } : {}),
+        scopes: scopesPayload,
+      });
+      setEditingUser(null);
+      setEditPassword('');
+      showToast('success', `Updated company/category access for ${editingUser.fullName}.`);
+      await loadUsers();
+    } catch (err: any) {
+      showToast('error', err?.message || 'Could not update member access.');
+    } finally {
+      setIsSavingEdit(false);
     }
   };
 
@@ -456,9 +663,9 @@ export const UserManagementView: React.FC = () => {
               <tr>
                 <th className="py-3 px-5">Member</th>
                 <th className="py-3 px-4">Assigned Role</th>
+                <th className="py-3 px-4">Company &amp; Category Access</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4">Last Login</th>
-                <th className="py-3 px-4">Created</th>
                 <th className="py-3 px-5 text-right">Manage</th>
               </tr>
             </thead>
@@ -466,7 +673,7 @@ export const UserManagementView: React.FC = () => {
               {isLoading ? (
                 <tr>
                   <td colSpan={6} className="py-10 text-center font-semibold text-[#475569]">
-                    Loading live PostgreSQL team accounts...
+                    Loading live Supabase team accounts...
                   </td>
                 </tr>
               ) : filteredUsers.length === 0 ? (
@@ -477,10 +684,12 @@ export const UserManagementView: React.FC = () => {
                 </tr>
               ) : (
                 filteredUsers.map((u) => {
+                  const isOwner = u.roleCode === 'SUPER_ADMIN' || Boolean(u.isProtectedOwner);
                   const isSelf =
                     currentUser?.email?.toLowerCase() === u.email?.toLowerCase();
                   const isBusy = busyUserId === u.id;
                   const roleStyle = ROLE_STYLES[u.roleCode] || ROLE_STYLES.READ_ONLY;
+                  const userScopes = u.scopes || [];
                   return (
                     <tr key={u.id} className="hover:bg-[#f5f3ff]/35 transition-colors">
                       <td className="py-3 px-5 whitespace-nowrap">
@@ -496,6 +705,11 @@ export const UserManagementView: React.FC = () => {
                                   YOU
                                 </span>
                               )}
+                              {isOwner && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                  PROTECTED
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-[#475569]">{u.email}</div>
                           </div>
@@ -503,26 +717,58 @@ export const UserManagementView: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <select
-                          disabled={isBusy}
-                          value={u.roleCode}
-                          onChange={(e) => handleRoleChange(u.id, e.target.value)}
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer focus:outline-none ${roleStyle.badge}`}
-                        >
-                          {roles.map((r) => (
-                            <option key={r.code} value={r.code}>
-                              {r.name} ({r.code})
-                            </option>
-                          ))}
-                        </select>
+                        {isOwner ? (
+                          <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${roleStyle.badge}`}>
+                            <Lock className="w-3 h-3" />
+                            Super Administrator
+                          </span>
+                        ) : (
+                          <select
+                            disabled={isBusy}
+                            value={u.roleCode}
+                            onChange={(e) => handleRoleChange(u.id, e.target.value)}
+                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer focus:outline-none ${roleStyle.badge}`}
+                          >
+                            {roles
+                              .filter((r) => r.code !== 'SUPER_ADMIN')
+                              .map((r) => (
+                                <option key={r.code} value={r.code}>
+                                  {r.name} ({r.code})
+                                </option>
+                              ))}
+                          </select>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4">
+                        {isOwner ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10.5px] font-bold">
+                            All Companies · All Categories
+                          </span>
+                        ) : userScopes.length === 0 ? (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[10.5px] font-semibold">
+                            No Access Assigned
+                          </span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1 max-w-xs">
+                            {userScopes.map((s, idx) => (
+                              <span
+                                key={idx}
+                                className="inline-flex items-center px-2 py-0.5 rounded-md bg-violet-50 border border-violet-200 text-[#5b21b6] text-[10.5px] font-semibold"
+                              >
+                                {s.companyCode || 'ALL'} → {s.uiCategoryCode || s.categoryCode || 'ALL'}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3 px-4 whitespace-nowrap">
                         <button
                           type="button"
-                          disabled={isBusy || isSelf}
+                          disabled={isBusy || isSelf || isOwner}
                           onClick={() => handleToggleActive(u)}
-                          title={isSelf ? 'Cannot suspend your own active session' : 'Click to toggle Active/Suspended'}
+                          title={isOwner || isSelf ? 'Protected account status' : 'Click to toggle Active/Suspended'}
                           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10.5px] font-semibold transition-all ${
                             u.isActive
                               ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
@@ -542,14 +788,11 @@ export const UserManagementView: React.FC = () => {
                         {u.lastLoginAt ? formatDate(u.lastLoginAt) : 'Never'}
                       </td>
 
-                      <td className="py-3 px-4 whitespace-nowrap text-[#475569] tabular-nums">
-                        {formatDate(u.createdAt)}
-                      </td>
-
                       <td className="py-3 px-5 whitespace-nowrap text-right">
-                        {isSelf ? (
-                          <span className="text-[11px] text-[#475569] font-medium">
-                            Primary Owner
+                        {isOwner ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-[#6d28d9] font-bold">
+                            <Lock className="w-3 h-3" />
+                            Protected Owner
                           </span>
                         ) : confirmDeleteId === u.id ? (
                           <div className="inline-flex items-center gap-1.5">
@@ -570,15 +813,26 @@ export const UserManagementView: React.FC = () => {
                             </button>
                           </div>
                         ) : (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setConfirmDeleteId(u.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white text-[11px] font-semibold transition-colors"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Remove</span>
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => openEditUserModal(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-[#6d28d9] text-[#6d28d9] hover:text-white text-[11px] font-semibold transition-colors"
+                            >
+                              <ShieldCheck className="w-3 h-3" />
+                              <span>Access</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setConfirmDeleteId(u.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white text-[11px] font-semibold transition-colors"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Remove</span>
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -651,12 +905,21 @@ export const UserManagementView: React.FC = () => {
               onChange={(e) => setNewRoleCode(e.target.value)}
               className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#f8fafc] px-3.5 py-2 text-xs font-semibold text-[#1e1b4b] focus:border-[#7c3aed] focus:outline-none"
             >
-              {roles.map((r) => (
-                <option key={r.code} value={r.code}>
-                  {r.name} ({r.code})
-                </option>
-              ))}
+              {roles
+                .filter((r) => r.code !== 'SUPER_ADMIN')
+                .map((r) => (
+                  <option key={r.code} value={r.code}>
+                    {r.name} ({r.code})
+                  </option>
+                ))}
             </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#1e1b4b] mb-2">
+              Company &amp; Category Access (Tick allowed views only)
+            </label>
+            <ScopeCheckboxTree value={newScopesMap} onChange={setNewScopesMap} />
           </div>
 
           <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
@@ -673,6 +936,73 @@ export const UserManagementView: React.FC = () => {
               className="px-4 py-2 rounded-xl bg-[#6d28d9] hover:bg-[#5b21b6] text-white text-xs font-semibold shadow-xs disabled:opacity-60"
             >
               {isCreating ? 'Creating...' : 'Create Account'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Existing Member Scopes, Role & Password */}
+      <Modal
+        isOpen={Boolean(editingUser)}
+        onClose={() => setEditingUser(null)}
+        title={`Manage Access · ${editingUser?.fullName || ''}`}
+        subtitle={editingUser?.email || 'Update company & category access checkboxes'}
+      >
+        <form onSubmit={handleSaveUserEdit} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-[#1e1b4b]">
+              Assigned Role
+            </label>
+            <select
+              value={editRoleCode}
+              onChange={(e) => setEditRoleCode(e.target.value)}
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#f8fafc] px-3.5 py-2 text-xs font-semibold text-[#1e1b4b] focus:border-[#7c3aed] focus:outline-none"
+            >
+              {roles
+                .filter((r) => r.code !== 'SUPER_ADMIN')
+                .map((r) => (
+                  <option key={r.code} value={r.code}>
+                    {r.name} ({r.code})
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#1e1b4b] mb-2">
+              Allowed Companies &amp; Categories
+            </label>
+            <ScopeCheckboxTree value={editScopesMap} onChange={setEditScopesMap} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#1e1b4b]">
+              Reset Password (Optional · leave blank to keep existing)
+            </label>
+            <input
+              type="password"
+              minLength={6}
+              value={editPassword}
+              onChange={(e) => setEditPassword(e.target.value)}
+              placeholder="Enter new password (min 6 chars) if changing"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#f8fafc] px-3.5 py-2 text-xs font-medium text-[#0f172a] focus:border-[#7c3aed] focus:outline-none"
+            />
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditingUser(null)}
+              className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-[#334155] hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSavingEdit}
+              className="px-4 py-2 rounded-xl bg-[#6d28d9] hover:bg-[#5b21b6] text-white text-xs font-semibold shadow-xs disabled:opacity-60"
+            >
+              {isSavingEdit ? 'Saving...' : 'Save Access'}
             </button>
           </div>
         </form>

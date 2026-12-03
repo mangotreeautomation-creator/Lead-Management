@@ -60,10 +60,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     globalSearch,
     setGlobalSearch,
     setActiveModule,
-    isBackendConnected,
+    setAppStage,
     notifications,
+    authUser,
     currentUser,
-    switchDemoRole,
+    isSuperAdmin,
+    logout,
   } = useApp();
 
   const [showNotifications, setShowNotifications] = useState(false);
@@ -374,56 +376,66 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             )}
           </div>
 
-          {/* Avatar-Only Profile Trigger (Full Info in Dropdown) */}
+          {/* Avatar-Only Profile Trigger (Real Authenticated User + Sign Out) */}
           <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowProfileMenu(!showProfileMenu)}
-              title="Alfaz Mansuri · Super Admin"
-              aria-label="User Profile Menu"
-              className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#6d28d9] to-[#8b5cf6] text-white font-bold text-xs flex items-center justify-center shadow-sm ring-2 ring-white/25 hover:ring-violet-300 transition-all shrink-0 cursor-pointer"
-            >
-              AM
-            </button>
+            {(() => {
+              const displayName = authUser?.fullName || currentUser.fullName || 'User';
+              const displayEmail = authUser?.email || currentUser.email || '';
+              const displayRole = authUser?.roles?.[0] || currentUser.role || 'MEMBER';
+              const initials = displayName
+                .split(' ')
+                .filter(Boolean)
+                .slice(0, 2)
+                .map((p) => p[0].toUpperCase())
+                .join('') || 'U';
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowProfileMenu(!showProfileMenu)}
+                    title={`${displayName} · ${displayRole.replace(/_/g, ' ')}`}
+                    aria-label="User Profile Menu"
+                    className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#6d28d9] to-[#8b5cf6] text-white font-bold text-xs flex items-center justify-center shadow-sm ring-2 ring-white/25 hover:ring-violet-300 transition-all shrink-0 cursor-pointer"
+                  >
+                    {initials}
+                  </button>
 
-            {showProfileMenu && (
-              <div className="absolute right-0 top-12 z-50 w-64 bg-white rounded-2xl shadow-2xl border border-[#e2e8f0] p-2 text-xs font-bold text-[#0f172a] animate-in fade-in zoom-in-95 duration-150">
-                <div className="px-3 py-2 border-b border-[#e2e8f0]">
-                  <div className="text-xs font-bold text-[#0f172a]">Alfaz Mansuri</div>
-                  <div className="text-[11px] text-[#475569] font-medium">admin@leadpulse.io</div>
-                  <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-[#ede9fe] text-[#6d28d9] text-[9.5px] font-bold uppercase tracking-wider">
-                    SUPER ADMIN
-                  </span>
-                </div>
-                <div className="py-1">
-                  <div className="px-3 py-1.5 text-[10px] uppercase font-semibold tracking-wider text-[#334155]">
-                    Switch Active Role
-                  </div>
-                  {[
-                    { role: 'SUPER_ADMIN', label: 'Super Admin', active: true },
-                    { role: 'PERFORMANCE_MARKETER', label: 'Performance Marketer', active: false },
-                    { role: 'FINANCE_MANAGER', label: 'Finance Manager', active: false },
-                    { role: 'AI_OPERATIONS', label: 'AI Voice Operations', active: false },
-                  ].map((r) => (
-                    <button
-                      key={r.role}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        switchDemoRole(r.role as any);
-                        setShowProfileMenu(false);
-                      }}
-                      className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-left transition-colors ${
-                        r.active ? 'bg-[#ede9fe] text-[#7c3aed] font-semibold' : 'hover:bg-slate-50 text-[#0f172a]'
-                      }`}
-                    >
-                      <span>{r.label}</span>
-                      {r.active && <CheckCircle2 className="w-3.5 h-3.5 text-[#7c3aed]" />}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+                  {showProfileMenu && (
+                    <div className="absolute right-0 top-12 z-50 w-64 bg-white rounded-2xl shadow-2xl border border-[#e2e8f0] p-2 text-xs font-bold text-[#0f172a] animate-in fade-in zoom-in-95 duration-150">
+                      <div className="px-3 py-2 border-b border-[#e2e8f0]">
+                        <div className="text-xs font-bold text-[#0f172a] truncate">{displayName}</div>
+                        <div className="text-[11px] text-[#475569] font-medium truncate">{displayEmail}</div>
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-[#ede9fe] text-[#6d28d9] text-[9.5px] font-bold uppercase tracking-wider">
+                          {isSuperAdmin ? 'PROTECTED OWNER · SUPER ADMIN' : displayRole.replace(/_/g, ' ')}
+                        </span>
+                      </div>
+                      <div className="py-1 space-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowProfileMenu(false);
+                            setAppStage('COMPANY_SELECT');
+                          }}
+                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-slate-50 text-[#0f172a] font-semibold transition-colors"
+                        >
+                          <span>Switch Company / Category</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowProfileMenu(false);
+                            void logout();
+                          }}
+                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-rose-50 text-rose-600 font-bold transition-colors"
+                        >
+                          <span>Sign Out</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </div>
       </div>

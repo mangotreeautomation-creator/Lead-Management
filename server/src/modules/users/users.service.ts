@@ -1,29 +1,100 @@
 import { pool } from '../../database/client';
 import { hashPassword } from '../../utils/crypto';
-import { AppError } from '../../utils/errors';
+import { AppError, ForbiddenError } from '../../utils/errors';
+import { toDbCategoryCode, toUiCategoryCode } from '../../utils/scope-access';
+
+export interface ScopeSelectionInput {
+  companyCode: string;
+  categoryCodes?: string[];
+}
 
 export interface CreateTeamUserInput {
   fullName: string;
   email: string;
   password: string;
   roleCode: string;
+  scopes?: ScopeSelectionInput[];
   tenantId?: string | null;
   assignedByUserId?: string | null;
 }
 
 export interface UpdateTeamUserInput {
   fullName?: string;
+  password?: string;
   roleCode?: string;
   isActive?: boolean;
+  scopes?: ScopeSelectionInput[];
   assignedByUserId?: string | null;
 }
 
 export class UsersService {
+  private async isUserSuperAdmin(userId: string): Promise<boolean> {
+    const r = await pool.query(
+      `SELECT 1 FROM user_role_assignments ura
+       JOIN roles ro ON ro.id = ura.role_id
+       WHERE ura.user_id = $1 AND ro.code = 'SUPER_ADMIN' LIMIT 1`,
+      [userId]
+    );
+    return (r.rowCount || 0) > 0;
+  }
+
+  private async replaceUserScopes(client: any, userId: string, roleCode: string, scopes?: ScopeSelectionInput[]) {
+    if (roleCode === 'SUPER_ADMIN') return;
+    await client.query(`DELETE FROM user_scopes WHERE user_id = $1`, [userId]);
+    if (!scopes || scopes.length === 0) return;
+
+    const accessLevel =
+      roleCode === 'ADMIN' ? 'FULL' : roleCode === 'AUDITOR' || roleCode === 'READ_ONLY' ? 'READ_ONLY' : 'READ_WRITE';
+
+    const compRows = (await client.query(`SELECT id, code FROM companies`)).rows;
+    const catRows = (await client.query(`SELECT id, company_id, code FROM categories`)).rows;
+
+    const compByCode = new Map<string, string>(compRows.map((c: any) => [String(c.code).toUpperCase(), c.id]));
+
+    for (const s of scopes) {
+      const compCode = String(s.companyCode || '').toUpperCase();
+      if (compCode === 'ALL') {
+        await client.query(
+          `INSERT INTO user_scopes (user_id, company_id, category_id, access_level) VALUES ($1, NULL, NULL, $2)`,
+          [userId, accessLevel]
+        );
+        continue;
+      }
+
+      const compId = compByCode.get(compCode);
+      if (!compId) continue;
+
+      const cats = Array.isArray(s.categoryCodes) ? s.categoryCodes.filter(Boolean) : [];
+      if (cats.length === 0) {
+        await client.query(
+          `INSERT INTO user_scopes (user_id, company_id, category_id, access_level) VALUES ($1, $2, NULL, $3)`,
+          [userId, compId, accessLevel]
+        );
+      } else {
+        for (const rawCat of cats) {
+          const dbCode = toDbCategoryCode(rawCat);
+          const matchedCat = catRows.find(
+            (c: any) =>
+              c.company_id === compId &&
+              (String(c.code).toLowerCase() === String(dbCode).toLowerCase() ||
+                String(c.code).toLowerCase() === String(rawCat).toLowerCase())
+          );
+          if (matchedCat) {
+            await client.query(
+              `INSERT INTO user_scopes (user_id, company_id, category_id, access_level) VALUES ($1, $2, $3, $4)`,
+              [userId, compId, matchedCat.id, accessLevel]
+            );
+          }
+        }
+      }
+    }
+  }
+
   /**
-   * List all user accounts with assigned RBAC roles and full role catalog
+   * List all user accounts with assigned RBAC roles, company/category scopes & role/workspace catalog
    */
   async listUsersAndRoles() {
-    const [usersRes, rolesRes] = await Promise.all([
+    const [usersRes, rolesRes, scopesRes, catalogRes] = await Promise.all([
       pool.query(`
         SELECT
           u.id,
@@ -69,21 +140,77 @@ export class UsersService {
             ELSE 9
           END
       `),
+      pool.query(`
+        SELECT
+          us.user_id AS "userId",
+          us.company_id AS "companyId",
+          c.code AS "companyCode",
+          c.name AS "companyName",
+          us.category_id AS "categoryId",
+          cat.code AS "categoryCode",
+          cat.name AS "categoryName",
+          us.access_level AS "accessLevel"
+        FROM user_scopes us
+        LEFT JOIN companies c ON c.id = us.company_id
+        LEFT JOIN categories cat ON cat.id = us.category_id
+      `),
+      pool.query(`
+        SELECT
+          c.id AS "companyId",
+          c.code AS "companyCode",
+          c.name AS "companyName",
+          cat.id AS "categoryId",
+          cat.code AS "categoryCode",
+          cat.name AS "categoryName"
+        FROM companies c
+        LEFT JOIN categories cat ON cat.company_id = c.id
+        ORDER BY c.name, cat.name
+      `),
     ]);
 
+    const scopesByUser = new Map<string, any[]>();
+    for (const s of scopesRes.rows) {
+      const list = scopesByUser.get(s.userId) || [];
+      list.push({
+        companyId: s.companyId,
+        companyCode: s.companyCode || null,
+        companyName: s.companyName || null,
+        categoryId: s.categoryId,
+        categoryCode: s.categoryCode || null,
+        uiCategoryCode: toUiCategoryCode(s.categoryCode),
+        categoryName: s.categoryName || null,
+        accessLevel: s.accessLevel,
+      });
+      scopesByUser.set(s.userId, list);
+    }
+
+    const users = usersRes.rows.map((u) => ({
+      ...u,
+      isProtectedOwner: u.roleCode === 'SUPER_ADMIN',
+      scopes: scopesByUser.get(u.id) || [],
+    }));
+
     return {
-      users: usersRes.rows,
+      users,
       roles: rolesRes.rows,
+      catalog: catalogRes.rows.map((r) => ({
+        ...r,
+        uiCategoryCode: toUiCategoryCode(r.categoryCode),
+      })),
     };
   }
 
   /**
-   * Create a new team member in PostgreSQL with hashed password & RBAC role assignment
+   * Create a new team member in PostgreSQL with hashed password, RBAC role & company/category scopes
    */
   async createUser(input: CreateTeamUserInput) {
     const email = input.email.toLowerCase().trim();
     const fullName = input.fullName.trim();
     const roleCode = input.roleCode.trim().toUpperCase();
+
+    if (roleCode === 'SUPER_ADMIN') {
+      throw new ForbiddenError('Only one protected Super Admin account is allowed in the workspace.', 'SUPER_ADMIN_SINGLETON');
+    }
 
     const existing = await pool.query(`SELECT id FROM user_accounts WHERE email = $1 LIMIT 1`, [email]);
     if (existing.rowCount && existing.rowCount > 0) {
@@ -114,20 +241,7 @@ export class UsersService {
         [user.id, roleRow.id, input.assignedByUserId || null]
       );
 
-      // Attach company scope automatically to GlobalInch - VastuWheel if exists
-      const compRes = await client.query(`SELECT id FROM companies LIMIT 1`);
-      if (compRes.rowCount && compRes.rowCount > 0) {
-        const accessLevel =
-          roleCode === 'SUPER_ADMIN' || roleCode === 'ADMIN'
-            ? 'FULL'
-            : roleCode === 'AUDITOR' || roleCode === 'READ_ONLY'
-              ? 'READ_ONLY'
-              : 'READ_WRITE';
-        await client.query(
-          `INSERT INTO user_scopes (user_id, company_id, access_level) VALUES ($1, $2, $3)`,
-          [user.id, compRes.rows[0].id, accessLevel]
-        );
-      }
+      await this.replaceUserScopes(client, user.id, roleCode, input.scopes);
 
       await client.query('COMMIT');
       await pool.query(
@@ -137,7 +251,7 @@ export class UsersService {
           input.tenantId || null,
           input.assignedByUserId || null,
           user.id,
-          JSON.stringify({ email, fullName, roleCode }),
+          JSON.stringify({ email, fullName, roleCode, scopes: input.scopes || [] }),
         ]
       ).catch(() => null);
 
@@ -155,11 +269,26 @@ export class UsersService {
   }
 
   /**
-   * Update a team member's name, active status, or RBAC role
+   * Update a team member's name, password, active status, RBAC role, or company/category scopes
    */
   async updateUser(userId: string, actorUserId: string, input: UpdateTeamUserInput) {
+    const isTargetOwner = await this.isUserSuperAdmin(userId);
+    if (isTargetOwner) {
+      if (input.isActive === false) {
+        throw new ForbiddenError('The primary Super Admin account cannot be suspended.', 'OWNER_PROTECTED');
+      }
+      if (input.roleCode && input.roleCode.trim().toUpperCase() !== 'SUPER_ADMIN') {
+        throw new ForbiddenError('The primary Super Admin role cannot be downgraded.', 'OWNER_PROTECTED');
+      }
+      if (input.scopes) {
+        throw new ForbiddenError('The primary Super Admin always retains full access to all companies and categories.', 'OWNER_PROTECTED');
+      }
+    } else if (input.roleCode && input.roleCode.trim().toUpperCase() === 'SUPER_ADMIN') {
+      throw new ForbiddenError('Only one protected Super Admin account is allowed in the workspace.', 'SUPER_ADMIN_SINGLETON');
+    }
+
     if (userId === actorUserId && input.isActive === false) {
-      throw new AppError(400, 'You cannot suspend your own active Super Admin session.', 'SELF_SUSPEND_BLOCKED');
+      throw new AppError(400, 'You cannot suspend your own active session.', 'SELF_SUSPEND_BLOCKED');
     }
 
     const existing = await pool.query(`SELECT id FROM user_accounts WHERE id = $1 LIMIT 1`, [userId]);
@@ -177,6 +306,13 @@ export class UsersService {
           [input.fullName.trim(), userId]
         );
       }
+      if (typeof input.password === 'string' && input.password.length >= 6) {
+        const newHash = await hashPassword(input.password);
+        await client.query(
+          `UPDATE user_accounts SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
+          [newHash, userId]
+        );
+      }
       if (typeof input.isActive === 'boolean') {
         await client.query(
           `UPDATE user_accounts SET is_active = $1, updated_at = NOW() WHERE id = $2`,
@@ -184,10 +320,17 @@ export class UsersService {
         );
       }
 
+      let effectiveRole = input.roleCode ? input.roleCode.trim().toUpperCase() : '';
+      if (!effectiveRole) {
+        const curRoleRes = await client.query(
+          `SELECT ro.code FROM user_role_assignments ura JOIN roles ro ON ro.id = ura.role_id WHERE ura.user_id = $1 LIMIT 1`,
+          [userId]
+        );
+        effectiveRole = curRoleRes.rows[0]?.code || 'READ_ONLY';
+      }
+
       if (input.roleCode) {
-        const roleRes = await client.query(`SELECT id FROM roles WHERE code = $1 LIMIT 1`, [
-          input.roleCode.trim().toUpperCase(),
-        ]);
+        const roleRes = await client.query(`SELECT id FROM roles WHERE code = $1 LIMIT 1`, [effectiveRole]);
         if (!roleRes.rowCount || roleRes.rowCount === 0) {
           throw new AppError(400, `Invalid role code "${input.roleCode}".`, 'INVALID_ROLE');
         }
@@ -196,6 +339,10 @@ export class UsersService {
           `INSERT INTO user_role_assignments (user_id, role_id, assigned_by_user_id) VALUES ($1, $2, $3)`,
           [userId, roleRes.rows[0].id, input.assignedByUserId || null]
         );
+      }
+
+      if (input.scopes && !isTargetOwner) {
+        await this.replaceUserScopes(client, userId, effectiveRole, input.scopes);
       }
 
       await client.query('COMMIT');
@@ -211,11 +358,14 @@ export class UsersService {
   }
 
   /**
-   * Remove a team member account cleanly (blocking self-delete)
+   * Remove a team member account cleanly (blocking self-delete & protected Super Admin delete)
    */
   async deleteUser(userId: string, actorUserId: string) {
     if (userId === actorUserId) {
       throw new AppError(400, 'You cannot delete your own active account.', 'SELF_DELETE_BLOCKED');
+    }
+    if (await this.isUserSuperAdmin(userId)) {
+      throw new ForbiddenError('The primary Super Admin account is permanently protected and cannot be deleted.', 'OWNER_PROTECTED');
     }
     const del = await pool.query(`DELETE FROM user_accounts WHERE id = $1 RETURNING id, email`, [userId]);
     if (!del.rowCount || del.rowCount === 0) {

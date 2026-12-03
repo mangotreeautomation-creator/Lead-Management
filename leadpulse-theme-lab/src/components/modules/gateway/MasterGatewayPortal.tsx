@@ -35,11 +35,18 @@ export const MasterGatewayPortal: React.FC = () => {
     selectedCompany,
     enterCompanyWorkflow,
     enterCategoryWorkflow,
+    authUser,
+    isSessionRestoring,
+    isSuperAdmin,
+    canAccessCompany,
+    canAccessCategory,
+    applyAuthSession,
+    logout,
   } = useApp();
 
-  // Page 1 Login State
-  const [email, setEmail] = useState('admin@leadpulse.io');
-  const [password, setPassword] = useState('Admin@2026!');
+  // Page 1 Login State (Strictly empty until authenticated)
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLifting, setIsLifting] = useState(false);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
@@ -63,7 +70,11 @@ export const MasterGatewayPortal: React.FC = () => {
   });
 
   useEffect(() => {
-    if (appStage === 'COMPANY_SELECT' || appStage === 'CATEGORY_SELECT') {
+    if (
+      authUser &&
+      (appStage === 'COMPANY_SELECT' || appStage === 'CATEGORY_SELECT') &&
+      canAccessCategory('GLOBALINCH', 'VASTU_REPORT')
+    ) {
       themeLabApi
         .getGatewayPreviewStats()
         .then((res) => {
@@ -81,8 +92,10 @@ export const MasterGatewayPortal: React.FC = () => {
         .catch(() => {
           setGlobalInchStats({ journeys: 0, captured: 0, revenue: 0, spend: 0, roas: 0 });
         });
+    } else {
+      setGlobalInchStats({ journeys: 0, captured: 0, revenue: 0, spend: 0, roas: 0 });
     }
-  }, [appStage]);
+  }, [appStage, authUser]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,18 +106,35 @@ export const MasterGatewayPortal: React.FC = () => {
     setLoginError('');
     setIsAuthenticating(true);
     try {
-      await themeLabApi.login({ email: email.trim(), password: password.trim() }).catch(() => null);
+      const res = await themeLabApi.login({ email: email.trim(), password: password });
+      if (!res?.token || !res?.user) {
+        setLoginError('Invalid email or password.');
+        setIsAuthenticating(false);
+        return;
+      }
+      applyAuthSession(res.user);
       setIsLifting(true);
       setTimeout(() => {
         setAppStage('COMPANY_SELECT');
         setIsLifting(false);
         setIsAuthenticating(false);
-      }, 650);
-    } catch {
-      setLoginError('Unable to sign in right now. Please try again.');
+      }, 450);
+    } catch (err: any) {
+      setLoginError(err?.message || 'Invalid email or password. Access denied.');
       setIsAuthenticating(false);
     }
   };
+
+  if (isSessionRestoring) {
+    return (
+      <div className="min-h-screen w-full flex items-center justify-center bg-[#f4f6fb] text-[#0f172a]">
+        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-6 py-4 shadow-sm">
+          <Activity className="w-5 h-5 text-[#6d28d9] animate-pulse" />
+          <span className="text-sm font-semibold text-[#1e1b4b]">Verifying LeadPulse session...</span>
+        </div>
+      </div>
+    );
+  }
 
   // =========================================================================
   // PAGE 1: LOGIN SCREEN (Zero-Leak Public Showcase + Full-Height Sign-In Studio)
@@ -275,7 +305,7 @@ export const MasterGatewayPortal: React.FC = () => {
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         className="w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-11 pr-4 py-3.5 text-[14px] font-semibold text-[#0f172a] placeholder-slate-400 focus:border-[#6d28d9] focus:bg-white focus:outline-none focus:ring-4 focus:ring-violet-500/10 transition-all"
-                        placeholder="admin@leadpulse.io"
+                        placeholder="you@company.com"
                         required
                       />
                     </div>
@@ -310,24 +340,13 @@ export const MasterGatewayPortal: React.FC = () => {
                   </div>
 
                   <div className="flex items-center justify-between pt-1 text-[13px]">
-                    <label className="flex items-center gap-2.5 cursor-pointer text-[#475569] font-medium select-none">
-                      <input
-                        type="checkbox"
-                        defaultChecked
-                        className="h-4 w-4 rounded border-slate-300 text-[#6d28d9] focus:ring-[#6d28d9]"
-                      />
-                      Remember session
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmail('admin@leadpulse.io');
-                        setPassword('Admin@2026!');
-                      }}
-                      className="font-bold text-[#6d28d9] hover:text-[#5b21b6] hover:underline cursor-pointer"
-                    >
-                      Autofill Super Admin
-                    </button>
+                    <span className="flex items-center gap-2 text-[#475569] font-medium select-none">
+                      <ShieldCheck className="h-4 w-4 text-[#6d28d9]" />
+                      Persistent RBAC session enabled
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#64748b]">
+                      Strict Scope Isolation
+                    </span>
                   </div>
 
                   <button
@@ -393,7 +412,11 @@ export const MasterGatewayPortal: React.FC = () => {
         code: 'VASTU_SHIKHAR',
         name: 'Vastu Shikhar',
         tagline: 'Vedic Astrology, Vastu Architecture & Private Bespoke Consultations',
-        categoriesContained: ['Astrology (0)', 'Vastu (0)', 'Consultancy (0)'],
+        categoriesContained: [
+          canAccessCategory('VASTU_SHIKHAR', 'ASTROLOGY') ? 'Astrology (0)' : '',
+          canAccessCategory('VASTU_SHIKHAR', 'VASTU') ? 'Vastu (0)' : '',
+          canAccessCategory('VASTU_SHIKHAR', 'CONSULTANCY') ? 'Consultancy (0)' : '',
+        ].filter(Boolean),
         icon: Building2,
         hasLiveTelemetry: false,
         leadsCount: 0,
@@ -405,12 +428,20 @@ export const MasterGatewayPortal: React.FC = () => {
         code: 'GLOBALINCH',
         name: 'GlobalInch',
         tagline: 'Automated 16-Zone Floorplan Reports, AI Voice Recovery & Direct Checkout Funnels',
-        categoriesContained: ['Vastu Wheel Report (Live Telemetry)', 'Palmistry (0 Records)'],
+        categoriesContained: [
+          canAccessCategory('GLOBALINCH', 'VASTU_REPORT')
+            ? `Vastu Wheel Report (${globalInchStats.journeys > 0 ? 'Live Telemetry' : '0'})`
+            : '',
+          canAccessCategory('GLOBALINCH', 'PALMISTRY') ? 'Palmistry (0 Records)' : '',
+        ].filter(Boolean),
         icon: Globe,
-        hasLiveTelemetry: true,
-        leadsCount: globalInchStats.journeys,
-        revAmount: globalInchStats.revenue,
-        statusLabel: 'PRODUCTION LIVE',
+        hasLiveTelemetry: canAccessCategory('GLOBALINCH', 'VASTU_REPORT') && globalInchStats.journeys > 0,
+        leadsCount: canAccessCategory('GLOBALINCH', 'VASTU_REPORT') ? globalInchStats.journeys : 0,
+        revAmount: canAccessCategory('GLOBALINCH', 'VASTU_REPORT') ? globalInchStats.revenue : 0,
+        statusLabel:
+          canAccessCategory('GLOBALINCH', 'VASTU_REPORT') && globalInchStats.journeys > 0
+            ? 'PRODUCTION LIVE'
+            : 'AUTHORIZED WORKSPACE',
         accentTop: 'border-t-emerald-500',
       },
       {
@@ -432,13 +463,18 @@ export const MasterGatewayPortal: React.FC = () => {
         categoriesContained: ['All Connected Categories', 'Cross-Company Telemetry'],
         icon: Layers,
         isMasterHub: true,
-        hasLiveTelemetry: true,
+        hasLiveTelemetry: globalInchStats.journeys > 0,
         leadsCount: globalInchStats.journeys,
         revAmount: globalInchStats.revenue,
         statusLabel: 'MASTER HUB',
         accentTop: 'border-t-[#6d28d9]',
       },
     ];
+
+    const visibleCompanies = companies.filter((c) => canAccessCompany(c.code));
+    const resolvedExpandedCompany = visibleCompanies.some((c) => c.code === activeCompanyHover)
+      ? activeCompanyHover
+      : visibleCompanies[0]?.code;
 
     return (
       <div className="relative min-h-screen w-full flex flex-col justify-between bg-[#f4f6fb] text-[#0f172a] overflow-x-hidden">
@@ -453,7 +489,7 @@ export const MasterGatewayPortal: React.FC = () => {
                 LeadPulse Workspace Gateway
               </span>
               <span className="text-[10.5px] font-medium text-violet-300 block mt-0.5">
-                Multi-Company Revenue Intelligence Portal
+                {authUser?.fullName || 'Workspace Member'} · {isSuperAdmin ? 'Owner Full Access' : 'Scoped Access'}
               </span>
             </div>
           </div>
@@ -461,7 +497,7 @@ export const MasterGatewayPortal: React.FC = () => {
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => setAppStage('LOGIN')}
+              onClick={() => void logout()}
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/[0.08] hover:bg-white/[0.16] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -483,7 +519,9 @@ export const MasterGatewayPortal: React.FC = () => {
                 Select Operating Company
               </h1>
               <p className="mt-1.5 text-sm text-[#475569] max-w-2xl">
-                Hover over any company card to inspect its live telemetry and category tracks, then click to enter.
+                {visibleCompanies.length === 1
+                  ? 'Your account has scoped access to this operating company. Click to select its authorized category.'
+                  : 'Hover over any company card to inspect its live telemetry and category tracks, then click to enter.'}
               </p>
             </div>
 
@@ -491,10 +529,10 @@ export const MasterGatewayPortal: React.FC = () => {
             <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs shrink-0">
               <div className="pr-3 border-r border-slate-100">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">
-                  Active Companies
+                  Authorized Companies
                 </div>
                 <div className="text-sm font-bold text-[#0f172a] tabular-nums mt-0.5">
-                  3 Workspaces · {globalInchStats.journeys > 0 ? '1 Live' : '0 Live'}
+                  {visibleCompanies.filter((c) => !c.isMasterHub).length} Workspace{visibleCompanies.filter((c) => !c.isMasterHub).length === 1 ? '' : 's'}
                 </div>
               </div>
               <div className="pr-3 border-r border-slate-100">
@@ -516,11 +554,20 @@ export const MasterGatewayPortal: React.FC = () => {
             </div>
           </div>
 
-          {/* Edge-to-Edge 4 Company Cards — 60fps Fixed-Inner-Width Expanding Accordion */}
+          {visibleCompanies.length === 0 ? (
+            <div className="rounded-2xl border border-rose-200 bg-white p-10 text-center shadow-sm">
+              <ShieldCheck className="w-10 h-10 text-rose-500 mx-auto mb-3" />
+              <h2 className="text-lg font-bold text-[#0f172a]">No Company Workspaces Assigned</h2>
+              <p className="text-xs text-[#64748b] mt-1 max-w-md mx-auto">
+                Your administrator has not assigned any company or category access to {authUser?.email} yet.
+              </p>
+            </div>
+          ) : (
+          /* Edge-to-Edge Authorized Company Cards */
           <div className="flex flex-col lg:flex-row items-stretch gap-4 w-full lg:h-[465px]">
-            {companies.map((comp) => {
+            {visibleCompanies.map((comp) => {
               const Icon = comp.icon;
-              const isExpanded = activeCompanyHover === comp.code;
+              const isExpanded = resolvedExpandedCompany === comp.code;
               const isDarkMaster = Boolean(comp.isMasterHub);
 
               return (
@@ -857,6 +904,7 @@ export const MasterGatewayPortal: React.FC = () => {
               );
             })}
           </div>
+          )}
         </main>
 
         {/* Bottom Workspace Telemetry Footer */}
@@ -1006,14 +1054,15 @@ export const MasterGatewayPortal: React.FC = () => {
       ];
     }
 
-    const resolvedExpandedCategory = categoryList.some((c) => c.id === activeCategoryHover)
+    const visibleCategoryList = categoryList.filter((c) => canAccessCategory(selectedCompany, c.id));
+    const resolvedExpandedCategory = visibleCategoryList.some((c) => c.id === activeCategoryHover)
       ? activeCategoryHover
-      : categoryList.find((c) => c.hasLiveData && c.id !== 'ALL')?.id || categoryList[0]?.id;
+      : visibleCategoryList.find((c) => c.hasLiveData && c.id !== 'ALL')?.id || visibleCategoryList[0]?.id;
 
-    const totalCatLeads = categoryList
+    const totalCatLeads = visibleCategoryList
       .filter((c) => c.id !== 'ALL')
       .reduce((acc, c) => acc + c.leadsCount, 0);
-    const totalCatRev = categoryList
+    const totalCatRev = visibleCategoryList
       .filter((c) => c.id !== 'ALL')
       .reduce((acc, c) => acc + c.revAmount, 0);
 
@@ -1053,7 +1102,7 @@ export const MasterGatewayPortal: React.FC = () => {
             </span>
             <button
               type="button"
-              onClick={() => setAppStage('LOGIN')}
+              onClick={() => void logout()}
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/[0.08] hover:bg-white/[0.16] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -1114,15 +1163,15 @@ export const MasterGatewayPortal: React.FC = () => {
                   Category Tracks
                 </div>
                 <div className="text-sm font-bold text-[#6d28d9] tabular-nums mt-0.5">
-                  {categoryList.length} Views · {totalCatLeads} Leads
+                  {visibleCategoryList.length} View{visibleCategoryList.length === 1 ? '' : 's'} · {totalCatLeads} Leads
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Edge-to-Edge Category Cards — 60fps Fixed-Inner-Width Expanding Accordion */}
+          {/* Edge-to-Edge Authorized Category Cards */}
           <div className="flex flex-col lg:flex-row items-stretch gap-4 w-full lg:h-[465px]">
-            {categoryList.map((cat) => {
+            {visibleCategoryList.map((cat) => {
               const Icon = cat.icon;
               const isExpanded = resolvedExpandedCategory === cat.id;
               const isDarkCombined = cat.id === 'ALL';
