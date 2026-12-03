@@ -6,8 +6,13 @@ import { env } from '../config/env';
 const { Pool } = pg;
 
 // Automatically enable TLS for cloud Postgres / Supabase pooler connections
-const dbUrl = (env.DATABASE_URL || '').trim();
+const rawDbUrl = (env.DATABASE_URL || '').trim();
 const isServerless = Boolean(process.env.VERCEL);
+// Vercel serverless functions must use Supabase Transaction Pooler (:6543) to avoid Session Pooler EMAXCONNSESSION limits
+const dbUrl =
+  isServerless && rawDbUrl.includes('pooler.supabase.com:5432/')
+    ? rawDbUrl.replace('pooler.supabase.com:5432/', 'pooler.supabase.com:6543/')
+    : rawDbUrl;
 const isCloudPostgres =
   Boolean(dbUrl) &&
   !dbUrl.includes('localhost') &&
@@ -17,8 +22,8 @@ const isCloudPostgres =
 export const pool = new Pool({
   connectionString: dbUrl || undefined,
   min: isServerless ? 0 : env.DB_POOL_MIN,
-  max: isServerless ? Math.min(env.DB_POOL_MAX, 5) : env.DB_POOL_MAX,
-  idleTimeoutMillis: isServerless ? 10000 : 30000,
+  max: isServerless ? 3 : env.DB_POOL_MAX,
+  idleTimeoutMillis: isServerless ? 5000 : 30000,
   connectionTimeoutMillis: 8000,
   keepAlive: true,
   keepAliveInitialDelayMillis: 10000,

@@ -1,17 +1,11 @@
 const { buildApp } = require('../dist/app');
-const { journeysService } = require('../dist/modules/journeys/journeys.service');
 
 let appPromise = null;
 
 function getApp() {
   if (!appPromise) {
     const app = buildApp();
-    appPromise = app.ready().then(() => {
-      if (process.env.DATABASE_URL) {
-        void journeysService.prewarm().catch(() => {});
-      }
-      return app;
-    });
+    appPromise = app.ready().then(() => app);
   }
   return appPromise;
 }

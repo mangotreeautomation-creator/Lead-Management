@@ -34,9 +34,6 @@ async function getServerlessApp(): Promise<ReturnType<typeof buildApp>> {
     const app = buildApp();
     serverlessAppPromise = (async () => {
       await app.ready();
-      if (process.env.DATABASE_URL) {
-        void journeysService.prewarm().catch(() => {});
-      }
       return app;
     })();
   }
@@ -58,7 +55,7 @@ async function bootstrap() {
     });
 
     // Restore linked Baileys QR WhatsApp session (if previously connected), start scheduler & pre-warm hot caches in parallel
-    baileysService.autoRestoreOnBoot().catch(() => {});
+    baileysService.autoRestoreOnBoot().catch(() => { });
     backgroundScheduler.start();
     void Promise.allSettled([
       journeysService.prewarm(),
