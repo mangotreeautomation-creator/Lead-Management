@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'http';
 import { buildApp } from './app';
 import { env } from './config/env';
 import { backgroundScheduler } from './jobs/scheduler';
@@ -25,6 +26,27 @@ process.on('uncaughtException', (err) => {
 process.on('unhandledRejection', (reason) => {
   console.error('[Process Unhandled Rejection]:', reason);
 });
+
+// Vercel Serverless Fastify Handler (exported default so Vercel Fastify builder handles `/` & all routes safely)
+let serverlessAppPromise: Promise<ReturnType<typeof buildApp>> | null = null;
+async function getServerlessApp(): Promise<ReturnType<typeof buildApp>> {
+  if (!serverlessAppPromise) {
+    const app = buildApp();
+    serverlessAppPromise = (async () => {
+      await app.ready();
+      if (process.env.DATABASE_URL) {
+        void journeysService.prewarm().catch(() => {});
+      }
+      return app;
+    })();
+  }
+  return serverlessAppPromise;
+}
+
+export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  const app = await getServerlessApp();
+  app.server.emit('request', req, res);
+}
 
 async function bootstrap() {
   const app = buildApp();
@@ -69,5 +91,7 @@ async function bootstrap() {
   }
 }
 
-bootstrap();
+if (!process.env.VERCEL && require.main === module) {
+  bootstrap();
+}
 
