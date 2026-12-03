@@ -173,3 +173,7 @@ export function buildApp(): FastifyInstance {
 
   return app;
 }
+
+// Default Fastify instance export for Vercel Zero-Config Fastify root (/) entrypoint
+const vercelApp = process.env.VERCEL ? buildApp() : undefined;
+export default vercelApp;
