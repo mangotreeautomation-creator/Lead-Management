@@ -29,7 +29,7 @@ export function buildApp(): FastifyInstance {
     logger: {
       level: env.LOG_LEVEL,
       transport:
-        env.NODE_ENV === 'development'
+        env.NODE_ENV === 'development' && !process.env.VERCEL
           ? {
               target: 'pino-pretty',
               options: {
@@ -120,7 +120,18 @@ export function buildApp(): FastifyInstance {
   // 3. RFC 7807 Centralized Error Handler
   app.setErrorHandler(handleFastifyError);
 
-  // 4. System Health Endpoints
+  // 4. Root & System Health Endpoints
+  const getRootHandler = async () => ({
+    service: 'LeadPulse Enterprise Backend',
+    status: 'ONLINE',
+    version: '1.0.0',
+    health: '/health',
+    apiPrefix: '/api/v1',
+  });
+
+  app.get('/', getRootHandler);
+  app.get('/api', getRootHandler);
+
   const getHealthHandler = async () => {
     const dbHealth = await checkDatabaseHealth();
     return {

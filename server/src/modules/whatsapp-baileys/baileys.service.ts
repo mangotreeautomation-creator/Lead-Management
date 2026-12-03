@@ -57,7 +57,9 @@ export class BaileysService {
   }
 
   private getAuthDir(tenantId: string): string {
-    const base = path.resolve(process.cwd(), env.BAILEYS_AUTH_DIR || './data/baileys_auth');
+    const base = process.env.VERCEL
+      ? path.resolve('/tmp', 'baileys_auth')
+      : path.resolve(process.cwd(), env.BAILEYS_AUTH_DIR || './data/baileys_auth');
     const dir = path.join(base, tenantId);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });

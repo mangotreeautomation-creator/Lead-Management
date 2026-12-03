@@ -47,7 +47,7 @@ export const MasterGatewayPortal: React.FC = () => {
   const [activeCompanyHover, setActiveCompanyHover] = useState<CompanyCode>('GLOBALINCH');
   const [activeCategoryHover, setActiveCategoryHover] = useState<string>('VASTU_REPORT');
 
-  // Live PostgreSQL GlobalInch Stats for Gateway Cards
+  // Live PostgreSQL GlobalInch Stats for Gateway Cards (strictly hydrated from backend DB)
   const [globalInchStats, setGlobalInchStats] = useState<{
     journeys: number;
     captured: number;
@@ -55,11 +55,11 @@ export const MasterGatewayPortal: React.FC = () => {
     spend: number;
     roas: number;
   }>({
-    journeys: 268,
-    captured: 229,
-    revenue: 402740,
-    spend: 261272,
-    roas: 1.54,
+    journeys: 0,
+    captured: 0,
+    revenue: 0,
+    spend: 0,
+    roas: 0,
   });
 
   useEffect(() => {
@@ -68,7 +68,7 @@ export const MasterGatewayPortal: React.FC = () => {
         .getGatewayPreviewStats()
         .then((res) => {
           const k = res?.kpis;
-          if (k && Number(k.totalJourneys || 0) > 0) {
+          if (k) {
             setGlobalInchStats({
               journeys: Number(k.totalJourneys || 0),
               captured: Number(k.capturedJourneys || 0),
@@ -78,7 +78,9 @@ export const MasterGatewayPortal: React.FC = () => {
             });
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          setGlobalInchStats({ journeys: 0, captured: 0, revenue: 0, spend: 0, roas: 0 });
+        });
     }
   }, [appStage]);
 
@@ -457,10 +459,6 @@ export const MasterGatewayPortal: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-300">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              PostgreSQL Connected
-            </span>
             <button
               type="button"
               onClick={() => setAppStage('LOGIN')}
@@ -496,7 +494,7 @@ export const MasterGatewayPortal: React.FC = () => {
                   Active Companies
                 </div>
                 <div className="text-sm font-bold text-[#0f172a] tabular-nums mt-0.5">
-                  3 Workspaces · 1 Live
+                  3 Workspaces · {globalInchStats.journeys > 0 ? '1 Live' : '0 Live'}
                 </div>
               </div>
               <div className="pr-3 border-r border-slate-100">
@@ -952,7 +950,7 @@ export const MasterGatewayPortal: React.FC = () => {
             'Complete live production parameters & telemetry: 19 Meta campaigns, 25 video ads, /fb4 & /sales funnels, and reconciled Razorpay gateway orders.',
           icon: Compass,
           subTracks: ['/fb4 & /sales Funnels', 'Hindi & English Reports', 'AI Recovery Queue'],
-          hasLiveData: true,
+          hasLiveData: globalInchStats.journeys > 0,
           leadsCount: globalInchStats.journeys,
           revAmount: globalInchStats.revenue,
         },
@@ -974,7 +972,7 @@ export const MasterGatewayPortal: React.FC = () => {
           description: 'Combined reporting across GlobalInch verticals synced in PostgreSQL.',
           icon: Layers,
           subTracks: ['Vastu Wheel Report (Live)', 'Palmistry (0 Records)'],
-          hasLiveData: true,
+          hasLiveData: globalInchStats.journeys > 0,
           leadsCount: globalInchStats.journeys,
           revAmount: globalInchStats.revenue,
         },
