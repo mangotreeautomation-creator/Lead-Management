@@ -3,7 +3,19 @@
  * Connects frontend Next.js to Fastify Backend (http://localhost:4000/api/v1)
  */
 
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+function resolveApiBaseUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host !== 'localhost' && host !== '127.0.0.1') {
+      return 'https://lead-management-4d3h.vercel.app/api/v1';
+    }
+  }
+  return 'http://localhost:4000/api/v1';
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 const SWR_STORAGE_PREFIX = 'lp_swr:';
 const SWR_FRESH_TTL_MS = 30_000;
@@ -93,6 +105,13 @@ export class ApiClient {
     }
   }
 
+  private getEffectiveBaseUrl(): string {
+    if (this.baseUrl && !this.baseUrl.includes('localhost:4000')) {
+      return this.baseUrl;
+    }
+    return resolveApiBaseUrl();
+  }
+
   async autoLogin(): Promise<string | null> {
     if (this.loginPromise) {
       return this.loginPromise;
@@ -100,7 +119,7 @@ export class ApiClient {
 
     this.loginPromise = (async () => {
       try {
-        const res = await fetch(`${this.baseUrl}/auth/login`, {
+        const res = await fetch(`${this.getEffectiveBaseUrl()}/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
@@ -256,7 +275,7 @@ export class ApiClient {
       await this.autoLogin();
     }
 
-    const url = `${this.baseUrl}${endpoint}`;
+    const url = `${this.getEffectiveBaseUrl()}${endpoint}`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
@@ -348,7 +367,7 @@ export class ApiClient {
 
   // Health check
   async checkHealth(): Promise<{ status: string; uptimeSeconds: number; database: { ok: boolean } }> {
-    const rootUrl = this.baseUrl.replace(/\/api\/v1\/?$/, '');
+    const rootUrl = this.getEffectiveBaseUrl().replace(/\/api\/v1\/?$/, '');
     const res = await fetch(`${rootUrl}/health`);
     return res.json();
   }
