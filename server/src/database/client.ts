@@ -22,7 +22,7 @@ const isCloudPostgres =
 export const pool = new Pool({
   connectionString: dbUrl || undefined,
   min: isServerless ? 0 : env.DB_POOL_MIN,
-  max: isServerless ? 3 : env.DB_POOL_MAX,
+  max: isServerless ? 12 : env.DB_POOL_MAX,
   idleTimeoutMillis: isServerless ? 5000 : 30000,
   connectionTimeoutMillis: 8000,
   keepAlive: true,

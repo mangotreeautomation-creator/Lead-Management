@@ -256,9 +256,6 @@ export class ApiClient {
           this.getTeamUsers(),
           this.getAuditLogs(),
           this.getIntegrationsStatus(),
-          this.getMetaCampaignPerformance(),
-          this.getVideoCreatives(),
-          this.getRefunds(),
         ]);
       }, 250);
     };

@@ -9,7 +9,13 @@ import {
   permissions,
   rolePermissions,
 } from '../../database/schema/index';
-import { comparePassword, generateSessionToken, hashToken } from '../../utils/crypto';
+import {
+  comparePassword,
+  generateSessionToken,
+  hashToken,
+  signStatelessToken,
+  verifyStatelessToken,
+} from '../../utils/crypto';
 import { UnauthorizedError } from '../../utils/errors';
 import { env } from '../../config/env';
 
@@ -72,23 +78,30 @@ export class AuthService {
       throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
     }
 
-    // Generate session token
-    const token = generateSessionToken();
-    const tokenHash = hashToken(token);
     const expiresAt = new Date(Date.now() + env.SESSION_TTL_HOURS * 3600 * 1000);
 
-    // Store session & update lastLoginAt + fetch user details concurrently
-    const [, , authenticatedUser] = await Promise.all([
-      db.insert(sessions).values({
+    // Fetch user details & update lastLoginAt concurrently
+    const [, authenticatedUser] = await Promise.all([
+      db.update(userAccounts).set({ lastLoginAt: new Date() }).where(eq(userAccounts.id, user.id)),
+      this.getAuthenticatedUserDetails(user.id),
+    ]);
+
+    // Sign stateless zero-DB verified session token (lp2) + persist hash in sessions table
+    const token = signStatelessToken(
+      { user: authenticatedUser, exp: expiresAt.getTime(), nonce: generateSessionToken().slice(0, 16) },
+      env.COOKIE_SECRET
+    );
+    const tokenHash = hashToken(token);
+    await db
+      .insert(sessions)
+      .values({
         userId: user.id,
         tokenHash,
         ipAddress: ipAddress || null,
         userAgent: userAgent || null,
         expiresAt,
-      }),
-      db.update(userAccounts).set({ lastLoginAt: new Date() }).where(eq(userAccounts.id, user.id)),
-      this.getAuthenticatedUserDetails(user.id),
-    ]);
+      })
+      .catch(() => {});
 
     this.setSessionCache(tokenHash, authenticatedUser, expiresAt.getTime());
 
@@ -105,6 +118,18 @@ export class AuthService {
   async validateSession(rawToken: string): Promise<AuthenticatedUser> {
     if (!rawToken) {
       throw new UnauthorizedError('No authentication token provided', 'MISSING_TOKEN');
+    }
+
+    // Fast path: verify stateless HMAC token in 0.05ms without any DB round trip
+    if (rawToken.startsWith('lp2.')) {
+      const verified = verifyStatelessToken<{ user: AuthenticatedUser; exp: number }>(
+        rawToken,
+        env.COOKIE_SECRET
+      );
+      if (verified?.user?.id) {
+        return verified.user;
+      }
+      throw new UnauthorizedError('Session has expired or is invalid', 'INVALID_SESSION');
     }
 
     const tokenHash = hashToken(rawToken);

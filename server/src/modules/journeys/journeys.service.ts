@@ -269,10 +269,10 @@ export class JourneysService {
           upgCaptured.length > 0
             ? 'CAPTURED'
             : bumpCaptured
-            ? 'BUMP_CAPTURED'
-            : upgFailed.length > 0
-            ? 'FAILED'
-            : 'NOT_TAKEN';
+              ? 'BUMP_CAPTURED'
+              : upgFailed.length > 0
+                ? 'FAILED'
+                : 'NOT_TAKEN';
 
         let productPlan = 'Vastu Report (₹1,499)';
         if (isInternalTest) productPlan = 'Internal Test (₹1)';
@@ -630,6 +630,51 @@ export class JourneysService {
     );
   }
 
+  private async getStaticFilterOptions() {
+    return swrCache.getOrRevalidate(
+      'journeys:staticFilterOpts',
+      async () => {
+        const [optsRes, campaignsRes, adsetsRes, adsRes] = await Promise.all([
+          pool.query(`
+            SELECT
+              array_remove(array_agg(DISTINCT landing_funnel), NULL) AS funnels,
+              array_remove(array_agg(DISTINCT report_language), NULL) AS languages,
+              array_remove(array_agg(DISTINCT placement), NULL) AS placements,
+              array_remove(array_agg(DISTINCT payment_method), NULL) AS methods,
+              array_remove(array_agg(DISTINCT property_type), NULL) AS property_types,
+              array_remove(array_agg(DISTINCT attribution_status), NULL) AS attribution_statuses,
+              array_remove(array_agg(DISTINCT ai_call_status), NULL) AS ai_call_statuses,
+              array_remove(array_agg(DISTINCT ai_call_outcome), NULL) AS ai_call_outcomes
+            FROM customer_journeys
+          `),
+          pool.query(`
+            SELECT DISTINCT campaign_id, campaign_name, coalesce(sum(spend), 0)::numeric(12,2) AS spend, coalesce(sum(impressions), 0)::bigint AS impressions, coalesce(sum(clicks), 0)::bigint AS clicks
+            FROM meta_november_raw_insights
+            GROUP BY campaign_id, campaign_name
+            ORDER BY spend DESC
+          `),
+          pool.query(`
+            SELECT DISTINCT adset_id, adset_name, campaign_id
+            FROM meta_november_raw_insights
+            ORDER BY adset_name ASC
+          `),
+          pool.query(`
+            SELECT DISTINCT ad_id, ad_name, creative_name, adset_id, campaign_id
+            FROM meta_november_raw_insights
+            ORDER BY ad_name ASC
+          `),
+        ]);
+        return {
+          ...(optsRes.rows[0] || {}),
+          campaigns: campaignsRes.rows,
+          adsets: adsetsRes.rows,
+          ads: adsRes.rows,
+        };
+      },
+      { freshMs: 300_000, staleMs: 1_800_000 }
+    );
+  }
+
   private async computeListJourneys(filters: JourneyFilterParams) {
 
     const page = Math.max(1, filters.page || 1);
@@ -656,16 +701,13 @@ export class JourneysService {
     const dailyWhereSql = dailyWhereParts.length > 0 ? `WHERE ${dailyWhereParts.join(' AND ')}` : '';
     const metaWhereSql = metaWhereParts.length > 0 ? `WHERE ${metaWhereParts.join(' AND ')}` : '';
 
-    // Execute all 8 independent PostgreSQL queries in parallel to slash remote Supabase/cloud latency
+    // Execute filtered queries + cached static filter options concurrently to slash latency
     const [
       rowsRes,
       aggRes,
       dailyRes,
-      optsRes,
-      campaignsRes,
-      adsetsRes,
-      adsRes,
       totalMetaSpendRes,
+      staticFilterOptions,
     ] = await Promise.all([
       pool.query(
         `SELECT * FROM customer_journeys ${whereSql} ORDER BY last_attempt_at DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
@@ -727,38 +769,11 @@ export class JourneysService {
       `,
         dateParams
       ),
-      pool.query(`
-        SELECT
-          array_remove(array_agg(DISTINCT landing_funnel), NULL) AS funnels,
-          array_remove(array_agg(DISTINCT report_language), NULL) AS languages,
-          array_remove(array_agg(DISTINCT placement), NULL) AS placements,
-          array_remove(array_agg(DISTINCT payment_method), NULL) AS methods,
-          array_remove(array_agg(DISTINCT property_type), NULL) AS property_types,
-          array_remove(array_agg(DISTINCT attribution_status), NULL) AS attribution_statuses,
-          array_remove(array_agg(DISTINCT ai_call_status), NULL) AS ai_call_statuses,
-          array_remove(array_agg(DISTINCT ai_call_outcome), NULL) AS ai_call_outcomes
-        FROM customer_journeys
-      `),
-      pool.query(`
-        SELECT DISTINCT campaign_id, campaign_name, coalesce(sum(spend), 0)::numeric(12,2) AS spend, coalesce(sum(impressions), 0)::bigint AS impressions, coalesce(sum(clicks), 0)::bigint AS clicks
-        FROM meta_november_raw_insights
-        GROUP BY campaign_id, campaign_name
-        ORDER BY spend DESC
-      `),
-      pool.query(`
-        SELECT DISTINCT adset_id, adset_name, campaign_id
-        FROM meta_november_raw_insights
-        ORDER BY adset_name ASC
-      `),
-      pool.query(`
-        SELECT DISTINCT ad_id, ad_name, creative_name, adset_id, campaign_id
-        FROM meta_november_raw_insights
-        ORDER BY ad_name ASC
-      `),
       pool.query(
         `SELECT coalesce(sum(spend), 0)::numeric(12,2) AS spend FROM meta_november_raw_insights ${metaWhereSql}`,
         dateParams
       ),
+      this.getStaticFilterOptions(),
     ]);
 
     const agg = aggRes.rows[0];
@@ -782,12 +797,7 @@ export class JourneysService {
         totalMetaSpendInr: Number(totalMetaSpendRes.rows[0]?.spend || 0),
       },
       dailyTrend: dailyRes.rows,
-      filterOptions: {
-        ...(optsRes.rows[0] || {}),
-        campaigns: campaignsRes.rows,
-        adsets: adsetsRes.rows,
-        ads: adsRes.rows,
-      },
+      filterOptions: staticFilterOptions,
       pagination: {
         page,
         limit,

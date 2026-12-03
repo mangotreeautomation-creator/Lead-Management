@@ -835,11 +835,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshBackendStatus = async () => {
     try {
       const health = await apiClient.checkHealth();
-      const isOk = health.database?.ok === true;
-      setIsBackendConnected(isOk);
-      if (isOk) {
-        await syncLiveDataFromBackend();
-      }
+      setIsBackendConnected(health.database?.ok === true);
     } catch {
       setIsBackendConnected(false);
     }
@@ -847,23 +843,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     refreshBackendStatus();
-    const interval = setInterval(refreshBackendStatus, 15000);
+    const interval = setInterval(refreshBackendStatus, 120000);
     return () => clearInterval(interval);
   }, []);
-
-  useEffect(() => {
-    if (isBackendConnected) {
-      syncLiveDataFromBackend();
-    }
-  }, [
-    dateRange,
-    customDateRange,
-    selectedCompany,
-    selectedVertical,
-    dynamicFilter.landingPageSlug,
-    dynamicFilter.reportLanguage,
-    dynamicFilter.metaCampaign,
-  ]);
 
   return (
     <AppContext.Provider
