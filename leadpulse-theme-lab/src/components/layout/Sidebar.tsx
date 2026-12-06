@@ -1,9 +1,9 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  Home,
-  BarChart2,
+  LayoutGrid,
+  BarChart3,
   Users,
   UserCheck,
   Building2,
@@ -20,7 +20,11 @@ import {
   Lock,
   ScrollText,
   Settings,
-  Activity,
+  ChevronRight,
+  ChevronDown,
+  Rocket,
+  Megaphone,
+  ArrowRightLeft,
 } from 'lucide-react';
 import { NavigationModule } from '../../lib/types';
 import { useApp } from '../../context/AppContext';
@@ -38,32 +42,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
   collapsed = false,
 }) => {
   const { selectedCompany, selectedVertical, selectedCategories, setAppStage, isAdminOrOwner } = useApp();
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+
   apiClient.setWorkspaceScope(selectedCompany, selectedVertical, selectedCategories);
   const hasLive = apiClient.isWorkspaceActiveWithData();
+
   const compName =
     selectedCompany === 'ALL'
       ? 'All Companies'
       : selectedCompany === 'VASTU_SHIKHAR'
-      ? 'Vastu Shikhar'
-      : selectedCompany === 'MANGO_TREE'
-      ? 'Mango Tree Tech'
-      : 'GlobalInch';
+        ? 'Vastu Shikhar'
+        : selectedCompany === 'MANGO_TREE'
+          ? 'Mango Tree Tech'
+          : 'GlobalInch';
   const catName =
     selectedVertical === 'VASTU_REPORT'
       ? 'Vastu Wheel Report'
       : selectedVertical === 'ALL'
-      ? 'All Categories'
-      : selectedVertical;
-  const navSections = [
+        ? 'All Categories'
+        : selectedVertical;
+
+  const compInitial = compName.charAt(0).toUpperCase();
+
+  const primaryItems = [
+    { id: 'dashboard' as NavigationModule, label: 'Dashboard', icon: LayoutGrid },
+    { id: 'analytics' as NavigationModule, label: 'Analytics', icon: BarChart3 },
+  ];
+
+  const navGroups = [
     {
-      group: 'Overview',
-      items: [
-        { id: 'dashboard' as NavigationModule, label: 'Dashboard', icon: Home },
-        { id: 'analytics' as NavigationModule, label: 'Analytics', icon: BarChart2 },
-      ],
-    },
-    {
-      group: 'Lead & Customers',
+      id: 'crm',
+      group: 'Leads & CRM',
+      groupIcon: Rocket,
       items: [
         { id: 'leads' as NavigationModule, label: 'Lead Management', icon: Users },
         { id: 'customers' as NavigationModule, label: 'Customer 360 CRM', icon: UserCheck },
@@ -73,7 +83,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ],
     },
     {
-      group: 'Business & Growth',
+      id: 'growth',
+      group: 'Revenue & Channels',
+      groupIcon: Megaphone,
       items: [
         { id: 'razorpay' as NavigationModule, label: 'Razorpay Gateway', icon: CreditCard },
         { id: 'meta-ads' as NavigationModule, label: 'Meta Video Ads', icon: Video },
@@ -84,112 +96,224 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ],
     },
     {
+      id: 'system',
       group: 'System & Access',
+      groupIcon: ShieldCheck,
       items: [
         { id: 'health' as NavigationModule, label: 'Integration Health', icon: ShieldCheck },
         { id: 'webhooks' as NavigationModule, label: 'Webhooks & APIs', icon: Webhook },
-        ...(isAdminOrOwner ? [
-          { id: 'rbac' as NavigationModule, label: 'Team & Access', icon: Lock },
-          { id: 'audit' as NavigationModule, label: 'Audit Logs', icon: ScrollText },
-        ] : []),
+        ...(isAdminOrOwner
+          ? [
+              { id: 'rbac' as NavigationModule, label: 'Team & Access', icon: Lock },
+              { id: 'audit' as NavigationModule, label: 'Audit Logs', icon: ScrollText },
+            ]
+          : []),
         { id: 'settings' as NavigationModule, label: 'Settings', icon: Settings },
       ],
     },
   ];
 
+  const toggleGroup = (id: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   return (
     <aside
       className={`${
-        collapsed ? 'w-[72px]' : 'w-[210px] lg:w-[244px]'
-      } flex-shrink-0 h-full bg-white border-r border-indigo-100/80 flex flex-col justify-between overflow-y-auto overflow-x-hidden transition-all duration-200 select-none`}
+        collapsed ? 'w-[78px]' : 'w-[244px] lg:w-[260px]'
+      } flex-shrink-0 h-full bg-white border-r border-slate-200/90 flex flex-col overflow-hidden transition-all duration-200 select-none`}
     >
-      <div>
-        {/* Navigation Groups with High-Contrast Indigo-Violet Palette */}
-        <div className={`${collapsed ? 'px-2 py-3 space-y-2' : 'px-3 py-4 space-y-5'}`}>
-          {navSections.map((sec, secIdx) => (
-            <div key={sec.group}>
-              {collapsed ? (
-                secIdx > 0 ? <div className="mx-2.5 my-2 border-t border-slate-200/70" /> : null
-              ) : (
-                <div className="text-[10.5px] font-bold tracking-[0.08em] text-[#6d28d9]/80 uppercase px-3 mb-1.5">
-                  {sec.group}
-                </div>
-              )}
-              <div className="space-y-0.5">
-                {sec.items.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = activeModule === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      id={`sidebar-nav-${item.id}`}
-                      type="button"
-                      title={item.label}
-                      onMouseEnter={() => apiClient.prefetchModule(item.id)}
-                      onClick={() => onSelectModule(item.id)}
-                      className={`group relative w-full flex items-center rounded-xl transition-all duration-150 ${
-                        collapsed
-                          ? 'justify-center px-0 py-2.5'
-                          : 'gap-3 px-3.5 py-2.5 text-left text-[13.5px]'
+      {/* Independent Scrollable Nav Region with Crisp Prominent Scrollbar */}
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden sidebar-scrollbar">
+        <div className={`${collapsed ? 'px-2.5 py-3 space-y-2' : 'px-3 py-3.5 space-y-2.5'}`}>
+          {/* Top-Level Executive Anchors (Dashboard + Analytics — No Cluttered Box Header) */}
+          <div className="space-y-1">
+            {primaryItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeModule === item.id;
+              return (
+                <button
+                  key={item.id}
+                  id={`sidebar-nav-${item.id}`}
+                  type="button"
+                  title={item.label}
+                  onMouseEnter={() => apiClient.prefetchModule(item.id)}
+                  onClick={() => onSelectModule(item.id)}
+                  className={`group w-full flex items-center rounded-xl transition-all duration-150 cursor-pointer ${
+                    collapsed
+                      ? 'justify-center px-0 py-1.5'
+                      : 'justify-between gap-2.5 px-2.5 py-2 text-left'
+                  } ${
+                    isActive
+                      ? collapsed
+                        ? 'bg-violet-50'
+                        : 'bg-[#f5f3ff] text-[#5b21b6] border border-violet-200/80 shadow-2xs'
+                      : 'text-[#1e293b] hover:bg-slate-50 border border-transparent'
+                  }`}
+                >
+                  <span className={`flex items-center min-w-0 ${collapsed ? '' : 'gap-3'}`}>
+                    <span
+                      className={`flex items-center justify-center rounded-full shrink-0 transition-all duration-150 ${
+                        collapsed ? 'w-10 h-10' : 'w-9 h-9'
                       } ${
                         isActive
-                          ? 'bg-[#ede9fe] text-[#5b21b6] font-bold shadow-2xs'
-                          : 'text-[#1e1b4b] hover:text-[#5b21b6] hover:bg-[#f5f3ff] font-semibold'
+                          ? 'bg-gradient-to-br from-[#7c3aed] to-[#6d28d9] text-white shadow-sm shadow-violet-500/30'
+                          : 'bg-slate-100 text-[#475569] group-hover:bg-violet-100/80 group-hover:text-[#6d28d9]'
                       }`}
                     >
-                      {isActive && (
-                        <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3.5px] h-5 rounded-r-full bg-[#6d28d9]" />
-                      )}
-                      <Icon
-                        className={`${
-                          collapsed ? 'w-[19px] h-[19px]' : 'w-[17px] h-[17px]'
-                        } shrink-0 transition-colors ${
-                          isActive
-                            ? 'text-[#6d28d9] stroke-[2.3]'
-                            : 'text-[#4338ca]/80 group-hover:text-[#6d28d9] stroke-[2]'
+                      <Icon className="w-[18px] h-[18px] stroke-[2]" />
+                    </span>
+
+                    {!collapsed && (
+                      <span
+                        className={`text-[14px] truncate ${
+                          isActive ? 'font-bold text-[#5b21b6]' : 'font-semibold text-[#0f172a]'
                         }`}
-                      />
-                      {!collapsed && <span className="truncate">{item.label}</span>}
-                    </button>
-                  );
-                })}
+                      >
+                        {item.label}
+                      </span>
+                    )}
+                  </span>
+
+                  {!collapsed && isActive && (
+                    <ChevronRight className="w-4 h-4 text-[#6d28d9] shrink-0" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Collapsible Section Groups with Vertical Tree Guide Line */}
+          {navGroups.map((sec) => {
+            const GroupIcon = sec.groupIcon;
+            const isGroupCollapsed = Boolean(collapsedGroups[sec.id]);
+            const hasActiveChild = sec.items.some((it) => it.id === activeModule);
+
+            return (
+              <div key={sec.id} className="pt-1.5">
+                {collapsed ? (
+                  <div className="mx-3 my-2 border-t border-slate-200/80" />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(sec.id)}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-full transition-colors cursor-pointer ${
+                      hasActiveChild
+                        ? 'bg-slate-100/90 text-[#0f172a]'
+                        : 'hover:bg-slate-100/80 text-[#0f172a]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <GroupIcon className="w-[17px] h-[17px] text-[#334155] stroke-[1.9] shrink-0" />
+                      <span className="text-[13.5px] font-bold text-[#0f172a] tracking-tight truncate">
+                        {sec.group}
+                      </span>
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-[#475569] transition-transform duration-150 shrink-0 ${
+                        isGroupCollapsed ? '-rotate-90' : ''
+                      }`}
+                    />
+                  </button>
+                )}
+
+                {(!isGroupCollapsed || collapsed) && (
+                  <div
+                    className={
+                      collapsed
+                        ? 'space-y-1.5'
+                        : 'mt-1.5 ml-[21px] pl-3 border-l border-slate-200/90 space-y-1'
+                    }
+                  >
+                    {sec.items.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = activeModule === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          id={`sidebar-nav-${item.id}`}
+                          type="button"
+                          title={item.label}
+                          onMouseEnter={() => apiClient.prefetchModule(item.id)}
+                          onClick={() => onSelectModule(item.id)}
+                          className={`group w-full flex items-center rounded-xl transition-all duration-150 cursor-pointer ${
+                            collapsed
+                              ? 'justify-center px-0 py-1'
+                              : 'justify-between gap-2 px-2 py-1.5 text-left'
+                          } ${
+                            isActive
+                              ? collapsed
+                                ? 'bg-violet-50'
+                                : 'bg-[#f5f3ff] text-[#5b21b6] border border-violet-200/80'
+                              : 'text-[#334155] hover:text-[#0f172a] hover:bg-slate-50 border border-transparent'
+                          }`}
+                        >
+                          <span className={`flex items-center min-w-0 ${collapsed ? '' : 'gap-2.5'}`}>
+                            <span
+                              className={`flex items-center justify-center rounded-full shrink-0 transition-all duration-150 ${
+                                collapsed ? 'w-9 h-9' : 'w-8 h-8'
+                              } ${
+                                isActive
+                                  ? 'bg-[#6d28d9] text-white shadow-xs'
+                                  : 'bg-slate-100 text-[#475569] group-hover:bg-violet-100/80 group-hover:text-[#6d28d9]'
+                              }`}
+                            >
+                              <Icon className="w-[16px] h-[16px] stroke-[1.9]" />
+                            </span>
+
+                            {!collapsed && (
+                              <span
+                                className={`text-[13.5px] truncate ${
+                                  isActive
+                                    ? 'font-bold text-[#5b21b6]'
+                                    : 'font-medium text-[#334155] group-hover:text-[#0f172a]'
+                                }`}
+                              >
+                                {item.label}
+                              </span>
+                            )}
+                          </span>
+
+                          {!collapsed && isActive && (
+                            <ChevronRight className="w-4 h-4 text-[#6d28d9] shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
-      {/* Live Workspace Status */}
-      <div className={`${collapsed ? 'p-2.5' : 'p-3.5'} border-t border-indigo-50`}>
+      {/* Grounded Executive Workspace Footer */}
+      <div className={`${collapsed ? 'p-2' : 'p-3'} shrink-0 bg-white border-t border-slate-200/80`}>
         <button
           type="button"
           onClick={() => setAppStage('COMPANY_SELECT')}
           title={`${compName} · ${catName}`}
-          className={`w-full rounded-xl bg-[#f5f3ff]/70 hover:bg-[#ede9fe]/80 border border-violet-200/70 transition-colors ${
-            collapsed ? 'p-2.5 flex items-center justify-center' : 'text-left p-3'
+          className={`w-full rounded-xl hover:bg-slate-50 transition-colors cursor-pointer ${
+            collapsed
+              ? 'p-1.5 flex items-center justify-center'
+              : 'flex items-center justify-between gap-2.5 px-2 py-1.5 text-left'
           }`}
         >
-          {collapsed ? (
-            <span
-              className={`w-2.5 h-2.5 rounded-full ${
-                hasLive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
-              }`}
-            />
-          ) : (
-            <>
-              <div className="flex items-center gap-2 text-[11.5px] font-bold text-[#1e1b4b]">
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    hasLive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
-                  }`}
-                />
-                <span className="truncate">{compName} · {catName}</span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#7c3aed] to-[#6d28d9] text-white font-bold text-sm flex items-center justify-center shrink-0 shadow-xs">
+              {compInitial}
+            </div>
+            {!collapsed && (
+              <div className="min-w-0">
+                <div className="text-[13px] font-bold text-[#0f172a] truncate">{compName}</div>
+                <div className="text-[11px] font-medium text-[#64748b] truncate">
+                  {hasLive ? `${catName} · Live` : `${catName} · Switch`}
+                </div>
               </div>
-              <p className="text-[10.5px] font-semibold text-[#5b21b6] mt-1">
-                {hasLive ? 'Razorpay + Meta Ads Synced' : '0 Records · Switch Workspace →'}
-              </p>
-            </>
-          )}
+            )}
+          </div>
+          {!collapsed && <ArrowRightLeft className="w-4 h-4 text-slate-400 shrink-0" />}
         </button>
       </div>
     </aside>

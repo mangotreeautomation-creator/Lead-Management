@@ -58,20 +58,52 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom Scrollbars */
+/* Unified Production Scrollbars (Sleek 13px Framed Track + Broad Non-Pointy Triangle Arrows) */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 13px;
+  height: 10px;
 }
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: #f1f5f9;
+  border-left: 1px solid #e2e8f0;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #64748b;
   border-radius: 9999px;
+  border: 2.5px solid #f1f5f9;
+  min-height: 52px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #475569;
+}
+::-webkit-scrollbar-thumb:active {
+  background: #334155;
+}
+::-webkit-scrollbar-button:single-button:vertical {
+  display: block;
+  height: 19px;
+  width: 13px;
+  background-color: #f1f5f9;
+  border-left: 1px solid #e2e8f0;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 11px 7.5px;
+}
+::-webkit-scrollbar-button:single-button:vertical:hover {
+  background-color: #e2e8f0;
+}
+::-webkit-scrollbar-button:single-button:vertical:decrement {
+  border-bottom: 1px solid #e2e8f0;
+  background-image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScxMicgaGVpZ2h0PSc4JyB2aWV3Qm94PScwIDAgMTIgOCc+PHBhdGggZD0nTTEuMSA2LjNMNiAxLjdMMTAuOSA2LjNaJyBmaWxsPScjNDc1NTY5JyBzdHJva2U9JyM0NzU1NjknIHN0cm9rZS13aWR0aD0nMS4zJyBzdHJva2UtbGluZWpvaW49J3JvdW5kJy8+PC9zdmc+");
+}
+::-webkit-scrollbar-button:single-button:vertical:increment {
+  border-top: 1px solid #e2e8f0;
+  background-image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScxMicgaGVpZ2h0PSc4JyB2aWV3Qm94PScwIDAgMTIgOCc+PHBhdGggZD0nTTEuMSAxLjdMNiA2LjNMMTAuOSAxLjdaJyBmaWxsPScjNDc1NTY5JyBzdHJva2U9JyM0NzU1NjknIHN0cm9rZS13aWR0aD0nMS4zJyBzdHJva2UtbGluZWpvaW49J3JvdW5kJy8+PC9zdmc+");
+}
+
+/* Independent Scroll Containers (Left Sidebar + Right Dashboard Canvas) */
+.sidebar-scrollbar {
+  overscroll-behavior: contain;
 }
 
 /* Stripe / Linear Crisp Card Elevation */
@@ -166,4 +198,56 @@
 
 .animate-tab-switch {
   animation: tabSwitchGlide 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Smooth 1.2s Production Telemetry Graph & Bar Growth Animations */
+@keyframes lpBarGrowY {
+  0% {
+    transform: scaleY(0.06);
+    opacity: 0.35;
+  }
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes lpFillBarX {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes lpClipRevealX {
+  0% {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0.7;
+  }
+  100% {
+    clip-path: inset(0 0% 0 0);
+    opacity: 1;
+  }
+}
+
+.animate-bar-grow-y {
+  transform-origin: bottom;
+  animation: lpBarGrowY 1.7s linear both;
+}
+
+.animate-bar-fill-x {
+  transform-origin: left;
+  animation: lpFillBarX 1.7s linear both;
+}
+
+.animate-sparkline-reveal-x {
+  animation: lpClipRevealX 2s linear both;
+}
+
+.animate-chart-reveal-x {
+  animation: lpClipRevealX 3s linear both;
 }

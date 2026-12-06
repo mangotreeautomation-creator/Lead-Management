@@ -390,12 +390,10 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
         <button
           type="button"
           onClick={() => setIsOpen(!isOpen)}
-          className={`h-[36px] flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all whitespace-nowrap ${
-            dark
-              ? 'border-white/20 bg-white/[0.10] text-white hover:bg-white/[0.16] hover:border-violet-400/60'
-              : 'border-[#eef0f6] bg-white text-[#1e293b] hover:border-purple-300 hover:bg-slate-50 shadow-sm'
-          } ${
-            isOpen
+          className={`h-[36px] flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all whitespace-nowrap ${dark
+            ? 'border-white/20 bg-white/[0.10] text-white hover:bg-white/[0.16] hover:border-violet-400/60'
+            : 'border-[#eef0f6] bg-white text-[#1e293b] hover:border-purple-300 hover:bg-slate-50 shadow-sm'
+            } ${isOpen
               ? dark
                 ? 'ring-2 ring-violet-400/35 border-violet-400'
                 : 'ring-2 ring-purple-200 border-purple-400'
@@ -415,7 +413,7 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
       {/* DUAL MONTH POPOVER */}
       {isOpen && (
         <div
-          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full mt-2 z-50 max-w-[calc(100vw-2rem)] rounded-2xl border border-[#eef0f6] bg-white shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden text-[#1e293b]`}
+          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full mt-2 z-[100] max-w-[calc(100vw-2rem)] rounded-2xl border border-[#eef0f6] bg-white shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden text-[#1e293b]`}
           style={{ width: '660px' }}
         >
           {/* Top Bar */}

@@ -276,44 +276,46 @@ export const MetaPerformanceTrendCard: React.FC<MetaPerformanceTrendCardProps> =
               );
             })}
 
-            {/* Area Fill */}
-            {areaPath && (
-              <path
-                d={areaPath}
-                fill={mode === 'revenue' ? 'url(#metaAttrFill)' : 'url(#metaClickFill)'}
-              />
-            )}
+            <g key={`${mode}-${coords.length}-${Math.round(maxY)}`} className="animate-chart-reveal-x">
+              {/* Area Fill */}
+              {areaPath && (
+                <path
+                  d={areaPath}
+                  fill={mode === 'revenue' ? 'url(#metaAttrFill)' : 'url(#metaClickFill)'}
+                />
+              )}
 
-            {/* Series Curves */}
-            {mode === 'revenue' ? (
-              <>
-                <path
-                  d={storePath}
-                  fill="none"
-                  stroke="#10b981"
-                  strokeWidth="2"
-                  strokeOpacity="0.85"
-                />
-                <path
-                  d={spendPath}
-                  fill="none"
-                  stroke="#2563eb"
-                  strokeWidth="2.2"
-                  strokeDasharray="5 4"
-                />
-                <path
-                  d={attrPath}
-                  fill="none"
-                  stroke="#7c3aed"
-                  strokeWidth="2.8"
-                />
-              </>
-            ) : (
-              <>
-                <path d={clicksPath} fill="none" stroke="#2563eb" strokeWidth="2.6" />
-                <path d={buyersPath} fill="none" stroke="#10b981" strokeWidth="2.4" />
-              </>
-            )}
+              {/* Series Curves */}
+              {mode === 'revenue' ? (
+                <>
+                  <path
+                    d={storePath}
+                    fill="none"
+                    stroke="#10b981"
+                    strokeWidth="2"
+                    strokeOpacity="0.85"
+                  />
+                  <path
+                    d={spendPath}
+                    fill="none"
+                    stroke="#2563eb"
+                    strokeWidth="2.2"
+                    strokeDasharray="5 4"
+                  />
+                  <path
+                    d={attrPath}
+                    fill="none"
+                    stroke="#7c3aed"
+                    strokeWidth="2.8"
+                  />
+                </>
+              ) : (
+                <>
+                  <path d={clicksPath} fill="none" stroke="#2563eb" strokeWidth="2.6" />
+                  <path d={buyersPath} fill="none" stroke="#10b981" strokeWidth="2.4" />
+                </>
+              )}
+            </g>
 
             {/* X-axis Labels (spaced cleanly) */}
             {coords.map((c, idx) => {

@@ -268,20 +268,22 @@ export const RazorpaySettlementTrendCard: React.FC<RazorpaySettlementTrendCardPr
               );
             })}
 
-            {areaPath && <path d={areaPath} fill="url(#rzpNetFill)" />}
+            <g key={`${mode}-${coords.length}-${Math.round(maxY)}`} className="animate-chart-reveal-x">
+              {areaPath && <path d={areaPath} fill="url(#rzpNetFill)" />}
 
-            {mode === 'cashflow' ? (
-              <>
-                <path d={costPath} fill="none" stroke="#f59e0b" strokeWidth="1.9" strokeDasharray="4 4" />
-                <path d={grossPath} fill="none" stroke="#7c3aed" strokeWidth="2.4" />
-                <path d={netPath} fill="none" stroke="#10b981" strokeWidth="2.6" />
-              </>
-            ) : (
-              <>
-                <path d={failPath} fill="none" stroke="#f43f5e" strokeWidth="2.2" />
-                <path d={okPath} fill="none" stroke="#10b981" strokeWidth="2.8" />
-              </>
-            )}
+              {mode === 'cashflow' ? (
+                <>
+                  <path d={costPath} fill="none" stroke="#f59e0b" strokeWidth="1.9" strokeDasharray="4 4" />
+                  <path d={grossPath} fill="none" stroke="#7c3aed" strokeWidth="2.4" />
+                  <path d={netPath} fill="none" stroke="#10b981" strokeWidth="2.6" />
+                </>
+              ) : (
+                <>
+                  <path d={failPath} fill="none" stroke="#f43f5e" strokeWidth="2.2" />
+                  <path d={okPath} fill="none" stroke="#10b981" strokeWidth="2.8" />
+                </>
+              )}
+            </g>
 
             {coords.map((c, idx) => {
               const step = Math.max(1, Math.ceil(coords.length / 8));

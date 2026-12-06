@@ -5,6 +5,7 @@ import * as echarts from 'echarts';
 import { Info } from 'lucide-react';
 import { EChartBox } from '../charts/EChartBox';
 import { PaymentDistributionData } from '../../lib/types';
+import { AnimatedNumber } from '../ui/AnimatedNumber';
 
 interface PaymentDistributionCardProps {
   data?: PaymentDistributionData;
@@ -159,8 +160,8 @@ export const PaymentDistributionCard: React.FC<PaymentDistributionCardProps> = (
             },
           },
           animationType: 'scale',
-          animationEasing: 'cubicOut',
-          animationDuration: 450,
+          animationEasing: 'linear',
+          animationDuration: 2000,
           data: slices,
         },
       ],
@@ -223,13 +224,17 @@ export const PaymentDistributionCard: React.FC<PaymentDistributionCardProps> = (
           {/* Center Dynamic Callout */}
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
             <span className="text-[24px] font-extrabold text-[#111827] tracking-tight leading-none tabular-nums">
-              {hoveredSegment === 'captured'
-                ? data.capturedCount
-                : hoveredSegment === 'failed'
-                ? data.failedCount
-                : hoveredSegment === 'refunded'
-                ? data.refundedCount
-                : data.totalPayments}
+              <AnimatedNumber
+                value={
+                  hoveredSegment === 'captured'
+                    ? data.capturedCount
+                    : hoveredSegment === 'failed'
+                    ? data.failedCount
+                    : hoveredSegment === 'refunded'
+                    ? data.refundedCount
+                    : data.totalPayments
+                }
+              />
             </span>
             <span className="text-[11px] font-semibold text-[#475569] mt-1">
               {hoveredSegment === 'captured'

@@ -7,9 +7,8 @@ import { BusinessUnitCode, CompanyCode } from '../../data/types';
 import {
   Building2,
   Check,
-  ChevronDown,
+  ChevronsUpDown,
   ChevronRight,
-  Compass,
   Layers,
   LogOut,
   Sparkles,
@@ -180,31 +179,39 @@ export const CompanyCategoryDropdown: React.FC<{ dark?: boolean }> = ({ dark = f
         inspectedCompanyMeta.categories.length > 0 &&
         inspectedCompanyMeta.categories.every((c) => selectedCategories.includes(c.code));
 
+  const compInitial = compShort.charAt(0).toUpperCase();
+
   return (
     <div className="relative" ref={ref}>
-      {/* Compact Trigger Pill */}
+      {/* Executive Enterprise Workspace Selector */}
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className={`h-[36px] flex items-center gap-2 px-3 rounded-xl border transition-all select-none cursor-pointer ${
+        className={`h-[36px] flex items-center gap-2 px-2.5 rounded-xl border transition-all select-none cursor-pointer ${
           dark
-            ? 'bg-white/[0.10] border-white/20 hover:bg-white/[0.16] hover:border-violet-400/60 text-white'
+            ? 'bg-white/[0.06] border-white/[0.12] hover:bg-white/[0.11] hover:border-white/25 text-white'
             : 'bg-white border-[#e2e8f0] hover:border-violet-300 shadow-xs text-[#0f172a]'
-        } ${open ? (dark ? 'ring-2 ring-violet-400/35 border-violet-400' : 'ring-2 ring-violet-200') : ''}`}
+        } ${open ? (dark ? 'ring-2 ring-violet-400/35 border-violet-400/70 bg-white/[0.11]' : 'ring-2 ring-violet-200') : ''}`}
       >
         <span
-          className={`w-2 h-2 rounded-full shrink-0 ${
-            hasLiveTelemetry ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'
+          className={`w-5 h-5 rounded-md flex items-center justify-center text-[10.5px] font-bold shrink-0 ${
+            dark
+              ? 'bg-gradient-to-br from-violet-500 to-indigo-600 text-white ring-1 ring-white/20'
+              : 'bg-[#6d28d9] text-white'
           }`}
-        />
-        <Compass className={`w-3.5 h-3.5 shrink-0 ${dark ? 'text-violet-300' : 'text-[#6d28d9]'}`} />
-        <span className={`text-xs font-semibold whitespace-nowrap ${dark ? 'text-white' : 'text-[#0f172a]'}`}>
-          {compShort} · <span className={dark ? 'text-violet-200' : 'text-[#6d28d9]'}>{catShort}</span>
+        >
+          {compInitial}
         </span>
-        <ChevronDown
-          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
-            dark ? 'text-slate-300' : 'text-slate-400'
-          } ${open ? 'rotate-180' : ''}`}
+        <span className={`text-[12.5px] font-semibold whitespace-nowrap tracking-[-0.01em] ${dark ? 'text-white' : 'text-[#0f172a]'}`}>
+          {compShort}
+          <span className={`mx-1.5 font-normal ${dark ? 'text-slate-500' : 'text-slate-300'}`}>/</span>
+          <span className={`font-medium ${dark ? 'text-slate-300' : 'text-[#475569]'}`}>{catShort}</span>
+        </span>
+        {hasLiveTelemetry && <span className="sr-only">Live telemetry connected</span>}
+        <ChevronsUpDown
+          className={`w-3.5 h-3.5 shrink-0 ml-0.5 transition-colors ${
+            dark ? 'text-slate-400' : 'text-slate-400'
+          }`}
         />
       </button>
 

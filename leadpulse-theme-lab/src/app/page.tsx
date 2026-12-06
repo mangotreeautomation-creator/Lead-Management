@@ -20,6 +20,12 @@ import { RazorpayPaymentsView } from '../components/modules/razorpay/RazorpayPay
 import { CustomerDetailModal } from '../components/modules/customers/CustomerDetailModal';
 import { MasterGatewayPortal } from '../components/modules/gateway/MasterGatewayPortal';
 import { FloatingGroqCopilot } from '../components/copilot/FloatingGroqCopilot';
+import { EnterpriseDateRangePicker } from '../components/ui/EnterpriseDateRangePicker';
+import { AnimatedNumber } from '../components/ui/AnimatedNumber';
+import { ScrollAnchoredCanvas } from '../components/annotation/ScrollAnchoredCanvas';
+import { FloatingKalamDock } from '../components/annotation/FloatingKalamDock';
+import { AvengersRadialHud } from '../components/annotation/AvengersRadialHud';
+import { useAnnotation } from '../context/AnnotationContext';
 import { apiClient, themeLabApi } from '../lib/api';
 import {
   NavigationModule,
@@ -81,6 +87,7 @@ export default function ThemeLabDashboardPage() {
     activeModule: contextActiveModule,
     setActiveModule: contextSetActiveModule,
   } = useApp();
+  const { isAnnotating, interactionMode, isScreenFrozen } = useAnnotation();
 
   const [activeModule, setActiveModuleState] = useState<NavigationModule>('dashboard');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
@@ -104,6 +111,7 @@ export default function ThemeLabDashboardPage() {
   const [selectedJourney, setSelectedJourney] = useState<CustomerJourneyItem | null>(null);
   const [cohortModalStage, setCohortModalStage] = useState<CohortStageKey | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [hasBackendError, setHasBackendError] = useState<boolean>(false);
 
   useEffect(() => {
     if (contextActiveModule) {
@@ -124,6 +132,7 @@ export default function ThemeLabDashboardPage() {
 
   const loadExecutiveDashboard = useCallback(async () => {
     apiClient.setWorkspaceScope(selectedCompany, selectedVertical, selectedCategories);
+    setHasBackendError(false);
     if (journeys.length === 0) {
       setIsLoading(true);
     }
@@ -153,6 +162,7 @@ export default function ThemeLabDashboardPage() {
       setAnalyticsSnapshot(aRes || null);
       themeLabApi.prefetchCoreModules();
     } catch {
+      setHasBackendError(true);
       setJourneys([]);
       setSummary(ZERO_SUMMARY);
       setDailyTrend([]);
@@ -380,10 +390,17 @@ export default function ThemeLabDashboardPage() {
         />
 
         {/* Right Content Canvas (Independent Vertical Scroll — Header & Sidebar Stay Locked) */}
-        <div className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden">
+        <div className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden relative sidebar-scrollbar">
           <main
-            className={`p-5 sm:p-6 space-y-5 w-full min-w-0 mx-auto transition-all duration-200 ${
+            className={`relative min-h-full p-5 sm:p-6 w-full min-w-0 mx-auto transition-all duration-200 ${
               isSidebarCollapsed ? 'max-w-[1680px]' : 'max-w-[1440px]'
+            }`}
+          >
+          <div
+            className={`space-y-5 ${
+              isAnnotating && (interactionMode === 'DRAW' || isScreenFrozen)
+                ? 'pointer-events-none select-none'
+                : ''
             }`}
           >
           {!isWorkspaceWithLiveData && (
@@ -415,7 +432,15 @@ export default function ThemeLabDashboardPage() {
 
           {activeModule === 'dashboard' ? (
             <>
-              <AnalyticsPerspectiveBar />
+              <div className="flex flex-wrap items-center justify-between gap-3 relative z-40">
+                <AnalyticsPerspectiveBar />
+                <div className="bg-white rounded-2xl p-2 border border-[#eef0f6] shadow-theme-card flex items-center gap-2.5 shrink-0">
+                  <span className="hidden sm:inline-block pl-1.5 text-[10.5px] font-bold uppercase tracking-wider text-[#64748b]">
+                    Period
+                  </span>
+                  <EnterpriseDateRangePicker align="right" />
+                </div>
+              </div>
 
               {perspectiveTab === 'ALL' && (
                 <>
@@ -425,7 +450,7 @@ export default function ThemeLabDashboardPage() {
                       onMouseEnter={() => themeLabApi.prefetchModule('razorpay')}
                       onClick={() => setActiveModule('razorpay')}
                       title="Open Razorpay Financial Gateway Ledger"
-                      className="group relative hover:z-30 bg-white rounded-2xl p-5 border border-[#eef0f6] hover:border-emerald-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
+                      className="group relative hover:z-30 bg-white rounded-2xl px-4 py-5 xl:px-5 border border-[#eef0f6] hover:border-emerald-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-[13px] font-bold text-[#1e1b4b] flex items-center gap-1.5">
@@ -434,13 +459,25 @@ export default function ThemeLabDashboardPage() {
                         </span>
                         <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-emerald-600 group-hover:translate-x-0.5 transition-all shrink-0" />
                       </div>
-                      <div className="mt-4 flex items-end justify-between gap-2">
+                      <div className="mt-4 flex items-end justify-between gap-3.5">
                         <div className="min-w-0">
-                          <div className="text-[28px] xl:text-[30px] font-bold tracking-tight text-[#1e1b4b] tabular-nums leading-none">
-                            ₹{Math.round(grossRev).toLocaleString('en-IN')}
+                          <div className="text-[26px] xl:text-[29px] font-bold tracking-tight text-[#1e1b4b] tabular-nums leading-none whitespace-nowrap">
+                            <AnimatedNumber
+                              prefix="₹"
+                              value={Math.round(grossRev)}
+                              isLoading={isLoading && isWorkspaceWithLiveData}
+                              hasError={hasBackendError}
+                              pendingMaxHint={320000}
+                            />
                           </div>
-                          <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60 tabular-nums">
-                            Net ₹{Math.round(summary.netRevenueInr || 0).toLocaleString('en-IN')}
+                          <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60 tabular-nums whitespace-nowrap">
+                            <AnimatedNumber
+                              prefix="Net ₹"
+                              value={Math.round(summary.netRevenueInr || 0)}
+                              isLoading={isLoading && isWorkspaceWithLiveData}
+                              hasError={hasBackendError}
+                              pendingMaxHint={300000}
+                            />
                           </div>
                         </div>
                         <MiniBarChart bars={revMini.bars} details={revMini.details} variant="green" />
@@ -451,7 +488,7 @@ export default function ThemeLabDashboardPage() {
                       onMouseEnter={() => themeLabApi.prefetchModule('meta-ads')}
                       onClick={() => setActiveModule('meta-ads')}
                       title="Open Meta Video Ads & ROAS Intelligence"
-                      className="group relative hover:z-30 bg-white rounded-2xl p-5 border border-[#eef0f6] hover:border-violet-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
+                      className="group relative hover:z-30 bg-white rounded-2xl px-4 py-5 xl:px-5 border border-[#eef0f6] hover:border-violet-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-[13px] font-bold text-[#1e1b4b] flex items-center gap-1.5">
@@ -460,13 +497,26 @@ export default function ThemeLabDashboardPage() {
                         </span>
                         <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-violet-600 group-hover:translate-x-0.5 transition-all shrink-0" />
                       </div>
-                      <div className="mt-4 flex items-end justify-between gap-2">
+                      <div className="mt-4 flex items-end justify-between gap-3.5">
                         <div className="min-w-0">
-                          <div className="text-[28px] xl:text-[30px] font-bold tracking-tight text-[#1e1b4b] tabular-nums leading-none">
-                            ₹{Math.round(kpis?.metaSpendInr || summary.totalMetaSpendInr || 0).toLocaleString('en-IN')}
+                          <div className="text-[26px] xl:text-[29px] font-bold tracking-tight text-[#1e1b4b] tabular-nums leading-none whitespace-nowrap">
+                            <AnimatedNumber
+                              prefix="₹"
+                              value={Math.round(kpis?.metaSpendInr || summary.totalMetaSpendInr || 0)}
+                              isLoading={isLoading && isWorkspaceWithLiveData}
+                              hasError={hasBackendError}
+                              pendingMaxHint={210000}
+                            />
                           </div>
-                          <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-violet-50 text-violet-700 border border-violet-200/60 tabular-nums">
-                            {kpis?.blendedRoas || 0}x ROAS
+                          <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-violet-50 text-violet-700 border border-violet-200/60 tabular-nums whitespace-nowrap">
+                            <AnimatedNumber
+                              value={Number(kpis?.blendedRoas || 0)}
+                              decimals={2}
+                              suffix="x ROAS"
+                              isLoading={isLoading && isWorkspaceWithLiveData}
+                              hasError={hasBackendError}
+                              pendingMaxHint={1.5}
+                            />
                           </div>
                         </div>
                         <MiniBarChart bars={spendMini.bars} details={spendMini.details} variant="purple" />
@@ -477,7 +527,7 @@ export default function ThemeLabDashboardPage() {
                       onMouseEnter={() => themeLabApi.prefetchModule('leads')}
                       onClick={() => setActiveModule('leads')}
                       title="Open Lead Management & Customer Journeys"
-                      className="group relative hover:z-30 bg-white rounded-2xl p-5 border border-[#eef0f6] hover:border-amber-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
+                      className="group relative hover:z-30 bg-white rounded-2xl px-4 py-5 xl:px-5 border border-[#eef0f6] hover:border-amber-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-[13px] font-bold text-[#1e1b4b] flex items-center gap-1.5">
@@ -486,13 +536,33 @@ export default function ThemeLabDashboardPage() {
                         </span>
                         <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-amber-600 group-hover:translate-x-0.5 transition-all shrink-0" />
                       </div>
-                      <div className="mt-4 flex items-end justify-between gap-2">
+                      <div className="mt-4 flex items-end justify-between gap-3.5">
                         <div className="min-w-0">
-                          <div className="text-[28px] xl:text-[30px] font-bold tracking-tight text-[#1e1b4b] tabular-nums leading-none">
-                            {convRate}%
+                          <div className="text-[26px] xl:text-[29px] font-bold tracking-tight text-[#1e1b4b] tabular-nums leading-none whitespace-nowrap">
+                            <AnimatedNumber
+                              value={Number(convRate)}
+                              decimals={1}
+                              suffix="%"
+                              isLoading={isLoading && isWorkspaceWithLiveData}
+                              hasError={hasBackendError}
+                              pendingMaxHint={82}
+                            />
                           </div>
-                          <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/60 tabular-nums">
-                            {capturedJ} / {totalJ} Paid
+                          <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/60 tabular-nums whitespace-nowrap">
+                            <AnimatedNumber
+                              value={capturedJ}
+                              isLoading={isLoading && isWorkspaceWithLiveData}
+                              hasError={hasBackendError}
+                              pendingMaxHint={190}
+                            />
+                            <span className="mx-1">/</span>
+                            <AnimatedNumber
+                              value={totalJ}
+                              suffix=" Paid"
+                              isLoading={isLoading && isWorkspaceWithLiveData}
+                              hasError={hasBackendError}
+                              pendingMaxHint={240}
+                            />
                           </div>
                         </div>
                         <MiniBarChart bars={convMini.bars} details={convMini.details} variant="orange" />
@@ -503,7 +573,7 @@ export default function ThemeLabDashboardPage() {
                       onMouseEnter={() => themeLabApi.prefetchModule('ai-voice')}
                       onClick={() => setActiveModule('ai-voice')}
                       title="Open AI Telemate Recovery Queue"
-                      className="group relative hover:z-30 bg-white rounded-2xl p-5 border border-[#eef0f6] hover:border-rose-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
+                      className="group relative hover:z-30 bg-white rounded-2xl px-4 py-5 xl:px-5 border border-[#eef0f6] hover:border-rose-300/80 shadow-theme-card hover:shadow-theme-card-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between cursor-pointer min-h-[146px]"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-[13px] font-bold text-[#1e1b4b] flex items-center gap-1.5">
@@ -512,13 +582,26 @@ export default function ThemeLabDashboardPage() {
                         </span>
                         <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-rose-500 group-hover:translate-x-0.5 transition-all shrink-0" />
                       </div>
-                      <div className="mt-4 flex items-end justify-between gap-2">
+                      <div className="mt-4 flex items-end justify-between gap-3.5">
                         <div className="min-w-0">
-                          <div className="text-[28px] xl:text-[30px] font-bold tracking-tight text-rose-600 tabular-nums leading-none">
-                            {summary.failedOnlyJourneys} Leads
+                          <div className="text-[26px] xl:text-[29px] font-bold tracking-tight text-rose-600 tabular-nums leading-none whitespace-nowrap">
+                            <AnimatedNumber
+                              value={Number(summary.failedOnlyJourneys || 0)}
+                              suffix=" Leads"
+                              isLoading={isLoading && isWorkspaceWithLiveData}
+                              hasError={hasBackendError}
+                              pendingMaxHint={32}
+                            />
                           </div>
-                          <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/60 tabular-nums">
-                            ₹{(summary.failedOnlyJourneys * 1499).toLocaleString('en-IN')} Pool
+                          <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/60 tabular-nums whitespace-nowrap">
+                            <AnimatedNumber
+                              prefix="₹"
+                              value={Number(summary.failedOnlyJourneys || 0) * 1499}
+                              suffix=" Pool"
+                              isLoading={isLoading && isWorkspaceWithLiveData}
+                              hasError={hasBackendError}
+                              pendingMaxHint={48000}
+                            />
                           </div>
                         </div>
                         <MiniBarChart bars={failMini.bars} details={failMini.details} variant="rose" />
@@ -527,7 +610,7 @@ export default function ThemeLabDashboardPage() {
                   </div>
 
                   {/* Row 2: Revenue Performance (65%) & Checkout Conversion Funnel (35%) */}
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 relative z-10">
                     <div className="lg:col-span-8">
                       <RevenuePerformanceCard
                         data={revenuePoints}
@@ -724,6 +807,9 @@ export default function ThemeLabDashboardPage() {
               onBackToDashboard={() => setActiveModule('dashboard')}
             />
           )}
+          </div>
+
+          <ScrollAnchoredCanvas />
         </main>
         </div>
       </div>
@@ -739,6 +825,8 @@ export default function ThemeLabDashboardPage() {
       <JourneyDetailDrawer journey={selectedJourney} onClose={() => setSelectedJourney(null)} />
       <CustomerDetailModal />
       <FloatingGroqCopilot />
+      <FloatingKalamDock />
+      <AvengersRadialHud />
     </div>
   );
 }

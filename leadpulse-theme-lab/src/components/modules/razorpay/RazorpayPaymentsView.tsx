@@ -5,6 +5,7 @@ import { useApp, resolveActiveDateRange } from '../../../context/AppContext';
 import { themeLabApi } from '../../../lib/api';
 import { exportToXLSX } from '../../../utils/exportUtils';
 import { MiniBarChart, MiniBarDetail } from '../../dashboard/MiniBarChart';
+import { AnimatedNumber } from '../../ui/AnimatedNumber';
 import { RazorpaySettlementTrendCard } from './RazorpaySettlementTrendCard';
 import { RazorpayFeeWaterfallCard } from './RazorpayFeeWaterfallCard';
 import { RazorpayMethodFailureGrid } from './RazorpayMethodFailureGrid';
@@ -58,6 +59,7 @@ export const RazorpayPaymentsView: React.FC = () => {
   const [summary, setSummary] = useState<any>({});
   const [analytics, setAnalytics] = useState<any>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [hasError, setHasError] = useState<boolean>(false);
   const [page, setPage] = useState(1);
   const pageSize = 25;
 
@@ -65,6 +67,7 @@ export const RazorpayPaymentsView: React.FC = () => {
 
   const loadPayments = useCallback(async () => {
     setIsLoading(true);
+    setHasError(false);
     try {
       const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
       const [rawRes, aRes] = await Promise.all([
@@ -84,6 +87,7 @@ export const RazorpayPaymentsView: React.FC = () => {
       setSummary(rawRes?.summary || {});
       setAnalytics(aRes || null);
     } catch {
+      setHasError(true);
       setRows([]);
       setSummary({});
       setAnalytics(null);
@@ -190,64 +194,64 @@ export const RazorpayPaymentsView: React.FC = () => {
     <div className="space-y-6">
       {/* Row 1: 4 Executive Financial KPI Cards with Weekly MiniBarChart */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 p-5 flex items-end justify-between gap-3">
+        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 px-4 py-5 xl:px-5 flex items-end justify-between gap-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#334155]">
               <IndianRupee className="w-3.5 h-3.5 text-emerald-600" />
               <span>Gross Captured Volume</span>
             </div>
-            <div className="mt-2 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b]">
-              ₹{Math.round(gross).toLocaleString('en-IN')}
+            <div className="mt-2 text-[26px] xl:text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b] whitespace-nowrap">
+              <AnimatedNumber prefix="₹" value={Math.round(gross)} isLoading={isLoading} hasError={hasError} pendingMaxHint={320000} />
             </div>
-            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold tabular-nums">
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold tabular-nums whitespace-nowrap">
               <span>{capturedCount} Captured · {summary.distinct_orders || 0} Orders</span>
             </div>
           </div>
           <MiniBarChart variant="green" details={grossBars} />
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 p-5 flex items-end justify-between gap-3">
+        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 px-4 py-5 xl:px-5 flex items-end justify-between gap-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#334155]">
               <Wallet className="w-3.5 h-3.5 text-[#7c3aed]" />
               <span>Net Bank Settlement</span>
             </div>
-            <div className="mt-2 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b]">
-              ₹{Math.round(net).toLocaleString('en-IN')}
+            <div className="mt-2 text-[26px] xl:text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b] whitespace-nowrap">
+              <AnimatedNumber prefix="₹" value={Math.round(net)} isLoading={isLoading} hasError={hasError} pendingMaxHint={300000} />
             </div>
-            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-50 text-[#6d28d9] text-[11px] font-semibold tabular-nums">
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-50 text-[#6d28d9] text-[11px] font-semibold tabular-nums whitespace-nowrap">
               <span>{netMarginPct}% Net · Bank Reconciled</span>
             </div>
           </div>
           <MiniBarChart variant="purple" details={netBars} />
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 p-5 flex items-end justify-between gap-3">
+        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 px-4 py-5 xl:px-5 flex items-end justify-between gap-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#334155]">
               <Receipt className="w-3.5 h-3.5 text-amber-600" />
               <span>Gateway Fee + 18% GST</span>
             </div>
-            <div className="mt-2 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b]">
-              ₹{totalFeeTax.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+            <div className="mt-2 text-[26px] xl:text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b] whitespace-nowrap">
+              <AnimatedNumber prefix="₹" value={Math.round(totalFeeTax)} isLoading={isLoading} hasError={hasError} pendingMaxHint={11000} />
             </div>
-            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-semibold tabular-nums">
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-semibold tabular-nums whitespace-nowrap">
               <span>Fee ₹{Math.round(fee).toLocaleString('en-IN')} · {effectiveTdr}% TDR</span>
             </div>
           </div>
           <MiniBarChart variant="orange" details={feeBars} />
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 p-5 flex items-end justify-between gap-3">
+        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 px-4 py-5 xl:px-5 flex items-end justify-between gap-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#334155]">
               <ShieldCheck className="w-3.5 h-3.5 text-rose-600" />
               <span>Auth Rate &amp; Declines</span>
             </div>
-            <div className="mt-2 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b]">
-              {authRate}%
+            <div className="mt-2 text-[26px] xl:text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b] whitespace-nowrap">
+              <AnimatedNumber value={Number(authRate)} decimals={1} suffix="%" isLoading={isLoading} hasError={hasError} pendingMaxHint={78} />
             </div>
-            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[11px] font-semibold tabular-nums">
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[11px] font-semibold tabular-nums whitespace-nowrap">
               <span>{failedCount} Failed / {totalAttempts} Total Attempts</span>
             </div>
           </div>

@@ -155,7 +155,7 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-1 bg-[#f8fafc] border border-[#e2e8f0] p-1 rounded-xl self-start sm:self-auto relative z-30">
+        <div className="flex items-center gap-1 bg-[#f8fafc] border border-[#e2e8f0] p-1 rounded-xl self-start sm:self-auto relative z-20">
           {(['MTD', 'YTD', '6M'] as const).map((preset) => (
             <button
               key={preset}
@@ -304,62 +304,64 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
             );
           })}
 
-          {/* Area Fills */}
-          {visibleLines.capturedRevenue && <path d={capturedArea} fill="url(#purpleGradRich)" />}
-          {visibleLines.failedAmount && <path d={failedArea} fill="url(#roseGradRich)" />}
+          {/* Animated Area Fills + 5 Series Curves (Sweeps smoothly left-to-right on mount/date change) */}
+          <g key={`${activeDateLabel}-${points.length}-${Math.round(rawPeak)}`} className="animate-chart-reveal-x">
+            {visibleLines.capturedRevenue && <path d={capturedArea} fill="url(#purpleGradRich)" />}
+            {visibleLines.failedAmount && <path d={failedArea} fill="url(#roseGradRich)" />}
 
-          {/* All 5 Series Curves */}
-          {visibleLines.capturedRevenue && (
-            <path
-              d={capturedPath}
-              fill="none"
-              stroke="#7c3aed"
-              strokeWidth="2.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          )}
-          {visibleLines.netRevenue && (
-            <path
-              d={netPath}
-              fill="none"
-              stroke="#10b981"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          )}
-          {visibleLines.metaSpend && (
-            <path
-              d={metaPath}
-              fill="none"
-              stroke="#2563eb"
-              strokeWidth="2.2"
-              strokeDasharray="5 3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          )}
-          {visibleLines.failedAmount && (
-            <path
-              d={failedPath}
-              fill="none"
-              stroke="#f43f5e"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          )}
-          {visibleLines.refundAmount && (
-            <path
-              d={refundPath}
-              fill="none"
-              stroke="#f59e0b"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          )}
+            {/* All 5 Series Curves */}
+            {visibleLines.capturedRevenue && (
+              <path
+                d={capturedPath}
+                fill="none"
+                stroke="#7c3aed"
+                strokeWidth="2.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+            {visibleLines.netRevenue && (
+              <path
+                d={netPath}
+                fill="none"
+                stroke="#10b981"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+            {visibleLines.metaSpend && (
+              <path
+                d={metaPath}
+                fill="none"
+                stroke="#2563eb"
+                strokeWidth="2.2"
+                strokeDasharray="5 3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+            {visibleLines.failedAmount && (
+              <path
+                d={failedPath}
+                fill="none"
+                stroke="#f43f5e"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+            {visibleLines.refundAmount && (
+              <path
+                d={refundPath}
+                fill="none"
+                stroke="#f59e0b"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+          </g>
 
           {/* X-Axis Labels */}
           {points.map((p, idx) => {

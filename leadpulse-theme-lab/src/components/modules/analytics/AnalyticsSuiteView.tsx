@@ -6,6 +6,7 @@ import { useApp, resolveActiveDateRange } from '../../../context/AppContext';
 import { themeLabApi } from '../../../lib/api';
 import { exportToXLSX } from '../../../utils/exportUtils';
 import { EChartBox } from '../../charts/EChartBox';
+import { AnimatedNumber } from '../../ui/AnimatedNumber';
 import { StrategySimulatorCard } from './StrategySimulatorCard';
 import { AudienceCohortDeepGrid } from './AudienceCohortDeepGrid';
 import { TimingStrategyGrid } from './TimingStrategyGrid';
@@ -60,8 +61,10 @@ function renderAreaSparkline(
           <stop offset="100%" stopColor={strokeHex} stopOpacity="0.02" />
         </linearGradient>
       </defs>
-      <path d={area} fill={`url(#${gradId})`} />
-      <path d={d} fill="none" stroke={strokeHex} strokeWidth="2" strokeLinecap="round" />
+      <g key={`${gradId}-${pts.length}-${Math.round(maxV)}`} className="animate-sparkline-reveal-x">
+        <path d={area} fill={`url(#${gradId})`} />
+        <path d={d} fill="none" stroke={strokeHex} strokeWidth="2" strokeLinecap="round" />
+      </g>
     </svg>
   );
 }
@@ -83,12 +86,14 @@ export const AnalyticsSuiteView: React.FC = () => {
   const [excludeTests, setExcludeTests] = useState(true);
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasError, setHasError] = useState(false);
   const [activeTab, setActiveTab] = useState<'ALL' | 'SIMULATOR' | 'META' | 'FUNNEL' | 'PAYMENTS'>('ALL');
   const [matrixMode, setMatrixMode] = useState<'campaigns' | 'adsets'>('campaigns');
   const [deepDiveTopic, setDeepDiveTopic] = useState<AnalyticsDeepDiveTopic | null>(null);
 
   const fetchAnalytics = useCallback(async () => {
     setIsLoading(true);
+    setHasError(false);
     try {
       const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
       const res = await themeLabApi.getJourneyAnalytics({
@@ -98,6 +103,7 @@ export const AnalyticsSuiteView: React.FC = () => {
       });
       setData(res);
     } catch {
+      setHasError(true);
       setData(null);
     } finally {
       setIsLoading(false);
@@ -152,6 +158,7 @@ export const AnalyticsSuiteView: React.FC = () => {
     const profit = dailySeries.map((d) => Math.round(Number(d.net_profit || 0)));
 
     return {
+      animationDuration: 3000,
       tooltip: {
         ...TOOLTIP_STYLE,
         trigger: 'axis',
@@ -694,8 +701,8 @@ export const AnalyticsSuiteView: React.FC = () => {
             <ArrowUpRight className="w-4 h-4 text-indigo-400 group-hover:text-[#4f46e5] transition-colors" />
           </div>
           <div className="mt-3 flex items-end justify-between gap-2">
-            <div className="text-[28px] leading-none font-bold tabular-nums tracking-[-0.02em] text-[#3730a3]">
-              ₹{Math.round(metaSpendVal).toLocaleString('en-IN')}
+            <div className="text-[26px] xl:text-[28px] leading-none font-bold tabular-nums tracking-[-0.02em] text-[#3730a3] whitespace-nowrap">
+              <AnimatedNumber prefix="₹" value={Math.round(metaSpendVal)} isLoading={isLoading} hasError={hasError} pendingMaxHint={210000} />
             </div>
             {renderAreaSparkline(dailySeries, (d) => Number(d.spend || 0), '#4f46e5', 'sparkSpend')}
           </div>
@@ -723,8 +730,8 @@ export const AnalyticsSuiteView: React.FC = () => {
             <ArrowUpRight className="w-4 h-4 text-emerald-400 group-hover:text-emerald-600 transition-colors" />
           </div>
           <div className="mt-3 flex items-end justify-between gap-2">
-            <div className="text-[28px] leading-none font-bold tabular-nums tracking-[-0.02em] text-emerald-700">
-              ₹{Math.round(kpis.grossRevenueInr || 0).toLocaleString('en-IN')}
+            <div className="text-[26px] xl:text-[28px] leading-none font-bold tabular-nums tracking-[-0.02em] text-emerald-700 whitespace-nowrap">
+              <AnimatedNumber prefix="₹" value={Math.round(kpis.grossRevenueInr || 0)} isLoading={isLoading} hasError={hasError} pendingMaxHint={320000} />
             </div>
             {renderAreaSparkline(dailySeries, (d) => Number(d.revenue || 0), '#10b981', 'sparkRev')}
           </div>
@@ -754,8 +761,8 @@ export const AnalyticsSuiteView: React.FC = () => {
             <ArrowUpRight className="w-4 h-4 text-violet-400 group-hover:text-[#7c3aed] transition-colors" />
           </div>
           <div className="mt-3 flex items-baseline justify-between gap-2">
-            <span className="text-[28px] leading-none font-bold tabular-nums tracking-[-0.02em] text-[#6d28d9]">
-              {blendedRoas.toFixed(2)}x
+            <span className="text-[26px] xl:text-[28px] leading-none font-bold tabular-nums tracking-[-0.02em] text-[#6d28d9]">
+              <AnimatedNumber value={blendedRoas} decimals={2} suffix="x" isLoading={isLoading} hasError={hasError} pendingMaxHint={1.6} />
             </span>
             <span className="px-2 py-0.5 rounded-full bg-violet-50 text-[#6d28d9] text-[11.5px] font-semibold tabular-nums">
               Direct {Number(kpis.directMetaRoas || 0).toFixed(2)}x
@@ -763,7 +770,8 @@ export const AnalyticsSuiteView: React.FC = () => {
           </div>
           <div className="mt-3.5 h-2 w-full rounded-full bg-violet-100/80 overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-[#6d28d9] via-[#7c3aed] to-[#a78bfa]"
+              key={`roas-${blendedRoas.toFixed(2)}`}
+              className="h-full rounded-full bg-gradient-to-r from-[#6d28d9] via-[#7c3aed] to-[#a78bfa] animate-bar-fill-x"
               style={{ width: `${Math.min(100, (blendedRoas / 2.2) * 100)}%` }}
             />
           </div>
@@ -785,8 +793,8 @@ export const AnalyticsSuiteView: React.FC = () => {
             <ArrowUpRight className="w-4 h-4 text-teal-400 group-hover:text-teal-700 transition-colors" />
           </div>
           <div className="mt-3 flex items-end justify-between gap-2">
-            <div className="text-[28px] leading-none font-bold tabular-nums tracking-[-0.02em] text-teal-700">
-              ₹{Math.round(kpis.netProfitAfterAdSpendInr || 0).toLocaleString('en-IN')}
+            <div className="text-[26px] xl:text-[28px] leading-none font-bold tabular-nums tracking-[-0.02em] text-teal-700 whitespace-nowrap">
+              <AnimatedNumber prefix="₹" value={Math.round(kpis.netProfitAfterAdSpendInr || 0)} isLoading={isLoading} hasError={hasError} pendingMaxHint={125000} />
             </div>
             {renderAreaSparkline(dailySeries, (d) => Math.max(0, Number(d.net_profit || 0)), '#0d9488', 'sparkProfit')}
           </div>

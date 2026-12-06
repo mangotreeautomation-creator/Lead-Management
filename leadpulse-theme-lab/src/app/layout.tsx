@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Inter, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { AppProvider } from '../context/AppContext';
+import { AnnotationProvider } from '../context/AnnotationContext';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -31,7 +32,9 @@ export default function RootLayout({
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body className="min-h-screen bg-[#f8fafc] text-[#0f172a] font-sans antialiased selection:bg-violet-100 selection:text-violet-900">
         <AppProvider>
-          {children}
+          <AnnotationProvider>
+            {children}
+          </AnnotationProvider>
         </AppProvider>
       </body>
     </html>

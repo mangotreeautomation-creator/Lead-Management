@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Globe, ArrowRight } from 'lucide-react';
+import { AnimatedNumber } from '../ui/AnimatedNumber';
 
 interface FunnelItem {
   funnel: string;
@@ -123,20 +124,24 @@ export const LandingFunnelEfficiencyCard: React.FC<LandingFunnelEfficiencyCardPr
                       : 'bg-slate-100 text-[#334155] border-slate-200'
                   }`}
                 >
-                  {conv}%
+                  <AnimatedNumber value={conv} decimals={1} suffix="%" />
                 </span>
 
                 {/* Single Sleek 3D Gradient Column */}
                 <div className="w-full flex-1 flex items-end justify-center min-h-0 relative">
                   <div
-                    className={`w-full max-w-[46px] rounded-t-2xl shadow-lg group-hover:scale-y-[1.03] transition-all duration-200 ${
+                    key={`${metricMode}-${f.funnel}-${barHeight}`}
+                    className={`w-full max-w-[46px] rounded-t-2xl shadow-lg group-hover:scale-y-[1.03] animate-bar-grow-y ${
                       idx === 0
                         ? 'bg-gradient-to-t from-[#6d28d9] via-[#7c3aed] to-[#c4b5fd] shadow-purple-500/25'
                         : isHighConv
                         ? 'bg-gradient-to-t from-[#059669] via-[#10b981] to-[#6ee7b7] shadow-emerald-500/20'
                         : 'bg-gradient-to-t from-[#475569] via-[#64748b] to-[#cbd5e1] shadow-slate-400/20'
                     }`}
-                    style={{ height: `${barHeight}%` }}
+                    style={{
+                      height: `${barHeight}%`,
+                      animationDelay: `${idx * 80}ms`,
+                    }}
                   />
 
                   {/* Smart Side-Anchored Tooltip (Sits cleanly BELOW % pills & beside the bar) */}

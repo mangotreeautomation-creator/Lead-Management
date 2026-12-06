@@ -227,19 +227,21 @@ export const TopMetaCampaignsCard: React.FC<TopMetaCampaignsCardProps> = ({
                     <div className="relative h-3.5 w-full rounded-full bg-slate-100 overflow-hidden">
                       {/* Outer Track: Meta Spend (Translucent Blue) */}
                       <div
-                        className="absolute inset-y-0 left-0 rounded-full bg-blue-200/80 border-r-2 border-blue-600 transition-all duration-300"
+                        key={`sp-${c.campaign_id}-${Math.round(spendPct)}`}
+                        className="absolute inset-y-0 left-0 rounded-full bg-blue-200/80 border-r-2 border-blue-600 animate-bar-fill-x"
                         style={{ width: `${spendPct}%` }}
                       />
                       {/* Inner Overlay Bar: Attributed Revenue */}
                       <div
-                        className={`relative h-2 top-[3px] ml-[2px] rounded-full transition-all duration-300 ${
+                        key={`rv-${c.campaign_id}-${Math.round(revPct)}`}
+                        className={`relative h-2 top-[3px] ml-[2px] rounded-full animate-bar-fill-x ${
                           isProfitable
                             ? 'bg-gradient-to-r from-[#059669] to-[#10b981]'
                             : isNearBreakeven
                               ? 'bg-gradient-to-r from-[#d97706] to-[#f59e0b]'
                               : 'bg-gradient-to-r from-[#6d28d9] to-[#8b5cf6]'
                         }`}
-                        style={{ width: `calc(${revPct}% - 2px)` }}
+                        style={{ width: `calc(${revPct}% - 2px)`, animationDelay: '120ms' }}
                       />
                     </div>
                   </div>

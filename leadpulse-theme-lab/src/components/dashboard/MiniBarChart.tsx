@@ -59,11 +59,12 @@ export const MiniBarChart: React.FC<MiniBarChartProps> = ({
   const activeDetails = details && details.length === bars.length ? details : defaultDetails;
 
   const hoveredItem = hoveredIdx !== null ? activeDetails[hoveredIdx] : null;
-  // Exact center offset from right edge for upward pointer arrow (bars w=22px, gap=7px -> step 29px)
-  const arrowRightPx = hoveredIdx !== null ? 11 + (bars.length - 1 - hoveredIdx) * 29 - 4 : 11;
+  // Exact center offset from right edge for upward pointer arrow (bars w=19px, gap=5px -> step 24px)
+  const arrowRightPx = hoveredIdx !== null ? 9.5 + (bars.length - 1 - hoveredIdx) * 24 - 4 : 9.5;
+  const animKey = bars.join(',');
 
   return (
-    <div className="relative flex items-end gap-[7px] h-[66px] select-none pl-1">
+    <div key={animKey} className="relative flex items-end gap-[5px] h-[76px] -mt-2 shrink-0 select-none pl-0">
       {bars.map((height, i) => {
         const isHovered = hoveredIdx === i;
 
@@ -72,16 +73,17 @@ export const MiniBarChart: React.FC<MiniBarChartProps> = ({
             key={i}
             onMouseEnter={() => setHoveredIdx(i)}
             onMouseLeave={() => setHoveredIdx(null)}
-            className="w-[22px] rounded-t-[6px] relative flex flex-col justify-between overflow-visible transition-all duration-300 hover:scale-y-[1.05] cursor-pointer group"
+            className="w-[19px] rounded-t-[6px] relative flex flex-col justify-between overflow-visible transition-all duration-300 hover:scale-y-[1.06] cursor-pointer group animate-bar-grow-y"
             style={{
-              height: `${Math.max(16, Math.min(100, height))}%`,
+              height: `${Math.max(18, Math.min(100, height))}%`,
+              animationDelay: `${i * 95}ms`,
               background: backgroundGradient,
               boxShadow: isHovered ? `${shadowGlow}, 0 0 16px ${capColor}` : shadowGlow,
             }}
           >
-            {/* Solid prominent top cap matching reference */}
+            {/* Solid prominent top cap */}
             <div
-              className="w-full h-[5px] rounded-t-[6px] flex-shrink-0"
+              className="w-full h-[6px] rounded-t-[6px] flex-shrink-0"
               style={{ backgroundColor: capColor }}
             />
           </div>

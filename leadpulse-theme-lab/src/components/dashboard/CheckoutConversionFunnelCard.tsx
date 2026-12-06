@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Layers, Sparkles, RefreshCw, CheckCircle2, ArrowUpRight } from 'lucide-react';
 import { JourneySummary } from '../../lib/types';
+import { AnimatedNumber } from '../ui/AnimatedNumber';
 
 interface CheckoutConversionFunnelCardProps {
   summary: JourneySummary;
@@ -164,14 +165,16 @@ export const CheckoutConversionFunnelCard: React.FC<CheckoutConversionFunnelCard
                 </span>
                 <div className="flex items-center gap-2 shrink-0 tabular-nums">
                   <span className="font-bold text-[#1e1b4b]">
-                    {mode === 'customers'
-                      ? st.count.toLocaleString('en-IN')
-                      : `₹${Math.round(st.revenue).toLocaleString('en-IN')}`}
+                    {mode === 'customers' ? (
+                      <AnimatedNumber value={st.count} />
+                    ) : (
+                      <AnimatedNumber prefix="₹" value={Math.round(st.revenue)} />
+                    )}
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${st.badgeBg}`}
                   >
-                    {widthPct}%
+                    <AnimatedNumber value={widthPct} decimals={1} suffix="%" />
                   </span>
                 </div>
               </div>
@@ -179,8 +182,12 @@ export const CheckoutConversionFunnelCard: React.FC<CheckoutConversionFunnelCard
               {/* 3D Dimensional Pill Track */}
               <div className="h-3.5 w-full rounded-full bg-slate-100/90 p-0.5 overflow-hidden border border-slate-200/60">
                 <div
-                  className={`h-full rounded-full bg-gradient-to-r ${st.gradient} shadow-sm ${st.glow} transition-all duration-500`}
-                  style={{ width: `${Math.max(5, Math.min(100, widthPct))}%` }}
+                  key={`${mode}-${st.key}-${Math.round(widthPct)}`}
+                  className={`h-full rounded-full bg-gradient-to-r ${st.gradient} shadow-sm ${st.glow} animate-bar-fill-x`}
+                  style={{
+                    width: `${Math.max(5, Math.min(100, widthPct))}%`,
+                    animationDelay: `${idx * 75}ms`,
+                  }}
                 />
               </div>
             </div>

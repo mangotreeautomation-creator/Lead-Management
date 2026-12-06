@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Info, HelpCircle } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { FunnelData } from '../../lib/types';
+import { AnimatedNumber } from '../ui/AnimatedNumber';
 
 interface FunnelCardProps {
   data?: FunnelData;
@@ -81,7 +82,7 @@ export const FunnelCard: React.FC<FunnelCardProps> = ({
             }}
           >
             <span className="text-[19px] font-extrabold leading-none tracking-tight drop-shadow-sm">
-              {data.totalLeads}
+              <AnimatedNumber value={data.totalLeads} />
             </span>
             <span className="text-[11px] font-medium text-white/90 mt-0.5">
               Total Leads
@@ -101,10 +102,10 @@ export const FunnelCard: React.FC<FunnelCardProps> = ({
             }}
           >
             <span className="text-[17px] font-extrabold leading-none tracking-tight drop-shadow-sm">
-              {data.ordersCreated}
+              <AnimatedNumber value={data.ordersCreated} />
             </span>
             <span className="text-[10.5px] font-medium text-white/90 mt-0.5">
-              Orders Created ({data.leadToOrderRate.toFixed(1)}%)
+              Orders Created (<AnimatedNumber value={data.leadToOrderRate} decimals={1} suffix="%" />)
             </span>
           </div>
 
@@ -121,10 +122,10 @@ export const FunnelCard: React.FC<FunnelCardProps> = ({
             }}
           >
             <span className="text-[16px] font-extrabold leading-none tracking-tight drop-shadow-sm">
-              {data.paymentsCaptured}
+              <AnimatedNumber value={data.paymentsCaptured} />
             </span>
             <span className="text-[10px] font-medium text-white/90 mt-0.5">
-              Payments Captured ({data.leadToPaymentRate.toFixed(1)}%)
+              Payments Captured (<AnimatedNumber value={data.leadToPaymentRate} decimals={1} suffix="%" />)
             </span>
           </div>
 
@@ -151,7 +152,7 @@ export const FunnelCard: React.FC<FunnelCardProps> = ({
                 Lead → Order
               </div>
               <div className="text-[17px] font-extrabold text-[#111827] leading-none mt-0.5 group-hover:text-[#7c3aed] transition-colors">
-                {data.leadToOrderRate.toFixed(1)}%
+                <AnimatedNumber value={data.leadToOrderRate} decimals={1} suffix="%" />
               </div>
             </div>
           </div>
@@ -167,7 +168,7 @@ export const FunnelCard: React.FC<FunnelCardProps> = ({
                 Order → Payment
               </div>
               <div className="text-[17px] font-extrabold text-[#111827] leading-none mt-0.5 group-hover:text-[#3b82f6] transition-colors">
-                {data.orderToPaymentRate.toFixed(1)}%
+                <AnimatedNumber value={data.orderToPaymentRate} decimals={1} suffix="%" />
               </div>
             </div>
           </div>
@@ -183,7 +184,7 @@ export const FunnelCard: React.FC<FunnelCardProps> = ({
                 Lead → Payment
               </div>
               <div className="text-[17px] font-extrabold text-[#111827] leading-none mt-0.5 group-hover:text-emerald-600 transition-colors">
-                {data.leadToPaymentRate.toFixed(1)}%
+                <AnimatedNumber value={data.leadToPaymentRate} decimals={1} suffix="%" />
               </div>
             </div>
           </div>

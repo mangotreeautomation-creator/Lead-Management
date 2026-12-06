@@ -17,7 +17,16 @@ import { CorporateAccountsView } from './gateway/CorporateAccountsView';
 import { WatiView } from './wati/WatiView';
 import { WhatsAppAiView } from './whatsapp-ai/WhatsAppAiView';
 import { AnalyticsSuiteView } from './analytics/AnalyticsSuiteView';
+import { EnterpriseDateRangePicker } from '../ui/EnterpriseDateRangePicker';
 import { ArrowLeft } from 'lucide-react';
+
+const DATE_FILTERED_MODULES = new Set<NavigationModule>([
+  'analytics',
+  'leads',
+  'customers',
+  'razorpay',
+  'meta-ads',
+]);
 
 interface DedicatedModuleViewProps {
   module: NavigationModule;
@@ -199,14 +208,24 @@ export const DedicatedModuleView: React.FC<DedicatedModuleViewProps> = ({
           <p className="text-[13px] font-medium text-[#334155] mt-0.5">{meta.desc}</p>
         </div>
 
-        <button
-          type="button"
-          onClick={onBackToDashboard}
-          className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 text-xs font-semibold text-slate-700 hover:text-[#0f172a] hover:border-slate-300 shadow-xs transition-all"
-        >
-          <ArrowLeft className="w-3.5 h-3.5 text-[#475569]" />
-          <span>Dashboard</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto relative z-40">
+          {DATE_FILTERED_MODULES.has(module) && (
+            <div className="bg-white rounded-xl p-1 border border-slate-200/90 shadow-xs flex items-center gap-2">
+              <span className="pl-2 text-[10.5px] font-bold uppercase tracking-wider text-[#64748b]">
+                Period
+              </span>
+              <EnterpriseDateRangePicker align="right" />
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={onBackToDashboard}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 text-xs font-semibold text-slate-700 hover:text-[#0f172a] hover:border-slate-300 shadow-xs transition-all cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-[#475569]" />
+            <span>Dashboard</span>
+          </button>
+        </div>
       </div>
 
       {/* Direct Module Workspace */}

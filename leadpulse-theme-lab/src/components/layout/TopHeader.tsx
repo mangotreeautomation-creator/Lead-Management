@@ -4,15 +4,14 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { themeLabApi } from '../../lib/api';
 import { CompanyCategoryDropdown } from './CompanyCategoryDropdown';
-import { EnterpriseDateRangePicker } from '../ui/EnterpriseDateRangePicker';
+import { TopBarAnnotationButton } from '../annotation/TopBarAnnotationButton';
 import {
   Search,
   Bell,
   ChevronDown,
-  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Activity,
-  PanelLeftClose,
-  PanelLeftOpen,
   X,
   Loader2,
   ArrowUpRight,
@@ -154,22 +153,22 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const sampleNotifications: Array<{ id: number; title: string; time: string; desc: string; isNew: boolean }> = [];
 
   return (
-    <header className="w-full h-[64px] shrink-0 z-30 flex items-center bg-gradient-to-r from-[#0f172a] via-[#131b36] to-[#1e1b4b] border-b border-indigo-950/90 shadow-sm text-white select-none">
-      {/* Left Merged Brand Zone + Sleek Sidebar Collapse Button */}
-      <div className="w-[210px] lg:w-[244px] h-full shrink-0 flex items-center justify-between px-4 gap-2 border-r border-white/10">
+    <header className="relative w-full h-[64px] shrink-0 z-[60] flex items-center bg-gradient-to-r from-[#0f172a] via-[#131b36] to-[#1e1b4b] border-b border-indigo-950/90 shadow-sm text-white select-none">
+      {/* Left Merged Brand Zone + Minimalist Chevron Sidebar Collapse Toggle */}
+      <div className="w-[244px] lg:w-[260px] h-full shrink-0 flex items-center justify-between px-4 gap-2 border-r border-white/10">
         <button
           type="button"
           onClick={onBrandClick}
-          className="flex items-center gap-2.5 text-left min-w-0 hover:opacity-90 transition-opacity"
+          className="flex items-center gap-2.5 text-left min-w-0 hover:opacity-90 transition-opacity cursor-pointer"
         >
           <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#6d28d9] via-[#7c3aed] to-[#6366f1] flex items-center justify-center shadow-md shadow-violet-900/40 text-white shrink-0 ring-1 ring-white/20">
             <Activity className="w-4 h-4 stroke-[2.4]" />
           </div>
           <div className="min-w-0">
-            <span className="font-bold text-[16px] tracking-[-0.03em] text-white block leading-none truncate">
+            <span className="font-bold text-[15.5px] tracking-[-0.03em] text-white block leading-none truncate">
               LeadPulse
             </span>
-            <span className="text-[10px] font-semibold text-violet-300 block mt-0.5 truncate">
+            <span className="text-[10px] font-medium text-violet-300 block mt-0.5 truncate">
               Revenue Intelligence
             </span>
           </div>
@@ -179,14 +178,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           <button
             type="button"
             onClick={onToggleSidebar}
-            title={isSidebarCollapsed ? 'Expand sidebar menu' : 'Collapse sidebar to icons'}
-            aria-label={isSidebarCollapsed ? 'Expand sidebar menu' : 'Collapse sidebar to icons'}
-            className="w-8 h-8 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 flex items-center justify-center text-slate-200 hover:text-white transition-all shrink-0 cursor-pointer"
+            title={isSidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+            aria-label={isSidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+            className="w-7 h-7 rounded-full hover:bg-white/[0.14] border border-transparent hover:border-white/15 flex items-center justify-center text-slate-300 hover:text-white transition-all shrink-0 cursor-pointer"
           >
             {isSidebarCollapsed ? (
-              <PanelLeftOpen className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4 stroke-[2.2]" />
             ) : (
-              <PanelLeftClose className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4 stroke-[2.2]" />
             )}
           </button>
         )}
@@ -336,7 +335,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             )}
           </div>
 
-          <EnterpriseDateRangePicker dark />
+          <TopBarAnnotationButton />
 
           {/* Notification Bell */}
           <div className="relative">
@@ -344,33 +343,41 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               type="button"
               aria-label="Notifications"
               onClick={() => setShowNotifications(!showNotifications)}
-              className="relative w-9 h-9 rounded-full bg-white/[0.10] border border-white/20 flex items-center justify-center text-slate-100 hover:text-white hover:bg-white/[0.18] transition-colors cursor-pointer"
+              className="relative w-9 h-9 rounded-full bg-white/[0.06] border border-white/[0.12] flex items-center justify-center text-slate-200 hover:text-white hover:bg-white/[0.12] hover:border-white/25 transition-colors cursor-pointer"
             >
               <Bell className="w-4 h-4 text-slate-100" />
-              <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-[#131b36]" />
+              {(notifications.length > 0 || sampleNotifications.length > 0) && (
+                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-[#131b36]" />
+              )}
             </button>
 
             {showNotifications && (
-              <div className="absolute right-0 top-12 z-50 w-88 bg-white rounded-2xl shadow-2xl border border-[#e2e8f0] p-4 animate-in fade-in zoom-in-95 duration-150">
+              <div className="absolute right-0 top-12 z-50 w-80 bg-white rounded-2xl shadow-2xl border border-[#e2e8f0] p-4 animate-in fade-in zoom-in-95 duration-150 text-[#0f172a]">
                 <div className="flex items-center justify-between pb-3 border-b border-[#e2e8f0]">
                   <span className="text-xs font-semibold text-[#0f172a]">System Telemetry &amp; Alerts</span>
                   <span className="text-[10px] font-semibold text-[#7c3aed] bg-[#ede9fe] px-2.5 py-0.5 rounded-full border border-purple-200">
-                    3 Real-time Events
+                    {notifications.length + sampleNotifications.length} Alerts
                   </span>
                 </div>
                 <div className="divide-y divide-[#f1f5f9] max-h-72 overflow-y-auto mt-1">
-                  {sampleNotifications.map((n) => (
-                    <div key={n.id} className="py-2.5 hover:bg-[#f8fafc] px-2 rounded-xl transition-colors cursor-pointer">
-                      <div className="flex items-center justify-between text-xs font-semibold text-[#0f172a]">
-                        <span className="flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-[#7c3aed]" />
-                          <span>{n.title}</span>
-                        </span>
-                        <span className="text-[10px] tabular-nums font-bold text-[#334155]">{n.time}</span>
-                      </div>
-                      <p className="text-[11.5px] font-medium text-[#334155] mt-1 pl-3.5">{n.desc}</p>
+                  {sampleNotifications.length === 0 && notifications.length === 0 ? (
+                    <div className="py-5 text-center text-xs font-medium text-[#64748b]">
+                      All caught up · No unread telemetry alerts
                     </div>
-                  ))}
+                  ) : (
+                    sampleNotifications.map((n) => (
+                      <div key={n.id} className="py-2.5 hover:bg-[#f8fafc] px-2 rounded-xl transition-colors cursor-pointer">
+                        <div className="flex items-center justify-between text-xs font-semibold text-[#0f172a]">
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-[#7c3aed]" />
+                            <span>{n.title}</span>
+                          </span>
+                          <span className="text-[10px] tabular-nums font-bold text-[#334155]">{n.time}</span>
+                        </div>
+                        <p className="text-[11.5px] font-medium text-[#334155] mt-1 pl-3.5">{n.desc}</p>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             )}

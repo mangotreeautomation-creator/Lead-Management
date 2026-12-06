@@ -5,6 +5,7 @@ import { useApp, resolveActiveDateRange } from '../../../context/AppContext';
 import { themeLabApi } from '../../../lib/api';
 import { exportToXLSX } from '../../../utils/exportUtils';
 import { MiniBarChart, MiniBarDetail } from '../../dashboard/MiniBarChart';
+import { AnimatedNumber } from '../../ui/AnimatedNumber';
 import { MetaPerformanceTrendCard } from './MetaPerformanceTrendCard';
 import { MetaAdFunnelCard } from './MetaAdFunnelCard';
 import { MetaPlacementVideoGrid } from './MetaPlacementVideoGrid';
@@ -70,11 +71,13 @@ export const MarketingView: React.FC = () => {
   const [rawRows, setRawRows] = useState<any[]>([]);
   const [analytics, setAnalytics] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasError, setHasError] = useState(false);
 
   const effectiveSearch = searchTerm || globalSearch || '';
 
   const loadMeta = useCallback(async () => {
     setIsLoading(true);
+    setHasError(false);
     try {
       const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
       const [rawRes, aRes] = await Promise.all([
@@ -88,6 +91,7 @@ export const MarketingView: React.FC = () => {
       setRawRows(Array.isArray(rawRes?.data) ? rawRes.data : []);
       setAnalytics(aRes || null);
     } catch {
+      setHasError(true);
       setRawRows([]);
       setAnalytics(null);
     } finally {
@@ -213,16 +217,16 @@ export const MarketingView: React.FC = () => {
       {/* Row 1: Signature 4 Meta Executive KPI Cards with MiniBarChart */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
         {/* KPI 1: Meta Ad Spend */}
-        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 p-5 flex items-end justify-between gap-3">
+        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 px-4 py-5 xl:px-5 flex items-end justify-between gap-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#334155]">
               <IndianRupee className="w-3.5 h-3.5 text-[#7c3aed]" />
               <span>Total Meta Ad Spend</span>
             </div>
-            <div className="mt-2 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b]">
-              ₹{Math.round(totalSpend).toLocaleString('en-IN')}
+            <div className="mt-2 text-[26px] xl:text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b] whitespace-nowrap">
+              <AnimatedNumber prefix="₹" value={Math.round(totalSpend)} isLoading={isLoading} hasError={hasError} pendingMaxHint={210000} />
             </div>
-            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-50 text-[#6d28d9] text-[11px] font-semibold">
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-50 text-[#6d28d9] text-[11px] font-semibold whitespace-nowrap">
               <span>{allCampaigns.length} Campaigns · {rawRows.length} Rows</span>
             </div>
           </div>
@@ -230,16 +234,16 @@ export const MarketingView: React.FC = () => {
         </div>
 
         {/* KPI 2: Direct Meta Revenue & ROAS */}
-        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 p-5 flex items-end justify-between gap-3">
+        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 px-4 py-5 xl:px-5 flex items-end justify-between gap-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#334155]">
               <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
               <span>Meta Attributed Rev</span>
             </div>
-            <div className="mt-2 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b]">
-              ₹{Math.round(attributedRev).toLocaleString('en-IN')}
+            <div className="mt-2 text-[26px] xl:text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b] whitespace-nowrap">
+              <AnimatedNumber prefix="₹" value={Math.round(attributedRev)} isLoading={isLoading} hasError={hasError} pendingMaxHint={240000} />
             </div>
-            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold tabular-nums">
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold tabular-nums whitespace-nowrap">
               <span>{directRoas.toFixed(2)}x Direct · {kpis.blendedRoas || 0}x Store</span>
             </div>
           </div>
@@ -247,16 +251,16 @@ export const MarketingView: React.FC = () => {
         </div>
 
         {/* KPI 3: Clicks, CTR & CPC */}
-        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 p-5 flex items-end justify-between gap-3">
+        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 px-4 py-5 xl:px-5 flex items-end justify-between gap-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#334155]">
               <MousePointerClick className="w-3.5 h-3.5 text-amber-600" />
               <span>Meta Clicks &amp; Efficiency</span>
             </div>
-            <div className="mt-2 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b]">
-              {totalClicks.toLocaleString('en-IN')}
+            <div className="mt-2 text-[26px] xl:text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b] whitespace-nowrap">
+              <AnimatedNumber value={totalClicks} isLoading={isLoading} hasError={hasError} pendingMaxHint={18000} />
             </div>
-            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-semibold tabular-nums">
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-semibold tabular-nums whitespace-nowrap">
               <span>{ctr}% CTR · ₹{cpc} CPC · ₹{cpm} CPM</span>
             </div>
           </div>
@@ -264,16 +268,16 @@ export const MarketingView: React.FC = () => {
         </div>
 
         {/* KPI 4: Verified Meta Buyers & CPA */}
-        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 p-5 flex items-end justify-between gap-3">
+        <div className="bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 px-4 py-5 xl:px-5 flex items-end justify-between gap-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#334155]">
               <Users className="w-3.5 h-3.5 text-rose-600" />
               <span>Meta Paid Buyers &amp; CPA</span>
             </div>
-            <div className="mt-2 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b]">
-              {metaPaidBuyers} <span className="text-lg font-semibold text-[#334155]">Paid</span>
+            <div className="mt-2 text-[26px] xl:text-[28px] leading-tight font-bold tracking-tight tabular-nums text-[#1e1b4b] whitespace-nowrap">
+              <AnimatedNumber value={metaPaidBuyers} isLoading={isLoading} hasError={hasError} pendingMaxHint={150} /> <span className="text-base font-semibold text-[#334155]">Paid</span>
             </div>
-            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[11px] font-semibold tabular-nums">
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[11px] font-semibold tabular-nums whitespace-nowrap">
               <span>₹{metaCpa.toLocaleString('en-IN')} CPA · {metaFailedLeads} Failed</span>
             </div>
           </div>

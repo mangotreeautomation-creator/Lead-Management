@@ -46,7 +46,16 @@ export const EChartBox: React.FC<EChartBoxProps> = ({
 
   useEffect(() => {
     if (chartRef.current) {
-      chartRef.current.setOption(option, { notMerge: true });
+      chartRef.current.setOption(
+        {
+          animationDuration: 2000,
+          animationDurationUpdate: 1400,
+          animationEasing: 'linear',
+          animationEasingUpdate: 'linear',
+          ...option,
+        },
+        { notMerge: true },
+      );
     }
   }, [option]);
 
