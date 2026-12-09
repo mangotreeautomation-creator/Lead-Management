@@ -1,5 +1,3 @@
-import nodemailer from 'nodemailer';
-import PDFDocument from 'pdfkit';
 import { eq, and, desc } from 'drizzle-orm';
 import { db, pool } from '../../database/client';
 import {
@@ -397,12 +395,18 @@ export class AutomationService {
     };
   }
 
+  private getNodemailer() {
+    // Lazy CJS require keeps serverless cold-start tiny
+    return require('nodemailer') as typeof import('nodemailer');
+  }
+
   async updateAndVerifySmtp(cfg: { host?: string; port?: number; user?: string; pass?: string }) {
     if (cfg.host) this.runtimeSmtp.host = cfg.host.trim();
     if (cfg.port) this.runtimeSmtp.port = Number(cfg.port);
     if (cfg.user) this.runtimeSmtp.user = cfg.user.trim();
     if (cfg.pass) this.runtimeSmtp.pass = cfg.pass.trim();
 
+    const nodemailer = this.getNodemailer();
     const transporter = nodemailer.createTransport({
       host: this.runtimeSmtp.host,
       port: this.runtimeSmtp.port,
@@ -655,77 +659,102 @@ Executive Note: {{memo}}`;
   }
 
   /**
-   * Generate a genuine printable A4 PDF Buffer via pdfkit
+   * Zero-dependency pure PDF 1.4 Executive A4 generator (100% Vercel Node 20/22/24 serverless safe)
    */
   async generateExecutivePdfBuffer(wf: any, rendered: { metrics: Record<string, any>; scopeLabel: string; cfg: any }): Promise<Buffer> {
     const m = rendered.metrics;
-    return new Promise((resolve, reject) => {
-      const doc = new PDFDocument({ size: 'A4', margin: 40 });
-      const chunks: Buffer[] = [];
-      doc.on('data', (chunk) => chunks.push(chunk));
-      doc.on('end', () => resolve(Buffer.concat(chunks)));
-      doc.on('error', reject);
+    const esc = (s: any) =>
+      String(s ?? '')
+        .replace(/[^\x20-\x7E]/g, (ch) => (ch === '₹' ? 'INR ' : ch === '·' || ch === '—' ? '-' : ''))
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)');
 
-      doc.rect(0, 0, doc.page.width, 86).fill('#4c1d95');
-      doc.fillColor('#ffffff').fontSize(10).text('GLOBALINCH · VASTUWHEEL EXECUTIVE BRIEFING', 40, 22);
-      doc.fontSize(17).text(wf.name || 'Executive Performance Report', 40, 38, { width: 515 });
-      doc.fontSize(9.5).text(`Period: ${rendered.scopeLabel}   |   Schedule: ${rendered.cfg?.dailyTime || '09:00 AM IST'}   |   Generated IST`, 40, 62);
+    const lines: string[] = [];
+    // Purple header banner
+    lines.push('0.298 0.114 0.584 rg');
+    lines.push('0 756 595 86 re f');
+    lines.push('1 1 1 rg');
+    lines.push(`BT /F2 10 Tf 40 818 Td (${esc('GLOBALINCH - VASTUWHEEL EXECUTIVE BRIEFING')}) Tj ET`);
+    lines.push(`BT /F2 16 Tf 40 796 Td (${esc(String(wf.name || 'Executive Performance Report').slice(0, 56))}) Tj ET`);
+    lines.push(`BT /F1 9 Tf 40 775 Td (${esc(`Period: ${rendered.scopeLabel}  |  Schedule: ${rendered.cfg?.dailyTime || '09:00 AM IST'}`)}) Tj ET`);
 
-      doc.fillColor('#0f172a').fontSize(12).text('1. Financial & Meta Ads Performance', 40, 108);
-      const boxes = [
-        { k: 'Gross Captured Revenue', v: `INR ${Number(m.gross || 0).toLocaleString('en-IN')}` },
-        { k: 'Meta Ad Spend', v: `INR ${Number(m.metaSpend || 0).toLocaleString('en-IN')}` },
-        { k: 'Blended ROAS', v: `${m.blendedRoas}x` },
-        { k: 'Net Profit After Ads', v: `INR ${Number(m.netProfit || 0).toLocaleString('en-IN')}` },
-        { k: 'Paid Buyers / Conv %', v: `${m.capturedCount} (${m.convPct}%)` },
-        { k: 'Net Bank Settlement', v: `INR ${Number(m.netSettlement || 0).toLocaleString('en-IN')}` },
-      ];
-      let y = 132;
-      boxes.forEach((b, idx) => {
-        const x = idx % 2 === 0 ? 40 : 305;
-        if (idx > 0 && idx % 2 === 0) y += 46;
-        doc.roundedRect(x, y, 250, 38, 6).fillAndStroke('#f8fafc', '#cbd5e1');
-        doc.fillColor('#475569').fontSize(8.5).text(b.k.toUpperCase(), x + 10, y + 7);
-        doc.fillColor('#0f172a').fontSize(12).text(b.v, x + 10, y + 19);
-      });
-
-      y += 66;
-      doc.fillColor('#5b21b6').fontSize(12).text('2. AI Telemate Calling & Recovery Pipeline', 40, y);
-      y += 20;
-      doc.roundedRect(40, y, 515, 56, 6).fillAndStroke('#f5f3ff', '#c4b5fd');
-      doc.fillColor('#1e1b4b').fontSize(10).text(
-        `AI Calls Triggered: ${m.aiCalled}    |    Calls Connected: ${m.aiConnected}    |    AI Recovered: ${m.aiRecovered} (INR ${Number(m.aiRecoveredRev || 0).toLocaleString('en-IN')})`,
-        52,
-        y + 12
-      );
-      doc.fillColor('#b91c1c').fontSize(10).text(
-        `Pending Recovery Queue: ${m.failedCount} Unrecovered Checkouts (INR ${Number(m.failedPool || 0).toLocaleString('en-IN')} Potential Pool)`,
-        52,
-        y + 32
-      );
-
-      y += 76;
-      doc.fillColor('#0f172a').fontSize(12).text('3. Top Performing Meta Campaigns', 40, y);
-      y += 18;
-      const camps: any[] = m.topCampaigns || [];
-      if (camps.length === 0) {
-        doc.fillColor('#64748b').fontSize(10).text('No attributed campaign rows in selected period.', 40, y);
-        y += 18;
-      } else {
-        camps.forEach((c: any) => {
-          doc.fillColor('#1e293b').fontSize(9.5).text(
-            `• ${String(c.meta_campaign_name || '').slice(0, 62)}   —   ${c.buyers} Buyers   |   INR ${Math.round(Number(c.rev || 0)).toLocaleString('en-IN')}`,
-            44,
-            y
-          );
-          y += 16;
-        });
-      }
-
-      y += 16;
-      doc.fillColor('#64748b').fontSize(8.5).text('Dispatched automatically by LeadPulse Enterprise Automation Hub.', 40, y);
-      doc.end();
+    // Section 1: Financial & Meta Ads KPIs
+    lines.push('0.059 0.090 0.165 rg');
+    lines.push(`BT /F2 12 Tf 40 726 Td (${esc('1. Financial & Meta Ads Performance')}) Tj ET`);
+    const boxes = [
+      { k: 'GROSS CAPTURED REVENUE', v: `INR ${Number(m.gross || 0).toLocaleString('en-IN')}` },
+      { k: 'META AD SPEND', v: `INR ${Number(m.metaSpend || 0).toLocaleString('en-IN')}` },
+      { k: 'BLENDED ROAS', v: `${m.blendedRoas}x` },
+      { k: 'NET PROFIT AFTER ADS', v: `INR ${Number(m.netProfit || 0).toLocaleString('en-IN')}` },
+      { k: 'PAID BUYERS / CONV %', v: `${m.capturedCount} (${m.convPct}%)` },
+      { k: 'NET BANK SETTLEMENT', v: `INR ${Number(m.netSettlement || 0).toLocaleString('en-IN')}` },
+    ];
+    boxes.forEach((b, idx) => {
+      const x = idx % 2 === 0 ? 40 : 305;
+      const row = Math.floor(idx / 2);
+      const y = 668 - row * 50;
+      lines.push('0.973 0.980 0.988 rg 0.796 0.835 0.882 RG');
+      lines.push(`${x} ${y} 250 40 re B`);
+      lines.push('0.278 0.333 0.412 rg');
+      lines.push(`BT /F1 8 Tf ${x + 10} ${y + 26} Td (${esc(b.k)}) Tj ET`);
+      lines.push('0.059 0.090 0.165 rg');
+      lines.push(`BT /F2 12 Tf ${x + 10} ${y + 10} Td (${esc(b.v)}) Tj ET`);
     });
+
+    // Section 2: AI Telemate Calling & Recovery
+    lines.push('0.357 0.129 0.714 rg');
+    lines.push(`BT /F2 12 Tf 40 532 Td (${esc('2. AI Telemate Calling & Recovery Pipeline')}) Tj ET`);
+    lines.push('0.961 0.953 1.000 rg 0.769 0.710 0.992 RG');
+    lines.push('40 468 515 54 re B');
+    lines.push('0.118 0.106 0.294 rg');
+    lines.push(`BT /F1 10 Tf 52 504 Td (${esc(`AI Calls Triggered: ${m.aiCalled}   |   Connected: ${m.aiConnected}   |   AI Recovered: ${m.aiRecovered} (INR ${Number(m.aiRecoveredRev || 0).toLocaleString('en-IN')})`)}) Tj ET`);
+    lines.push('0.725 0.110 0.110 rg');
+    lines.push(`BT /F1 10 Tf 52 482 Td (${esc(`Pending Recovery Queue: ${m.failedCount} Unrecovered Checkouts (INR ${Number(m.failedPool || 0).toLocaleString('en-IN')} Pool)`)}) Tj ET`);
+
+    // Section 3: Top Campaigns
+    lines.push('0.059 0.090 0.165 rg');
+    lines.push(`BT /F2 12 Tf 40 434 Td (${esc('3. Top Performing Meta Campaigns')}) Tj ET`);
+    const camps: any[] = m.topCampaigns || [];
+    let cy = 412;
+    if (camps.length === 0) {
+      lines.push('0.392 0.455 0.545 rg');
+      lines.push(`BT /F1 10 Tf 44 ${cy} Td (${esc('No attributed campaign rows in selected period.')}) Tj ET`);
+    } else {
+      camps.slice(0, 6).forEach((c: any) => {
+        lines.push('0.118 0.161 0.231 rg');
+        const txt = `- ${String(c.meta_campaign_name || '').slice(0, 56)}  |  ${c.buyers} Buyers  |  INR ${Math.round(Number(c.rev || 0)).toLocaleString('en-IN')}`;
+        lines.push(`BT /F1 9.5 Tf 44 ${cy} Td (${esc(txt)}) Tj ET`);
+        cy -= 18;
+      });
+    }
+
+    lines.push('0.392 0.455 0.545 rg');
+    lines.push(`BT /F1 8.5 Tf 40 42 Td (${esc('Dispatched automatically by LeadPulse Enterprise Automation Hub.')}) Tj ET`);
+
+    const streamContent = lines.join('\n');
+    const objs = [
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>\nendobj\n',
+      `4 0 obj\n<< /Length ${Buffer.byteLength(streamContent, 'utf8')} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
+      '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+      '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
+    ];
+
+    let pdf = '%PDF-1.4\n';
+    const offsets: number[] = [0];
+    for (const o of objs) {
+      offsets.push(Buffer.byteLength(pdf, 'utf8'));
+      pdf += o;
+    }
+    const xrefPos = Buffer.byteLength(pdf, 'utf8');
+    pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i < offsets.length; i++) {
+      pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+    }
+    pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+    return Buffer.from(pdf, 'utf8');
   }
 
   /**
@@ -819,6 +848,7 @@ Executive Note: {{memo}}`;
 
     // 2. Real SMTP Email Dispatch (HTML + optional Email PDF)
     if (sendEmail && emailTargets.length > 0) {
+      const nodemailer = this.getNodemailer();
       const transporter = nodemailer.createTransport({
         host: this.runtimeSmtp.host,
         port: this.runtimeSmtp.port,
