@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useMemo } from 'react';
 import { themeLabApi } from '../../lib/api';
+import { MetaCreativeThumb } from '../ui/MetaCreativeThumb';
 import { PlayableAdSummary } from './MetaVideoPlayerModal';
 import {
   X,
@@ -358,18 +359,12 @@ export const CampaignOverviewModal: React.FC<CampaignOverviewModalProps> = ({
                         className="text-left p-4 rounded-xl bg-white border border-slate-200/80 hover:border-violet-400 hover:shadow-md transition-all group space-y-3"
                       >
                         <div className="flex items-start gap-3">
-                          <div className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-200 shrink-0 bg-slate-900 flex items-center justify-center">
-                            {ad.thumbnail_url ? (
-                              <img src={ad.thumbnail_url} alt={ad.ad_name} className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform" />
-                            ) : (
-                              <Film className="w-6 h-6 text-violet-300" />
-                            )}
-                            <span className="absolute inset-0 bg-black/35 group-hover:bg-black/20 flex items-center justify-center transition-colors">
-                              <span className="w-7 h-7 rounded-full bg-white/95 text-[#6d28d9] flex items-center justify-center shadow-md">
-                                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                              </span>
-                            </span>
-                          </div>
+                          <MetaCreativeThumb
+                            adId={ad.ad_id}
+                            src={ad.thumbnail_url}
+                            className="w-16 h-16 rounded-xl group-hover:scale-105 transition-transform"
+                            showPlayBadge
+                          />
                           <div className="min-w-0 flex-1">
                             <span
                               className={`inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${

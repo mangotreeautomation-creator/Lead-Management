@@ -11,6 +11,7 @@ import { MetaAdFunnelCard } from './MetaAdFunnelCard';
 import { MetaPlacementVideoGrid } from './MetaPlacementVideoGrid';
 import { CampaignOverviewModal } from '../../modals/CampaignOverviewModal';
 import { MetaVideoPlayerModal, PlayableAdSummary } from '../../modals/MetaVideoPlayerModal';
+import { MetaCreativeThumb } from '../../ui/MetaCreativeThumb';
 import {
   TrendingUp,
   Download,
@@ -512,20 +513,12 @@ export const MarketingView: React.FC = () => {
                     >
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-3">
-                          <div className="relative w-11 h-11 rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-slate-900 flex items-center justify-center">
-                            {a.thumbnail_url ? (
-                              <img
-                                src={a.thumbnail_url}
-                                alt={a.ad_name}
-                                className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform"
-                              />
-                            ) : (
-                              <Video className="w-4 h-4 text-violet-300" />
-                            )}
-                            <span className="absolute inset-0 bg-black/30 flex items-center justify-center">
-                              <Play className="w-3.5 h-3.5 text-white fill-white" />
-                            </span>
-                          </div>
+                          <MetaCreativeThumb
+                            adId={a.ad_id}
+                            src={a.thumbnail_url}
+                            className="w-11 h-11 rounded-lg"
+                            showPlayBadge
+                          />
                           <div className="min-w-0">
                             <div className="font-semibold text-[#1e1b4b] truncate max-w-[320px]">
                               {a.ad_name}

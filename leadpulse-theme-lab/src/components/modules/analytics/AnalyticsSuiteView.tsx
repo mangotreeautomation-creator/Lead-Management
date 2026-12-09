@@ -11,6 +11,8 @@ import { StrategySimulatorCard } from './StrategySimulatorCard';
 import { AudienceCohortDeepGrid } from './AudienceCohortDeepGrid';
 import { TimingStrategyGrid } from './TimingStrategyGrid';
 import { AnalyticsDeepDiveView, AnalyticsDeepDiveTopic } from './AnalyticsDeepDiveView';
+import { MetaCreativeThumb } from '../../ui/MetaCreativeThumb';
+import { MetaVideoPlayerModal, PlayableAdSummary } from '../../modals/MetaVideoPlayerModal';
 import {
   TrendingUp,
   Target,
@@ -90,6 +92,7 @@ export const AnalyticsSuiteView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'ALL' | 'SIMULATOR' | 'META' | 'FUNNEL' | 'PAYMENTS'>('ALL');
   const [matrixMode, setMatrixMode] = useState<'campaigns' | 'adsets'>('campaigns');
   const [deepDiveTopic, setDeepDiveTopic] = useState<AnalyticsDeepDiveTopic | null>(null);
+  const [selectedAd, setSelectedAd] = useState<PlayableAdSummary | null>(null);
 
   const fetchAnalytics = useCallback(async () => {
     setIsLoading(true);
@@ -1134,18 +1137,18 @@ export const AnalyticsSuiteView: React.FC = () => {
                 const maxRev = Math.max(1, ...topAds.map((x) => Number(x.revenue || 0)));
                 const w = Math.max(4, Math.round((Number(ad.revenue || 0) / maxRev) * 100));
                 return (
-                  <div key={ad.ad_id} className="p-3 rounded-xl bg-[#f8fafc] border border-slate-200/70 flex items-center gap-3">
-                    {ad.thumbnail_url ? (
-                      <img
-                        src={ad.thumbnail_url}
-                        alt={ad.ad_name}
-                        className="w-11 h-11 rounded-lg object-cover border border-slate-200 shrink-0 bg-slate-100"
-                      />
-                    ) : (
-                      <div className="w-11 h-11 rounded-lg bg-violet-50 border border-violet-100 flex items-center justify-center shrink-0">
-                        <Video className="w-4 h-4 text-[#7c3aed]" />
-                      </div>
-                    )}
+                  <button
+                    key={ad.ad_id}
+                    type="button"
+                    onClick={() => setSelectedAd(ad)}
+                    className="w-full text-left p-3 rounded-xl bg-[#f8fafc] border border-slate-200/70 hover:border-violet-300 hover:bg-white transition-all flex items-center gap-3 cursor-pointer"
+                  >
+                    <MetaCreativeThumb
+                      adId={ad.ad_id}
+                      src={ad.thumbnail_url}
+                      className="w-11 h-11 rounded-lg"
+                      showPlayBadge
+                    />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-[#1e1b4b] truncate" title={ad.ad_name}>
@@ -1168,7 +1171,7 @@ export const AnalyticsSuiteView: React.FC = () => {
                         </span>
                       </div>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -1387,6 +1390,7 @@ export const AnalyticsSuiteView: React.FC = () => {
           </div>
         </>
       )}
+      <MetaVideoPlayerModal ad={selectedAd} onClose={() => setSelectedAd(null)} />
     </div>
   );
 };
