@@ -851,6 +851,26 @@ export class ApiClient {
     return this.request(`/journeys/raw-meta${q ? `?${q}` : ''}`);
   }
 
+  async getCampaignOverview(
+    campaignId: string,
+    params: { excludeTests?: boolean; startDate?: string; endDate?: string } = {}
+  ): Promise<any> {
+    if (!this.isWorkspaceActiveWithData() || !campaignId) {
+      return { campaign: null, dailySeries: [], adsets: [], ads: [], placements: [], funnels: [], recentJourneys: [] };
+    }
+    const sp = new URLSearchParams();
+    if (params.excludeTests !== undefined) sp.set('excludeTests', String(params.excludeTests));
+    if (params.startDate) sp.set('startDate', params.startDate);
+    if (params.endDate) sp.set('endDate', params.endDate);
+    const q = sp.toString();
+    return this.request(`/journeys/campaign-overview/${encodeURIComponent(campaignId)}${q ? `?${q}` : ''}`);
+  }
+
+  async getMetaAdMedia(adId: string): Promise<any> {
+    if (!adId) return null;
+    return this.request(`/meta-ads/ad-media/${encodeURIComponent(adId)}`);
+  }
+
   // Automation Hub
   async getAutomations(): Promise<any> {
     return this.request('/automations');
@@ -875,6 +895,27 @@ export class ApiClient {
     return this.request(`/automations/${id}/send-whatsapp`, {
       method: 'POST',
       body: JSON.stringify(body || {}),
+    });
+  }
+
+  async dispatchAutomationAll(
+    id: string,
+    body?: { customerPhone?: string; customerName?: string; paymentLink?: string }
+  ): Promise<any> {
+    return this.request(`/automations/${id}/dispatch`, {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    });
+  }
+
+  async getSmtpConfig(): Promise<any> {
+    return this.request('/automations/smtp-config');
+  }
+
+  async saveSmtpConfig(body: { host?: string; port?: number; user?: string; pass?: string }): Promise<any> {
+    return this.request('/automations/smtp-config', {
+      method: 'POST',
+      body: JSON.stringify(body),
     });
   }
 

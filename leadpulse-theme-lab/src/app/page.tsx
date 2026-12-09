@@ -18,6 +18,8 @@ import { DedicatedModuleView } from '../components/modules/DedicatedModuleView';
 import { MarketingView } from '../components/modules/marketing/MarketingView';
 import { RazorpayPaymentsView } from '../components/modules/razorpay/RazorpayPaymentsView';
 import { CustomerDetailModal } from '../components/modules/customers/CustomerDetailModal';
+import { CampaignOverviewModal } from '../components/modals/CampaignOverviewModal';
+import { MetaVideoPlayerModal, PlayableAdSummary } from '../components/modals/MetaVideoPlayerModal';
 import { MasterGatewayPortal } from '../components/modules/gateway/MasterGatewayPortal';
 import { FloatingGroqCopilot } from '../components/copilot/FloatingGroqCopilot';
 import { EnterpriseDateRangePicker } from '../components/ui/EnterpriseDateRangePicker';
@@ -110,6 +112,8 @@ export default function ThemeLabDashboardPage() {
   const [analyticsSnapshot, setAnalyticsSnapshot] = useState<any>(null);
   const [selectedJourney, setSelectedJourney] = useState<CustomerJourneyItem | null>(null);
   const [cohortModalStage, setCohortModalStage] = useState<CohortStageKey | null>(null);
+  const [selectedMetaCampaign, setSelectedMetaCampaign] = useState<{ campaign_id: string; campaign_name?: string } | null>(null);
+  const [selectedVideoAd, setSelectedVideoAd] = useState<PlayableAdSummary | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hasBackendError, setHasBackendError] = useState<boolean>(false);
 
@@ -663,6 +667,9 @@ export default function ThemeLabDashboardPage() {
                     <TopMetaCampaignsCard
                       campaigns={topCampaigns}
                       onNavigateAnalytics={() => setActiveModule('analytics')}
+                      onSelectCampaign={(c) =>
+                        setSelectedMetaCampaign({ campaign_id: c.campaign_id, campaign_name: c.campaign_name })
+                      }
                     />
                     <LandingFunnelEfficiencyCard
                       funnels={topFunnels}
@@ -823,6 +830,15 @@ export default function ThemeLabDashboardPage() {
         onInspectJourney={(j) => setSelectedJourney(j)}
       />
       <JourneyDetailDrawer journey={selectedJourney} onClose={() => setSelectedJourney(null)} />
+      <CampaignOverviewModal
+        campaignId={selectedMetaCampaign?.campaign_id || null}
+        campaignName={selectedMetaCampaign?.campaign_name}
+        startDate={resolveActiveDateRange(dateRange, customDateRange).startDate}
+        endDate={resolveActiveDateRange(dateRange, customDateRange).endDate}
+        onClose={() => setSelectedMetaCampaign(null)}
+        onPlayAd={(ad) => setSelectedVideoAd(ad)}
+      />
+      <MetaVideoPlayerModal ad={selectedVideoAd} onClose={() => setSelectedVideoAd(null)} />
       <CustomerDetailModal />
       <FloatingGroqCopilot />
       <FloatingKalamDock />

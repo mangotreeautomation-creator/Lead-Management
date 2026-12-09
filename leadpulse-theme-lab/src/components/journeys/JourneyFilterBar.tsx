@@ -108,8 +108,14 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
   onRebuild,
   isRebuilding = false,
 }) => {
+  type FilterCategoryId = 'COMBINED' | 'RAZORPAY' | 'META' | 'LANDING';
+  type SourceBucketId = 'RAZORPAY' | 'META' | 'LANDING' | 'AI';
+
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
+  const [filterScope, setFilterScope] = useState<FilterCategoryId>('COMBINED');
+  const [hoveredSource, setHoveredSource] = useState<SourceBucketId>('RAZORPAY');
   const [hoveredParam, setHoveredParam] = useState<string>('finalStatus');
+  const [optionSearch, setOptionSearch] = useState('');
   const [isColumnsOpen, setIsColumnsOpen] = useState(false);
 
   const filterRef = useRef<HTMLDivElement>(null);
@@ -142,20 +148,39 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
     });
   };
 
-  const parameterDefinitions = [
+  const parameterDefinitions: Array<{
+    key: string;
+    category: SourceBucketId;
+    label: string;
+    icon: any;
+    multi?: boolean;
+    options: Array<{ value: string; label: string }>;
+  }> = [
     {
       key: 'finalStatus',
+      category: 'RAZORPAY',
       label: 'Final Outcome (Last End)',
       icon: CreditCard,
+      multi: true,
       options: [
         { value: 'CAPTURED', label: 'CAPTURED (Paid / Recovered)' },
         { value: 'FAILED', label: 'FAILED ONLY (Never Paid)' },
       ],
     },
     {
+      key: 'paymentMethod',
+      category: 'RAZORPAY',
+      label: 'Payment Method',
+      icon: CreditCard,
+      multi: true,
+      options: (filterOptions.methods || ['upi', 'card', 'netbanking', 'wallet']).map((m) => ({ value: m, label: m.toUpperCase() })),
+    },
+    {
       key: 'minFailedCount',
+      category: 'RAZORPAY',
       label: 'Failed Attempts Count',
       icon: AlertOctagon,
+      multi: false,
       options: [
         { value: '1', label: '1+ Failed Attempts' },
         { value: '2', label: '2+ Failed Attempts' },
@@ -165,8 +190,10 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
     },
     {
       key: 'upgradeStatus',
+      category: 'RAZORPAY',
       label: 'Upgrade / Bump Status',
       icon: Sparkles,
+      multi: true,
       options: [
         { value: 'ANY_UPGRADE', label: 'Any Upgrade / Bump Taken' },
         { value: 'CAPTURED', label: 'Upgrade Taken (₹1,799)' },
@@ -176,63 +203,75 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
       ],
     },
     {
-      key: 'landingFunnel',
-      label: 'Landing Funnel (Route)',
-      icon: Globe,
-      options: (filterOptions.funnels || ['fb4', 'sales', 'fb1', 'main', 'qr_direct']).map((f) => ({ value: f, label: `/${f}` })),
-    },
-    {
-      key: 'reportLanguage',
-      label: 'Report Language',
-      icon: MessageSquare,
-      options: (filterOptions.languages || []).map((l) => ({ value: l, label: l })),
-    },
-    {
       key: 'metaCampaignId',
+      category: 'META',
       label: 'Meta Campaign',
       icon: TrendingUp,
+      multi: true,
       options: (filterOptions.campaigns || []).map((c) => ({ value: c.campaign_id, label: c.campaign_name })),
     },
     {
       key: 'metaAdsetId',
+      category: 'META',
       label: 'Meta Ad Set',
       icon: Layers,
+      multi: true,
       options: (filterOptions.adsets || []).map((a) => ({ value: a.adset_id, label: `${a.adset_name} (${a.adset_id})` })),
     },
     {
       key: 'metaAdId',
+      category: 'META',
       label: 'Meta Ad / Video',
       icon: Film,
+      multi: true,
       options: (filterOptions.ads || []).map((a) => ({ value: a.ad_id, label: a.ad_name })),
     },
     {
       key: 'placement',
+      category: 'META',
       label: 'Placement / Medium',
       icon: MapPin,
+      multi: true,
       options: (filterOptions.placements || []).map((p) => ({ value: p, label: p.replace(/_/g, ' ') })),
     },
     {
       key: 'attributionStatus',
+      category: 'META',
       label: 'Meta Attribution Match',
       icon: ShieldCheck,
+      multi: true,
       options: (filterOptions.attribution_statuses || []).map((s) => ({ value: s, label: s.replace(/_/g, ' ') })),
     },
     {
-      key: 'paymentMethod',
-      label: 'Payment Method',
-      icon: CreditCard,
-      options: (filterOptions.methods || ['upi', 'card', 'netbanking', 'wallet']).map((m) => ({ value: m, label: m.toUpperCase() })),
+      key: 'landingFunnel',
+      category: 'LANDING',
+      label: 'Landing Funnel (Route)',
+      icon: Globe,
+      multi: true,
+      options: (filterOptions.funnels || ['fb4', 'sales', 'fb1', 'main', 'qr_direct']).map((f) => ({ value: f, label: `/${f}` })),
+    },
+    {
+      key: 'reportLanguage',
+      category: 'LANDING',
+      label: 'Report Language',
+      icon: MessageSquare,
+      multi: true,
+      options: (filterOptions.languages || []).map((l) => ({ value: l, label: l })),
     },
     {
       key: 'propertyType',
+      category: 'LANDING',
       label: 'Property Type',
       icon: Home,
+      multi: true,
       options: (filterOptions.property_types || ['Own Property', 'Rental Property']).map((p) => ({ value: p, label: p })),
     },
     {
       key: 'aiCallStatus',
+      category: 'AI',
       label: 'AI Telemate Call Status',
       icon: Bot,
+      multi: true,
       options: [
         { value: 'NOT_CALLED', label: 'Awaiting AI Call (Not Called)' },
         { value: 'NOT_REQUIRED', label: 'Direct Paid (No AI Call Needed)' },
@@ -245,8 +284,10 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
     },
     {
       key: 'aiCallOutcome',
+      category: 'AI',
       label: 'AI Telemate Outcome',
       icon: PhoneCall,
+      multi: true,
       options: (filterOptions.ai_call_outcomes && filterOptions.ai_call_outcomes.length > 0
         ? filterOptions.ai_call_outcomes
         : ['Pending Integration']
@@ -254,23 +295,61 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
     },
   ];
 
-  const activeParamDef = parameterDefinitions.find((p) => p.key === hoveredParam) || parameterDefinitions[0];
+  const sourceBuckets: Array<{ id: SourceBucketId; label: string; desc: string; icon: any }> = [
+    { id: 'RAZORPAY', label: 'Razorpay Gateway', desc: 'Outcome, method, retries, bump', icon: CreditCard },
+    { id: 'META', label: 'Meta Ads Engine', desc: 'Campaign, ad set, creative, Reels', icon: TrendingUp },
+    { id: 'LANDING', label: 'Landing Pages & CRM', desc: 'Routes /fb4 /sales, language', icon: Globe },
+    { id: 'AI', label: 'AI Telemate', desc: 'Recovery calls & outcomes', icon: Bot },
+  ];
 
-  const getCurrentFilterValue = (key: string): string => {
-    if (key === 'minFailedCount') return filters.minFailedCount > 0 ? String(filters.minFailedCount) : 'ALL';
-    return (filters as any)[key] || 'ALL';
+  const getSelectedValues = (key: string): string[] => {
+    if (key === 'minFailedCount') return filters.minFailedCount > 0 ? [String(filters.minFailedCount)] : [];
+    const raw = String((filters as any)[key] || 'ALL');
+    if (!raw || raw === 'ALL') return [];
+    return raw.split(',').map((s) => s.trim()).filter(Boolean);
   };
 
-  const setFilterParam = (key: string, val: string) => {
+  const toggleFilterParam = (key: string, val: string, multi = true) => {
     onChange((prev) => {
       if (key === 'minFailedCount') {
         const num = val === 'ALL' ? 0 : parseInt(val, 10);
         return { ...prev, minFailedCount: prev.minFailedCount === num ? 0 : num };
       }
-      const current = (prev as any)[key];
-      return { ...prev, [key]: current === val ? 'ALL' : val };
+      if (val === 'ALL') {
+        return { ...prev, quickTab: 'ALL', [key]: 'ALL' };
+      }
+      const raw = String((prev as any)[key] || 'ALL');
+      const existing = raw && raw !== 'ALL' ? raw.split(',').map((s) => s.trim()).filter(Boolean) : [];
+      if (!multi) {
+        return { ...prev, quickTab: 'ALL', [key]: existing.includes(val) ? 'ALL' : val };
+      }
+      const next = existing.includes(val) ? existing.filter((v) => v !== val) : [...existing, val];
+      return { ...prev, quickTab: 'ALL', [key]: next.length > 0 ? next.join(',') : 'ALL' };
     });
   };
+
+  const getCategorySelectedCount = (bucket: SourceBucketId) =>
+    parameterDefinitions
+      .filter((p) => p.category === bucket)
+      .reduce((acc, p) => acc + getSelectedValues(p.key).length, 0);
+
+  const visibleParameters =
+    filterScope === 'COMBINED'
+      ? parameterDefinitions.filter((p) => p.category === hoveredSource)
+      : filterScope === 'LANDING'
+        ? parameterDefinitions.filter((p) => p.category === 'LANDING' || p.category === 'AI')
+        : parameterDefinitions.filter((p) => p.category === filterScope);
+
+  const activeParamDef =
+    visibleParameters.find((p) => p.key === hoveredParam) ||
+    visibleParameters[0] ||
+    parameterDefinitions[0];
+
+  const filteredParamOptions = activeParamDef.options.filter((opt) =>
+    !optionSearch.trim()
+      ? true
+      : opt.label.toLowerCase().includes(optionSearch.trim().toLowerCase()),
+  );
 
   const clearAllFilters = () => {
     onChange((prev) => ({
@@ -303,16 +382,22 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
   if (filters.landingFunnel !== 'ALL') activeChips.push({ key: 'landingFunnel', label: 'Funnel', value: `/${filters.landingFunnel}`, onRemove: () => onChange((p) => ({ ...p, landingFunnel: 'ALL' })) });
   if (filters.reportLanguage !== 'ALL') activeChips.push({ key: 'reportLanguage', label: 'Language', value: filters.reportLanguage, onRemove: () => onChange((p) => ({ ...p, reportLanguage: 'ALL' })) });
   if (filters.metaCampaignId !== 'ALL') {
-    const cname = filterOptions.campaigns?.find((c) => c.campaign_id === filters.metaCampaignId)?.campaign_name || filters.metaCampaignId;
-    activeChips.push({ key: 'metaCampaignId', label: 'Campaign', value: cname, onRemove: () => onChange((p) => ({ ...p, metaCampaignId: 'ALL' })) });
+    const names = filters.metaCampaignId
+      .split(',')
+      .map((id) => filterOptions.campaigns?.find((c) => c.campaign_id === id.trim())?.campaign_name || id.trim());
+    activeChips.push({ key: 'metaCampaignId', label: 'Campaign', value: names.join(', '), onRemove: () => onChange((p) => ({ ...p, metaCampaignId: 'ALL' })) });
   }
   if (filters.metaAdsetId !== 'ALL') {
-    const aname = filterOptions.adsets?.find((a) => a.adset_id === filters.metaAdsetId)?.adset_name || filters.metaAdsetId;
-    activeChips.push({ key: 'metaAdsetId', label: 'Ad Set', value: aname, onRemove: () => onChange((p) => ({ ...p, metaAdsetId: 'ALL' })) });
+    const names = filters.metaAdsetId
+      .split(',')
+      .map((id) => filterOptions.adsets?.find((a) => a.adset_id === id.trim())?.adset_name || id.trim());
+    activeChips.push({ key: 'metaAdsetId', label: 'Ad Set', value: names.join(', '), onRemove: () => onChange((p) => ({ ...p, metaAdsetId: 'ALL' })) });
   }
   if (filters.metaAdId !== 'ALL') {
-    const adname = filterOptions.ads?.find((a) => a.ad_id === filters.metaAdId)?.ad_name || filters.metaAdId;
-    activeChips.push({ key: 'metaAdId', label: 'Ad', value: adname, onRemove: () => onChange((p) => ({ ...p, metaAdId: 'ALL' })) });
+    const names = filters.metaAdId
+      .split(',')
+      .map((id) => filterOptions.ads?.find((a) => a.ad_id === id.trim())?.ad_name || id.trim());
+    activeChips.push({ key: 'metaAdId', label: 'Ad', value: names.join(', '), onRemove: () => onChange((p) => ({ ...p, metaAdId: 'ALL' })) });
   }
   if (filters.placement !== 'ALL') activeChips.push({ key: 'placement', label: 'Placement', value: filters.placement, onRemove: () => onChange((p) => ({ ...p, placement: 'ALL' })) });
   if (filters.attributionStatus !== 'ALL') activeChips.push({ key: 'attributionStatus', label: 'Attribution', value: filters.attributionStatus, onRemove: () => onChange((p) => ({ ...p, attributionStatus: 'ALL' })) });
@@ -510,93 +595,271 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
           )}
         </div>
 
-        {/* + Add Parameter Dropdown */}
+        {/* + Add Parameter Multi-Select Staircase Dropdown */}
         <div className="relative" ref={filterRef}>
           <button
             type="button"
             onClick={() => setIsFilterMenuOpen(!isFilterMenuOpen)}
-            className="h-[40px] px-4 rounded-xl bg-[#ede9fe] text-[#7c3aed] border border-purple-200 hover:bg-purple-100 text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
+            className={`h-[40px] px-4 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all whitespace-nowrap ${
+              activeChips.length > 0
+                ? 'bg-[#7c3aed] text-white border-[#6d28d9] shadow-sm hover:bg-[#6d28d9]'
+                : 'bg-[#ede9fe] text-[#7c3aed] border-purple-200 hover:bg-purple-100'
+            }`}
           >
             <Filter className="w-3.5 h-3.5" />
             <span>+ Add Parameter</span>
+            {activeChips.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-white/25 text-white text-[10.5px] font-bold tabular-nums">
+                {activeChips.length}
+              </span>
+            )}
           </button>
 
           {isFilterMenuOpen && (
-            <div className="absolute right-0 top-11 z-50 w-[640px] max-w-[95vw] bg-white rounded-2xl shadow-2xl border border-[#e2e8f0] overflow-hidden flex divide-x divide-[#eef0f6] animate-in fade-in zoom-in-95 duration-150">
-              {/* Left: Parameter List */}
-              <div className="w-56 bg-[#f8fafc] p-2 space-y-0.5 max-h-[380px] overflow-y-auto shrink-0">
-                <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#334155]">
-                  Journey &amp; Attribution Parameters
+            <div className="absolute right-0 top-11 z-50 w-[760px] max-w-[95vw] bg-white rounded-2xl shadow-2xl border border-[#e2e8f0] overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-150">
+              {/* Top Mode Switcher Bar: Combined / Razorpay / Meta Ads / Landing Pages */}
+              <div className="px-3 py-2.5 bg-gradient-to-r from-[#f8f7ff] via-white to-[#f0fdf4] border-b border-[#e2e8f0] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: 'COMBINED', label: 'Combined (All)', count: activeChips.length },
+                    { id: 'RAZORPAY', label: 'Razorpay', count: getCategorySelectedCount('RAZORPAY') },
+                    { id: 'META', label: 'Meta Ads', count: getCategorySelectedCount('META') },
+                    { id: 'LANDING', label: 'Landing Pages & AI', count: getCategorySelectedCount('LANDING') + getCategorySelectedCount('AI') },
+                  ].map((tab) => {
+                    const isActive = filterScope === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setFilterScope(tab.id as FilterCategoryId);
+                          setOptionSearch('');
+                          if (tab.id === 'RAZORPAY') {
+                            setHoveredSource('RAZORPAY');
+                            setHoveredParam('finalStatus');
+                          } else if (tab.id === 'META') {
+                            setHoveredSource('META');
+                            setHoveredParam('metaCampaignId');
+                          } else if (tab.id === 'LANDING') {
+                            setHoveredSource('LANDING');
+                            setHoveredParam('landingFunnel');
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11.5px] font-semibold transition-all ${
+                          isActive
+                            ? 'bg-[#7c3aed] text-white shadow-xs'
+                            : 'bg-white text-[#334155] border border-slate-200 hover:border-violet-300 hover:text-[#1e1b4b]'
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        {tab.count > 0 && (
+                          <span
+                            className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                              isActive ? 'bg-white/25 text-white' : 'bg-[#ede9fe] text-[#6d28d9]'
+                            }`}
+                          >
+                            {tab.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
-                {parameterDefinitions.map((p) => {
-                  const Icon = p.icon;
-                  const active = hoveredParam === p.key;
-                  const hasVal = getCurrentFilterValue(p.key) !== 'ALL';
-                  return (
-                    <button
-                      key={p.key}
-                      type="button"
-                      onMouseEnter={() => setHoveredParam(p.key)}
-                      onClick={() => setHoveredParam(p.key)}
-                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-bold text-left transition-colors ${
-                        active ? 'bg-[#ede9fe] text-[#7c3aed]' : 'text-[#0f172a] hover:bg-white'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 truncate">
-                        <Icon className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">{p.label}</span>
-                      </span>
-                      <span className="flex items-center gap-1 shrink-0">
-                        {hasVal && <span className="w-2 h-2 rounded-full bg-[#7c3aed]" />}
-                        <ChevronRight className="w-3.5 h-3.5 text-[#475569]" />
-                      </span>
-                    </button>
-                  );
-                })}
+                <span className="text-[11px] font-semibold text-[#475569] tabular-nums">
+                  Multi-Select Checkbox Mode
+                </span>
               </div>
 
-              {/* Right: Live Parameter Values */}
-              <div className="flex-1 p-3 max-h-[380px] overflow-y-auto">
-                <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#f1f5f9]">
-                  <span className="text-xs font-semibold text-[#0f172a]">{activeParamDef.label}</span>
-                  {getCurrentFilterValue(activeParamDef.key) !== 'ALL' && (
-                    <button
-                      type="button"
-                      onClick={() => setFilterParam(activeParamDef.key, 'ALL')}
-                      className="text-[11px] font-bold text-rose-600 hover:underline"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-                <div className="space-y-1">
-                  {activeParamDef.options.length === 0 ? (
-                    <div className="text-xs text-[#334155] py-6 text-center font-medium">
-                      No values recorded in current dataset.
+              {/* Body: 3-Step Staircase (in Combined) or 2-Step (in Category) */}
+              <div className="flex divide-x divide-[#eef0f6] h-[360px]">
+                {/* Step 1: Channel / Source Staircase (Visible in Combined Mode) */}
+                {filterScope === 'COMBINED' && (
+                  <div className="w-48 bg-[#f8fafc] p-2 space-y-1 overflow-y-auto shrink-0">
+                    <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#64748b]">
+                      1. Source
                     </div>
-                  ) : (
-                    activeParamDef.options.map((opt) => {
-                      const selected = getCurrentFilterValue(activeParamDef.key) === opt.value;
+                    {sourceBuckets.map((src) => {
+                      const SIcon = src.icon;
+                      const active = hoveredSource === src.id;
+                      const cnt = getCategorySelectedCount(src.id);
                       return (
                         <button
-                          key={opt.value}
+                          key={src.id}
                           type="button"
-                          onClick={() => {
-                            setFilterParam(activeParamDef.key, opt.value);
-                            setIsFilterMenuOpen(false);
+                          onMouseEnter={() => {
+                            setHoveredSource(src.id);
+                            setOptionSearch('');
+                            const firstP = parameterDefinitions.find((p) => p.category === src.id);
+                            if (firstP) setHoveredParam(firstP.key);
                           }}
-                          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-left transition-colors ${
-                            selected
-                              ? 'bg-[#ede9fe] text-[#7c3aed] font-semibold'
-                              : 'hover:bg-[#f8fafc] text-[#0f172a] font-semibold'
+                          onClick={() => {
+                            setHoveredSource(src.id);
+                            setOptionSearch('');
+                            const firstP = parameterDefinitions.find((p) => p.category === src.id);
+                            if (firstP) setHoveredParam(firstP.key);
+                          }}
+                          className={`w-full flex items-center justify-between px-2.5 py-2.5 rounded-xl text-left transition-all ${
+                            active
+                              ? 'bg-[#ede9fe] text-[#6d28d9] shadow-2xs'
+                              : 'text-[#0f172a] hover:bg-white'
                           }`}
                         >
-                          <span className="truncate pr-2">{opt.label}</span>
-                          {selected && <Check className="w-3.5 h-3.5 shrink-0 text-[#7c3aed]" />}
+                          <div className="min-w-0 pr-1">
+                            <div className="flex items-center gap-1.5 text-xs font-bold truncate">
+                              <SIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">{src.label}</span>
+                            </div>
+                            <div className="text-[10px] text-[#64748b] truncate mt-0.5">{src.desc}</div>
+                          </div>
+                          <span className="flex items-center gap-1 shrink-0">
+                            {cnt > 0 && (
+                              <span className="px-1.5 py-0.2 rounded-full bg-[#7c3aed] text-white text-[10px] font-bold">
+                                {cnt}
+                              </span>
+                            )}
+                            <ChevronRight className="w-3.5 h-3.5 text-[#64748b]" />
+                          </span>
                         </button>
                       );
-                    })
+                    })}
+                  </div>
+                )}
+
+                {/* Step 2: Parameters inside Source / Scope */}
+                <div className="w-56 bg-[#f8fafc]/70 p-2 space-y-0.5 overflow-y-auto shrink-0">
+                  <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#64748b]">
+                    {filterScope === 'COMBINED' ? '2. Parameter' : '1. Select Parameter'}
+                  </div>
+                  {visibleParameters.map((p) => {
+                    const Icon = p.icon;
+                    const active = activeParamDef.key === p.key;
+                    const selectedCount = getSelectedValues(p.key).length;
+                    return (
+                      <button
+                        key={p.key}
+                        type="button"
+                        onMouseEnter={() => {
+                          setHoveredParam(p.key);
+                          setOptionSearch('');
+                        }}
+                        onClick={() => {
+                          setHoveredParam(p.key);
+                          setOptionSearch('');
+                        }}
+                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-bold text-left transition-colors ${
+                          active ? 'bg-[#ede9fe] text-[#6d28d9]' : 'text-[#0f172a] hover:bg-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Icon className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{p.label}</span>
+                        </span>
+                        <span className="flex items-center gap-1 shrink-0">
+                          {selectedCount > 0 && (
+                            <span className="px-1.5 py-0.2 rounded-full bg-[#7c3aed] text-white text-[10px] font-bold">
+                              {selectedCount}
+                            </span>
+                          )}
+                          <ChevronRight className="w-3.5 h-3.5 text-[#475569]" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Step 3: Checkbox Options with Live Search */}
+                <div className="flex-1 p-3 flex flex-col overflow-hidden bg-white">
+                  <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#f1f5f9]">
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold text-[#0f172a] truncate block">{activeParamDef.label}</span>
+                      <span className="text-[10.5px] text-[#64748b]">
+                        Tick one or multiple boxes to combine filters live
+                      </span>
+                    </div>
+                    {getSelectedValues(activeParamDef.key).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => toggleFilterParam(activeParamDef.key, 'ALL')}
+                        className="text-[11px] font-bold text-rose-600 hover:underline shrink-0"
+                      >
+                        Clear ({getSelectedValues(activeParamDef.key).length})
+                      </button>
+                    )}
+                  </div>
+
+                  {activeParamDef.options.length > 6 && (
+                    <div className="relative mb-2">
+                      <Search className="w-3.5 h-3.5 text-[#64748b] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={optionSearch}
+                        onChange={(e) => setOptionSearch(e.target.value)}
+                        placeholder={`Search ${activeParamDef.label.toLowerCase()}...`}
+                        className="w-full h-8 pl-8 pr-3 rounded-lg bg-[#f8fafc] border border-slate-200 text-xs text-[#0f172a] focus:outline-none focus:border-[#7c3aed]"
+                      />
+                    </div>
                   )}
+
+                  <div className="flex-1 overflow-y-auto space-y-1 pr-1">
+                    {filteredParamOptions.length === 0 ? (
+                      <div className="text-xs text-[#64748b] py-8 text-center font-medium">
+                        No matching options found.
+                      </div>
+                    ) : (
+                      filteredParamOptions.map((opt) => {
+                        const selected = getSelectedValues(activeParamDef.key).includes(opt.value);
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => toggleFilterParam(activeParamDef.key, opt.value, activeParamDef.multi !== false)}
+                            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-left transition-all ${
+                              selected
+                                ? 'bg-[#f5f3ff] text-[#5b21b6] font-semibold border border-violet-200'
+                                : 'hover:bg-[#f8fafc] text-[#0f172a] font-medium border border-transparent'
+                            }`}
+                          >
+                            <span
+                              className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                                selected
+                                  ? 'bg-[#7c3aed] border-[#7c3aed] text-white'
+                                  : 'bg-white border-slate-300'
+                              }`}
+                            >
+                              {selected && <Check className="w-3 h-3 stroke-[3]" />}
+                            </span>
+                            <span className="truncate flex-1">{opt.label}</span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Footer: Live Count & Actions */}
+              <div className="px-4 py-2.5 bg-[#f8fafc] border-t border-[#e2e8f0] flex items-center justify-between gap-3">
+                <div className="text-xs font-semibold text-[#334155] tabular-nums">
+                  Live Result: <span className="text-[#6d28d9] font-bold">{summary.totalJourneys}</span> Journeys ·{' '}
+                  <span className="text-emerald-700 font-bold">₹{Math.round(summary.grossRevenueInr || 0).toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {activeChips.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearAllFilters}
+                      className="px-3 py-1.5 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50 transition-colors"
+                    >
+                      Reset All
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsFilterMenuOpen(false)}
+                    className="px-4 py-1.5 rounded-xl bg-[#7c3aed] hover:bg-[#6d28d9] text-white text-xs font-semibold shadow-xs transition-colors"
+                  >
+                    Done
+                  </button>
                 </div>
               </div>
             </div>

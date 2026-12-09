@@ -89,7 +89,7 @@ export async function automationRoutes(app: FastifyInstance) {
 
   /**
    * POST /api/v1/automations/:id/send-whatsapp
-   * Sends the automation workflow template to all configured WhatsApp numbers via Baileys QR session
+   * Sends the automation workflow template + PDF to WhatsApp numbers via Baileys QR session
    */
   app.post('/api/v1/automations/:id/send-whatsapp', { preHandler: [requireAuth] }, async (request, reply) => {
     const { id } = request.params as { id: string };
@@ -97,5 +97,30 @@ export async function automationRoutes(app: FastifyInstance) {
     const body = (request.body || {}) as { customerPhone?: string; customerName?: string; paymentLink?: string };
     const result = await automationService.dispatchWorkflowWhatsApp(tenantId, id, request.user?.email, body);
     return reply.status(200).send(result);
+  });
+
+  /**
+   * POST /api/v1/automations/:id/dispatch
+   * Unified multi-channel dispatch (Email + PDF via Alfaz@mangotreetech.com + WhatsApp QR + PDF)
+   */
+  app.post('/api/v1/automations/:id/dispatch', { preHandler: [requireAuth] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const tenantId = request.tenantId || PRIMARY_TENANT_ID;
+    const body = (request.body || {}) as { customerPhone?: string; customerName?: string; paymentLink?: string };
+    const result = await automationService.dispatchWorkflowChannels(tenantId, id, request.user?.email, body);
+    return reply.status(200).send(result);
+  });
+
+  /**
+   * GET /api/v1/automations/smtp-config & POST /api/v1/automations/smtp-config
+   */
+  app.get('/api/v1/automations/smtp-config', { preHandler: [requireAuth] }, async (_req, reply) => {
+    return reply.status(200).send(automationService.getSmtpPublicStatus());
+  });
+
+  app.post('/api/v1/automations/smtp-config', { preHandler: [requireAuth] }, async (request, reply) => {
+    const body = (request.body || {}) as { host?: string; port?: number; user?: string; pass?: string };
+    const res = await automationService.updateAndVerifySmtp(body);
+    return reply.status(200).send(res);
   });
 }

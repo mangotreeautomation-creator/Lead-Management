@@ -5,6 +5,9 @@ import * as echarts from 'echarts';
 import { EChartBox } from '../../charts/EChartBox';
 import { StrategySimulatorCard } from './StrategySimulatorCard';
 import { exportToXLSX } from '../../../utils/exportUtils';
+import { useApp, resolveActiveDateRange } from '../../../context/AppContext';
+import { CampaignOverviewModal } from '../../modals/CampaignOverviewModal';
+import { MetaVideoPlayerModal, PlayableAdSummary } from '../../modals/MetaVideoPlayerModal';
 import {
   ArrowLeft,
   Download,
@@ -13,6 +16,7 @@ import {
   Film,
   TrendingUp,
   Video,
+  Play,
   Users,
   Clock,
   ShieldAlert,
@@ -105,10 +109,13 @@ export const AnalyticsDeepDiveView: React.FC<AnalyticsDeepDiveViewProps> = ({
   onBack,
   onSwitchTopic,
 }) => {
+  const { dateRange, customDateRange } = useApp();
   const [search, setSearch] = useState('');
   const [campLevel, setCampLevel] = useState<'campaigns' | 'adsets'>('campaigns');
   const [campTier, setCampTier] = useState<'ALL' | 'SCALE' | 'WATCH' | 'CUT'>('ALL');
   const [videoSort, setVideoSort] = useState<'revenue' | 'roas' | 'spend' | 'thruplays'>('revenue');
+  const [selectedCampaign, setSelectedCampaign] = useState<{ campaign_id: string; campaign_name?: string } | null>(null);
+  const [selectedAd, setSelectedAd] = useState<PlayableAdSummary | null>(null);
 
   const kpis = data?.kpis || {};
   const campaigns: any[] = Array.isArray(data?.campaigns) ? data.campaigns : [];
@@ -561,7 +568,15 @@ export const AnalyticsDeepDiveView: React.FC<AnalyticsDeepDiveViewProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredCampRows.map((c) => (
-                    <tr key={c.adset_id || c.campaign_id} className="hover:bg-[#f5f3ff]/40">
+                    <tr
+                      key={c.adset_id || c.campaign_id}
+                      onClick={() =>
+                        c.campaign_id &&
+                        setSelectedCampaign({ campaign_id: c.campaign_id, campaign_name: c.campaign_name })
+                      }
+                      className="hover:bg-[#f5f3ff]/60 cursor-pointer transition-colors"
+                      title="Click to inspect campaign overview"
+                    >
                       <td className="py-2.5 px-4 max-w-[300px]">
                         <div className="font-semibold text-[#1e1b4b] truncate">
                           {campLevel === 'campaigns' ? c.campaign_name : c.adset_name}
@@ -691,23 +706,38 @@ export const AnalyticsDeepDiveView: React.FC<AnalyticsDeepDiveViewProps> = ({
                       : { label: 'Replace / Audit', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
                 const hookPct = ad.video_plays > 0 ? ((Number(ad.thruplays || 0) / ad.video_plays) * 100).toFixed(1) : '0.0';
                 return (
-                  <div key={ad.ad_id} className="p-4 rounded-xl bg-[#f8fafc] border border-slate-200/80 space-y-3 hover:border-violet-300 transition-all">
+                  <button
+                    key={ad.ad_id}
+                    type="button"
+                    onClick={() => setSelectedAd(ad)}
+                    className="w-full text-left p-4 rounded-xl bg-[#f8fafc] border border-slate-200/80 space-y-3 hover:border-violet-400 hover:bg-white hover:shadow-md transition-all group cursor-pointer"
+                  >
                     <div className="flex items-start gap-3">
-                      {ad.thumbnail_url ? (
-                        <img
-                          src={ad.thumbnail_url}
-                          alt={ad.ad_name}
-                          className="w-16 h-16 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
-                        />
-                      ) : (
-                        <div className="w-16 h-16 rounded-xl bg-violet-50 border border-violet-100 flex items-center justify-center shrink-0">
-                          <Video className="w-6 h-6 text-[#7c3aed]" />
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <span className={`inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${verdict.cls}`}>
-                          {verdict.label} · {roas.toFixed(2)}x
+                      <div className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-200 shrink-0 bg-slate-900 flex items-center justify-center">
+                        {ad.thumbnail_url ? (
+                          <img
+                            src={ad.thumbnail_url}
+                            alt={ad.ad_name}
+                            className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform"
+                          />
+                        ) : (
+                          <Video className="w-6 h-6 text-violet-300" />
+                        )}
+                        <span className="absolute inset-0 bg-black/35 group-hover:bg-black/20 flex items-center justify-center transition-colors">
+                          <span className="w-7 h-7 rounded-full bg-white/95 text-[#6d28d9] flex items-center justify-center shadow-md group-hover:scale-110 transition-transform">
+                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                          </span>
                         </span>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className={`inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${verdict.cls}`}>
+                            {verdict.label} · {roas.toFixed(2)}x
+                          </span>
+                          <span className="text-[10px] font-bold text-[#6d28d9] opacity-80 group-hover:opacity-100">
+                            ▶ Play
+                          </span>
+                        </div>
                         <div className="text-xs font-bold text-[#1e1b4b] truncate mt-1" title={ad.ad_name}>
                           {ad.ad_name}
                         </div>
@@ -743,7 +773,7 @@ export const AnalyticsDeepDiveView: React.FC<AnalyticsDeepDiveViewProps> = ({
                         <div className="font-semibold text-[#1e1b4b]">{ad.ctr}% · ₹{ad.cpc || 0}</div>
                       </div>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -972,6 +1002,15 @@ export const AnalyticsDeepDiveView: React.FC<AnalyticsDeepDiveViewProps> = ({
           </div>
         </div>
       )}
+      <CampaignOverviewModal
+        campaignId={selectedCampaign?.campaign_id || null}
+        campaignName={selectedCampaign?.campaign_name}
+        startDate={resolveActiveDateRange(dateRange, customDateRange).startDate}
+        endDate={resolveActiveDateRange(dateRange, customDateRange).endDate}
+        onClose={() => setSelectedCampaign(null)}
+        onPlayAd={(ad) => setSelectedAd(ad)}
+      />
+      <MetaVideoPlayerModal ad={selectedAd} onClose={() => setSelectedAd(null)} />
     </div>
   );
 };

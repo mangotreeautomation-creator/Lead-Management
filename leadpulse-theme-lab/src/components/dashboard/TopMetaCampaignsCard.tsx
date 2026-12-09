@@ -19,11 +19,13 @@ interface CampaignItem {
 interface TopMetaCampaignsCardProps {
   campaigns: CampaignItem[];
   onNavigateAnalytics?: () => void;
+  onSelectCampaign?: (campaign: CampaignItem) => void;
 }
 
 export const TopMetaCampaignsCard: React.FC<TopMetaCampaignsCardProps> = ({
   campaigns,
   onNavigateAnalytics,
+  onSelectCampaign,
 }) => {
   const [sortBy, setSortBy] = useState<'spend' | 'roas'>('spend');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -160,6 +162,15 @@ export const TopMetaCampaignsCard: React.FC<TopMetaCampaignsCardProps> = ({
                 key={c.campaign_id}
                 onMouseEnter={() => setHoveredId(c.campaign_id)}
                 onMouseLeave={() => setHoveredId(null)}
+                onClick={() => onSelectCampaign?.(c)}
+                role={onSelectCampaign ? 'button' : undefined}
+                tabIndex={onSelectCampaign ? 0 : undefined}
+                onKeyDown={(e) => {
+                  if (onSelectCampaign && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    onSelectCampaign(c);
+                  }
+                }}
                 className={`relative p-2.5 rounded-xl border transition-colors duration-300 cursor-pointer ${
                   isHovered
                     ? 'bg-[#f5f3ff]/70 border-violet-200 shadow-sm'

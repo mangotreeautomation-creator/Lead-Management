@@ -12,6 +12,7 @@ export class BackgroundScheduler {
   private timer: NodeJS.Timeout | null = null;
   private isProcessing: boolean = false;
   private lastRunTime: number = 0;
+  private cronMinuteCache = new Map<string, string>();
 
   /**
    * Determine whether current time in Asia/Kolkata is active hours (8am - 11pm)
@@ -114,14 +115,12 @@ export class BackgroundScheduler {
   }
 
   async runScheduledAutomationsIST(): Promise<void> {
-    const waStatus = await baileysService.getStatus(PRIMARY_TENANT_ID);
-    if (!waStatus.isConnected) return;
-
-    const istDate = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
-    const curHour = istDate.getHours();
-    const curMinute = istDate.getMinutes();
-    const todayStr = `${istDate.getFullYear()}-${String(istDate.getMonth() + 1).padStart(2, '0')}-${String(istDate.getDate()).padStart(2, '0')}`;
-    const weekdayName = istDate.toLocaleDateString('en-US', { weekday: 'long' });
+      const istDate = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+      const curHour = istDate.getHours();
+      const curMinute = istDate.getMinutes();
+      const todayStr = `${istDate.getFullYear()}-${String(istDate.getMonth() + 1).padStart(2, '0')}-${String(istDate.getDate()).padStart(2, '0')}`;
+      const minuteStamp = `${todayStr} ${String(curHour).padStart(2, '0')}:${String(curMinute).padStart(2, '0')}`;
+      const weekdayName = istDate.toLocaleDateString('en-US', { weekday: 'long' });
 
     const wfs = await db
       .select()
@@ -131,12 +130,6 @@ export class BackgroundScheduler {
     for (const wf of wfs) {
       if (wf.status !== 'ACTIVE' || wf.triggerType !== 'SCHEDULED') continue;
 
-      if (wf.lastTriggeredAt) {
-        const lastIst = new Date(new Date(wf.lastTriggeredAt).toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
-        const lastStr = `${lastIst.getFullYear()}-${String(lastIst.getMonth() + 1).padStart(2, '0')}-${String(lastIst.getDate()).padStart(2, '0')}`;
-        if (lastStr === todayStr) continue;
-      }
-
       const tc: any = wf.triggerConditions || {};
       const actions: any[] = Array.isArray(wf.actions) ? wf.actions : [];
       const cfg: any =
@@ -144,11 +137,46 @@ export class BackgroundScheduler {
         tc?.studioConfig ||
         {};
 
-      if (!cfg?.channels?.whatsappDigest) continue;
+      if (cfg.expiryMode === 'UNTIL_DATE' && cfg.expiryDate && todayStr > String(cfg.expiryDate)) {
+        await db.update(automationWorkflows).set({ status: 'PAUSED', updatedAt: new Date() }).where(eq(automationWorkflows.id, wf.id));
+        continue;
+      }
 
+      if (this.cronMinuteCache.get(wf.id) === minuteStamp) continue;
+
+      if (!cfg?.channels?.whatsappDigest && !cfg?.channels?.emailHtml) continue;
+
+      const customRules: any[] = Array.isArray(cfg.customSchedules) ? cfg.customSchedules : [];
       const cadenceMode = String(cfg.cadenceMode || 'RECURRING');
       if (cadenceMode === 'CUSTOM_DATE') {
         if (cfg.exactDate !== todayStr) continue;
+        const { hour, minute } = this.parseTimeTo24h(cfg.exactTime || '09:00 AM IST');
+        if (curHour === hour && curMinute === minute) {
+          this.cronMinuteCache.set(wf.id, minuteStamp);
+          try {
+            console.log(`[Scheduler] Triggering custom date dispatch for "${wf.name}" at ${minuteStamp} IST`);
+            await automationService.dispatchWorkflowChannels(PRIMARY_TENANT_ID, wf.id, 'scheduler@cron');
+          } catch (err: any) {
+            console.warn(`[Scheduler] Automation "${wf.name}" skipped: ${err?.message}`);
+          }
+        }
+      } else if (customRules.length > 0 && (Array.isArray(cfg.frequencies) && cfg.frequencies.includes('CUSTOM'))) {
+        const matchedRule = customRules.find((r) => {
+          const dNum = Number(r?.days || 1);
+          const dayMatch = dNum <= 1 || !Array.isArray(r?.weekdays) || r.weekdays.length === 0 || r.weekdays.includes(weekdayName);
+          if (!dayMatch) return false;
+          const { hour, minute } = this.parseTimeTo24h(r?.timeIst || cfg.dailyTime || '09:00 AM IST');
+          return curHour === hour && curMinute === minute;
+        });
+        if (matchedRule) {
+          this.cronMinuteCache.set(wf.id, minuteStamp);
+          try {
+            console.log(`[Scheduler] Triggering custom schedule (${matchedRule.days}d @ ${matchedRule.timeIst}) for "${wf.name}"`);
+            await automationService.dispatchWorkflowChannels(PRIMARY_TENANT_ID, wf.id, 'scheduler@cron');
+          } catch (err: any) {
+            console.warn(`[Scheduler] Automation "${wf.name}" skipped: ${err?.message}`);
+          }
+        }
       } else {
         const freqs: string[] = Array.isArray(cfg.frequencies) ? cfg.frequencies : ['DAILY'];
         const dayOfMonth = istDate.getDate();
@@ -158,30 +186,30 @@ export class BackgroundScheduler {
           (freqs.includes('MONTHLY') && dayOfMonth === (Number(cfg.monthlyDay) || 1)) ||
           (freqs.includes('BI_MONTHLY') && dayOfMonth === 1 && (istDate.getMonth() + 1) % 2 === 1);
         if (!matchesDay) continue;
-      }
 
-      const { hour, minute } = this.parseTimeTo24h(
-        cadenceMode === 'CUSTOM_DATE' ? cfg.exactTime : cfg.dailyTime || '09:00 AM IST'
-      );
-      if (curHour === hour && curMinute === minute) {
-        try {
-          await automationService.dispatchWorkflowWhatsApp(PRIMARY_TENANT_ID, wf.id, 'scheduler@cron');
-        } catch (err: any) {
-          console.warn(`[Scheduler] Automation "${wf.name}" skipped: ${err?.message}`);
+        const { hour, minute } = this.parseTimeTo24h(cfg.dailyTime || '09:00 AM IST');
+        if (curHour === hour && curMinute === minute) {
+          this.cronMinuteCache.set(wf.id, minuteStamp);
+          try {
+            console.log(`[Scheduler] Triggering scheduled dispatch for "${wf.name}" at ${minuteStamp} IST`);
+            await automationService.dispatchWorkflowChannels(PRIMARY_TENANT_ID, wf.id, 'scheduler@cron');
+          } catch (err: any) {
+            console.warn(`[Scheduler] Automation "${wf.name}" skipped: ${err?.message}`);
+          }
         }
       }
     }
   }
 
   /**
-   * Start scheduler loop (checks every 60 seconds)
+   * Start scheduler loop (evaluates cron schedules every 15 seconds for minute-exact triggers)
    */
   start(): void {
     if (this.timer) return;
     console.log('[Scheduler] Background job scheduler initialized.');
     this.timer = setInterval(() => {
       this.runScheduledTasks().catch((err) => console.error('[Scheduler Uncaught]', err));
-    }, 60000);
+    }, 15000);
   }
 
   /**

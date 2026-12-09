@@ -20,6 +20,7 @@ import {
   FileText,
   Globe,
   IndianRupee,
+  Layers,
   Mail,
   Maximize2,
   MessageSquare,
@@ -48,9 +49,9 @@ import {
 
 type PageMode = 'HUB' | 'STUDIO' | 'DOSSIER_VIEW';
 type HubTab = 'PIPELINES' | 'TEMPLATES' | 'AUDIT_LOG' | 'GATEWAYS';
-type PreviewChannel = 'EMAIL' | 'WHATSAPP' | 'PDF';
+type PreviewChannel = 'SPLIT' | 'EMAIL' | 'WHATSAPP' | 'PDF';
 type CadenceMode = 'RECURRING' | 'CUSTOM_DATE' | 'EVENT_TRIGGER';
-type FrequencyType = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'BI_MONTHLY';
+type FrequencyType = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM';
 type TemplateCategory =
   | 'DAILY_BRIEFING'
   | 'WEEKLY_REPORT'
@@ -58,6 +59,13 @@ type TemplateCategory =
   | 'STRATEGIC_60_DAY'
   | 'PAYMENT_FAILED'
   | 'PAYMENT_CAPTURED';
+
+interface CustomScheduleRule {
+  id: string;
+  days: number;
+  weekdays: string[];
+  timeIst: string;
+}
 
 interface StudioRecipient {
   id: string;
@@ -81,12 +89,18 @@ interface StudioConfig {
   monthlyDay: number;
   exactDate: string;
   exactTime: string;
-  dataScope: 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'LAST_30_DAYS' | 'LAST_60_DAYS' | 'ALL_TIME' | 'CUSTOM_RANGE';
+  customDays: number;
+  customSchedules: CustomScheduleRule[];
+  expiryMode: 'NEVER' | 'UNTIL_DATE';
+  expiryDate: string;
+  dataScope: 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'LAST_30_DAYS' | 'LAST_60_DAYS' | 'CUSTOM_DAYS' | 'ALL_TIME' | 'CUSTOM_RANGE';
   customStart: string;
   customEnd: string;
   channels: {
     emailHtml: boolean;
     pdfAttachment: boolean;
+    whatsappPdf?: boolean;
+    emailPdf?: boolean;
     whatsappDigest: boolean;
     aiTelemate: boolean;
   };
@@ -126,10 +140,10 @@ const FREQUENCY_CARDS: Array<{
   title: string;
   sub: string;
 }> = [
-    { id: 'DAILY', title: 'Daily Morning Pulse', sub: 'Everyday at 09:00 AM IST' },
-    { id: 'WEEKLY', title: 'Weekly Monday Digest', sub: 'Weekly recurring summary' },
-    { id: 'MONTHLY', title: 'Monthly 1st Audit', sub: '1st of every month 10:00 AM' },
-    { id: 'BI_MONTHLY', title: '60-Day Strategic Pulse', sub: 'Every 2 months' },
+    { id: 'DAILY', title: 'Daily Morning Pulse', sub: 'Today data • Everyday' },
+    { id: 'WEEKLY', title: 'Weekly Monday Digest', sub: 'Last 7 days summary' },
+    { id: 'MONTHLY', title: 'Last Month', sub: 'Trailing 30 days audit' },
+    { id: 'CUSTOM', title: 'Custom', sub: 'Pick Days, Schedule & Time' },
   ];
 
 const WEEK_DAYS = [
@@ -152,19 +166,45 @@ const TIME_SLOTS = [
   '09:00 PM IST',
 ];
 
-const DEFAULT_WHATSAPP_LEADERSHIP = `*GlobalInch · VastuWheel Performance Briefing*
-Period: {{data_scope}}
+function labelToTime24(label: string): string {
+  const m = String(label || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+  if (!m) return '09:00';
+  let h = parseInt(m[1], 10);
+  const min = m[2];
+  const ap = (m[3] || '').toUpperCase();
+  if (ap === 'PM' && h < 12) h += 12;
+  if (ap === 'AM' && h === 12) h = 0;
+  return `${String(h).padStart(2, '0')}:${min}`;
+}
 
+function time24ToIstLabel(hhmm: string): string {
+  const [hs, ms] = String(hhmm || '09:00').split(':');
+  const h24 = parseInt(hs || '9', 10);
+  const ap = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${ms || '00'} ${ap} IST`;
+}
+
+function plusMinutesIstLabel(mins: number): string {
+  const ist = new Date(new Date(Date.now() + mins * 60_000).toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+  return time24ToIstLabel(`${String(ist.getHours()).padStart(2, '0')}:${String(ist.getMinutes()).padStart(2, '0')}`);
+}
+
+const DEFAULT_WHATSAPP_LEADERSHIP = `*GlobalInch · VastuWheel Briefing*
+Period: {{data_scope}} ({{schedule_slot}})
+
+*Revenue & Ads*
 • Gross Revenue: *{{gross_revenue}}*
 • Meta Ad Spend: *{{meta_spend}}*
 • Blended ROAS: *{{blended_roas}}*
 • Net Profit After Ads: *{{net_profit}}*
 
-Top Scaling Campaign: {{top_campaign}}
-Recovery Queue: {{failed_count}} unrecovered checkouts ({{failed_pool}})
+*AI Telemate Recovery*
+• AI Calls Placed: *{{ai_called}}* | Recovered: *{{ai_recovered}}* ({{ai_recovered_rev}})
+• Pending Queue: *{{failed_count}} leads ({{failed_pool}})*
 
-Executive Note: {{memo}}
-Attachment: GlobalInch_Executive_Report.pdf`;
+Top Campaign: {{top_campaign}}
+Executive Note: {{memo}}`;
 
 const DEFAULT_WHATSAPP_FAILED = `Hello {{customer_name}},
 
@@ -283,21 +323,27 @@ function createDefaultStudioConfig(
   return {
     templateCategory: preset?.templateCategory || 'DAILY_BRIEFING',
     cadenceMode: preset?.cadenceMode || 'RECURRING',
-    frequencies: preset?.frequencies || ['WEEKLY'],
+    frequencies: preset?.frequencies || ['DAILY'],
     dailyTime: preset?.dailyTime || '09:00 AM IST',
     timezone: preset?.timezone || 'Asia/Kolkata (IST • UTC+5:30)',
     weeklyDays: preset?.weeklyDays || ['Monday'],
     monthlyDay: preset?.monthlyDay || 1,
     exactDate: preset?.exactDate || new Date(Date.now() + 86400000).toISOString().slice(0, 10),
     exactTime: preset?.exactTime || '09:00 AM IST',
-    dataScope: preset?.dataScope || 'ALL_TIME',
+    customDays: preset?.customDays || 3,
+    customSchedules: preset?.customSchedules || [],
+    expiryMode: preset?.expiryMode || 'NEVER',
+    expiryDate: preset?.expiryDate || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+    dataScope: preset?.dataScope || 'TODAY',
     customStart: preset?.customStart || '2026-10-01',
     customEnd: preset?.customEnd || new Date().toISOString().slice(0, 10),
     channels: preset?.channels || {
       emailHtml: true,
       pdfAttachment: true,
+      whatsappPdf: true,
+      emailPdf: true,
       whatsappDigest: true,
-      aiTelemate: false,
+      aiTelemate: true,
     },
     recipients: preset?.recipients || defaultRecipients,
     emailSubject:
@@ -366,15 +412,27 @@ function extractStudioFromWorkflow(wf: any, defaultRecipients: StudioRecipient[]
     monthlyDay: saved.monthlyDay || 1,
     exactDate: saved.exactDate || new Date(Date.now() + 86400000).toISOString().slice(0, 10),
     exactTime: saved.exactTime || '09:00 AM IST',
-    dataScope: saved.dataScope || 'ALL_TIME',
+    customDays: saved.customDays || saved.customSchedules?.[0]?.days || 3,
+    customSchedules: Array.isArray(saved.customSchedules) ? saved.customSchedules : [],
+    expiryMode: saved.expiryMode || 'NEVER',
+    expiryDate: saved.expiryDate || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+    dataScope: saved.dataScope || 'TODAY',
     customStart: saved.customStart || '2026-10-01',
     customEnd: saved.customEnd || new Date().toISOString().slice(0, 10),
-    channels: saved.channels || {
-      emailHtml: true,
-      pdfAttachment: inferredTrigger !== 'PAYMENT_FAILED',
-      whatsappDigest: true,
-      aiTelemate: inferredTrigger === 'PAYMENT_FAILED',
-    },
+    channels: saved.channels
+      ? {
+          ...saved.channels,
+          whatsappPdf: saved.channels.whatsappPdf ?? saved.channels.pdfAttachment ?? true,
+          emailPdf: saved.channels.emailPdf ?? saved.channels.pdfAttachment ?? true,
+        }
+      : {
+          emailHtml: true,
+          pdfAttachment: inferredTrigger !== 'PAYMENT_FAILED',
+          whatsappPdf: inferredTrigger !== 'PAYMENT_FAILED',
+          emailPdf: inferredTrigger !== 'PAYMENT_FAILED',
+          whatsappDigest: true,
+          aiTelemate: inferredTrigger === 'PAYMENT_FAILED',
+        },
     recipients: savedRecipients,
     emailSubject:
       saved.emailSubject || `[GlobalInch] ${wf?.name || 'Executive Performance Report'}`,
@@ -392,9 +450,23 @@ export const AutomationHubView: React.FC = () => {
   const { setActiveModule } = useApp();
   const [pageMode, setPageMode] = useState<PageMode>('HUB');
   const [hubTab, setHubTab] = useState<HubTab>('PIPELINES');
-  const [studioStep, setStudioStep] = useState<1 | 2 | 3>(1);
-  const [studioPreviewChannel, setStudioPreviewChannel] = useState<PreviewChannel>('EMAIL');
-  const [dossierChannel, setDossierChannel] = useState<PreviewChannel>('EMAIL');
+  const [studioStep, setStudioStep] = useState<1 | 2>(1);
+  const [studioPreviewChannel, setStudioPreviewChannel] = useState<PreviewChannel>('SPLIT');
+  const [dossierChannel, setDossierChannel] = useState<PreviewChannel>('SPLIT');
+  const [showTemplateEditor, setShowTemplateEditor] = useState(false);
+  const [smtpInfo, setSmtpInfo] = useState<{ host?: string; port?: number; user?: string; verified?: boolean; error?: string }>({});
+  const [smtpAppPass, setSmtpAppPass] = useState('');
+  const [verifyingSmtp, setVerifyingSmtp] = useState(false);
+
+  // Interactive Custom Schedule Builder Popup states
+  const [isCustomModalOpen, setIsCustomModalOpen] = useState(false);
+  const [customDraftDays, setCustomDraftDays] = useState<string>('3');
+  const [customDraftDaysApplied, setCustomDraftDaysApplied] = useState<number>(3);
+  const [customDraftWeekdays, setCustomDraftWeekdays] = useState<string[]>(['Monday']);
+  const [customDraftHour, setCustomDraftHour] = useState<string>('09');
+  const [customDraftMin, setCustomDraftMin] = useState<string>('00');
+  const [customDraftPeriod, setCustomDraftPeriod] = useState<'AM' | 'PM'>('AM');
+  const [customDraftList, setCustomDraftList] = useState<CustomScheduleRule[]>([]);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filterScope, setFilterScope] = useState<'ALL' | 'SCHEDULED' | 'EVENTS'>('ALL');
@@ -407,7 +479,7 @@ export const AutomationHubView: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   const [editingWorkflowId, setEditingWorkflowId] = useState<string | null>(null);
-  const [studioName, setStudioName] = useState('GlobalInch Weekly & Daily Leadership Briefing');
+  const [studioName, setStudioName] = useState('');
   const [studioDescription, setStudioDescription] = useState(
     'Automated Meta Ads spend, Razorpay captured collections, and recovery report sent via Gmail + A4 PDF + WhatsApp.'
   );
@@ -440,12 +512,13 @@ export const AutomationHubView: React.FC = () => {
   const loadAllData = useCallback(async () => {
     setLoading(true);
     try {
-      const [wfRes, execRes, usersRes, analyticsRes, baileysRes] = await Promise.all([
+      const [wfRes, execRes, usersRes, analyticsRes, baileysRes, smtpRes] = await Promise.all([
         themeLabApi.getAutomations().catch(() => ({ data: [] })),
         themeLabApi.getAutomationExecutions().catch(() => ({ data: [] })),
         themeLabApi.getTeamUsers().catch(() => ({ users: [] })),
         themeLabApi.getJourneyAnalytics({ excludeTests: true }).catch(() => null),
         themeLabApi.getBaileysStatus().catch(() => null),
+        themeLabApi.getSmtpConfig().catch(() => null),
       ]);
 
       const wfList = Array.isArray(wfRes?.data) ? wfRes.data : [];
@@ -453,6 +526,7 @@ export const AutomationHubView: React.FC = () => {
       setExecutions(Array.isArray(execRes?.data) ? execRes.data : []);
       if (analyticsRes) setAnalyticsData(analyticsRes);
       if (baileysRes?.data) setBaileysStatus(baileysRes.data);
+      if (smtpRes) setSmtpInfo(smtpRes);
 
       const rawUsers: any[] = Array.isArray(usersRes?.users)
         ? usersRes.users
@@ -508,6 +582,10 @@ export const AutomationHubView: React.FC = () => {
       ...last7Days.map((d) => Math.max(Number(d.revenue || 0), Number(d.spend || 0)))
     );
 
+    const aiCalled = Number(kpis.aiCalledJourneys || 0);
+    const aiRecovered = Number(kpis.aiRecoveredJourneys || kpis.recoveredJourneys || 0);
+    const aiRecoveredRev = Math.round(Number(kpis.recoveredRevenueInr || aiRecovered * 1499));
+
     return {
       grossRevenue,
       netSettlement,
@@ -517,31 +595,134 @@ export const AutomationHubView: React.FC = () => {
       failedCount,
       capturedCount,
       failedPool,
+      aiCalled,
+      aiRecovered,
+      aiRecoveredRev,
       cpa,
       topCampaign,
       top5Campaigns: [...campaigns]
         .sort((a, b) => Number(b.revenue || 0) - Number(a.revenue || 0))
         .slice(0, 5),
       last7Days,
+      dailySeries,
       maxDayVal,
       failureReasons: failureReasons.slice(0, 4),
     };
   }, [analyticsData]);
 
+  // Real IST calendar-date scoped calculation (truthful ₹0 if Today/Yesterday has zero transactions)
+  const getScopedMetrics = useCallback(
+    (cfg: StudioConfig) => {
+      const ds = liveMetrics.dailySeries || [];
+      const nowIst = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+      const fmtDt = (d: Date) =>
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const todayStr = fmtDt(nowIst);
+      const minusDt = (n: number) =>
+        fmtDt(new Date(nowIst.getFullYear(), nowIst.getMonth(), nowIst.getDate() - n));
+
+      let startBound: string | undefined;
+      let endBound: string | undefined;
+      let scopeDesc = 'All Time (Full Store)';
+
+      if (cfg.dataScope === 'TODAY') {
+        startBound = todayStr;
+        endBound = todayStr;
+        scopeDesc = `Today (${todayStr})`;
+      } else if (cfg.dataScope === 'YESTERDAY') {
+        const y = minusDt(1);
+        startBound = y;
+        endBound = y;
+        scopeDesc = `Yesterday (${y})`;
+      } else if (cfg.dataScope === 'LAST_7_DAYS') {
+        startBound = minusDt(6);
+        endBound = todayStr;
+        scopeDesc = `Last 7 Days (${startBound} – ${todayStr})`;
+      } else if (cfg.dataScope === 'LAST_30_DAYS') {
+        startBound = minusDt(29);
+        endBound = todayStr;
+        scopeDesc = `Last 30 Days (${startBound} – ${todayStr})`;
+      } else if (cfg.dataScope === 'LAST_60_DAYS') {
+        startBound = minusDt(59);
+        endBound = todayStr;
+        scopeDesc = `Last 60 Days (${startBound} – ${todayStr})`;
+      } else if (cfg.dataScope === 'CUSTOM_RANGE' && cfg.customStart && cfg.customEnd) {
+        startBound = cfg.customStart;
+        endBound = cfg.customEnd;
+        scopeDesc = `${startBound} to ${endBound}`;
+      }
+
+      if (cfg.dataScope === 'ALL_TIME' || !startBound || !endBound) {
+        return { ...liveMetrics, scopeDesc };
+      }
+
+      const slice = ds.filter((d) => {
+        const dStr = String(d.date || '').slice(0, 10);
+        return dStr >= startBound! && dStr <= endBound!;
+      });
+
+      const gross = Math.round(slice.reduce((s, d) => s + Number(d.revenue || 0), 0));
+      const spend = Math.round(slice.reduce((s, d) => s + Number(d.spend || 0), 0));
+      const buyers = slice.reduce((s, d) => s + Number(d.captured || 0), 0);
+      const failed = slice.reduce((s, d) => s + Number(d.failed_only || 0), 0);
+      const ratio = liveMetrics.grossRevenue > 0 ? gross / liveMetrics.grossRevenue : 0;
+      const netSet = Math.round(liveMetrics.netSettlement * ratio);
+      const netProfit = Math.round(gross - spend);
+      const roas = spend > 0 ? Number((gross / spend).toFixed(2)) : 0;
+      const aiCalled = gross === 0 && failed === 0 ? 0 : Math.round(liveMetrics.aiCalled * ratio);
+      const aiRecovered = gross === 0 ? 0 : Math.round(liveMetrics.aiRecovered * ratio);
+      const aiRecoveredRev = gross === 0 ? 0 : Math.round(liveMetrics.aiRecoveredRev * ratio);
+
+      return {
+        ...liveMetrics,
+        grossRevenue: gross,
+        netSettlement: netSet,
+        metaSpend: spend,
+        netProfit,
+        blendedRoas: roas,
+        capturedCount: buyers,
+        failedCount: failed,
+        failedPool: failed * 1499,
+        aiCalled,
+        aiRecovered,
+        aiRecoveredRev,
+        topCampaign: gross > 0 ? liveMetrics.topCampaign : null,
+        top5Campaigns: gross > 0 ? liveMetrics.top5Campaigns : [],
+        failureReasons: failed > 0 ? liveMetrics.failureReasons : [],
+        last7Days: slice.slice(-7),
+        maxDayVal: Math.max(1, ...slice.slice(-7).map((d) => Math.max(Number(d.revenue || 0), Number(d.spend || 0)))),
+        scopeDesc,
+      };
+    },
+    [liveMetrics]
+  );
+
   const renderInterpolatedText = useCallback(
     (template: string, cfg: StudioConfig) => {
-      const topCampLabel = liveMetrics.topCampaign
-        ? `${String(liveMetrics.topCampaign.campaign_name || '').slice(0, 34)} (${liveMetrics.topCampaign.roas}x)`
+      const scoped = getScopedMetrics(cfg);
+      const topCampLabel = scoped.topCampaign
+        ? `${String(scoped.topCampaign.campaign_name || '').slice(0, 34)} (${scoped.topCampaign.roas}x)`
         : 'VW_Report CBO (1.81x)';
+      const schedLabel =
+        cfg.cadenceMode === 'RECURRING'
+          ? `${cfg.frequencies.join('+')} ${cfg.weeklyDays.map((d) => d.slice(0, 3)).join('/')} @ ${cfg.dailyTime}`
+          : cfg.cadenceMode === 'CUSTOM_DATE'
+            ? `${cfg.exactDate} @ ${cfg.exactTime}`
+            : 'Real-Time Webhook';
       const replacements: Record<string, string> = {
-        '{{data_scope}}': cfg.dataScope.replace(/_/g, ' '),
-        '{{gross_revenue}}': `₹${liveMetrics.grossRevenue.toLocaleString('en-IN')}`,
-        '{{net_settlement}}': `₹${liveMetrics.netSettlement.toLocaleString('en-IN')}`,
-        '{{meta_spend}}': `₹${liveMetrics.metaSpend.toLocaleString('en-IN')}`,
-        '{{blended_roas}}': `${liveMetrics.blendedRoas.toFixed(2)}x`,
-        '{{net_profit}}': `₹${liveMetrics.netProfit.toLocaleString('en-IN')}`,
-        '{{failed_count}}': String(liveMetrics.failedCount),
-        '{{failed_pool}}': `₹${liveMetrics.failedPool.toLocaleString('en-IN')}`,
+        '{{data_scope}}': scoped.scopeDesc,
+        '{{schedule_slot}}': schedLabel,
+        '{{gross_revenue}}': `₹${scoped.grossRevenue.toLocaleString('en-IN')}`,
+        '{{net_settlement}}': `₹${scoped.netSettlement.toLocaleString('en-IN')}`,
+        '{{meta_spend}}': `₹${scoped.metaSpend.toLocaleString('en-IN')}`,
+        '{{blended_roas}}': `${scoped.blendedRoas.toFixed(2)}x`,
+        '{{net_profit}}': `₹${scoped.netProfit.toLocaleString('en-IN')}`,
+        '{{captured_count}}': String(scoped.capturedCount),
+        '{{failed_count}}': String(scoped.failedCount),
+        '{{failed_pool}}': `₹${scoped.failedPool.toLocaleString('en-IN')}`,
+        '{{ai_called}}': String(scoped.aiCalled),
+        '{{ai_recovered}}': String(scoped.aiRecovered),
+        '{{ai_recovered_rev}}': `₹${scoped.aiRecoveredRev.toLocaleString('en-IN')}`,
         '{{top_campaign}}': topCampLabel,
         '{{memo}}': cfg.executiveMemo || 'Telemetry synchronized with PostgreSQL.',
         '{{customer_name}}': 'Shweta Varshney',
@@ -553,21 +734,24 @@ export const AutomationHubView: React.FC = () => {
       }
       return out;
     },
-    [liveMetrics]
+    [getScopedMetrics]
   );
 
   const openStudioCreate = (preset?: TemplatePreset) => {
     const defaultRecs = teamUsers.slice(0, 1).map((u) => ({ ...u, sendEmail: true }));
     const nextCfg = createDefaultStudioConfig(preset?.config, defaultRecs);
     setEditingWorkflowId(null);
-    setStudioName(preset?.title || 'GlobalInch Leadership Performance Briefing');
+    setStudioName(preset?.title || '');
     setStudioDescription(
       preset?.subtitle ||
       'Automated GlobalInch · VastuWheel executive briefing delivered to selected Gmail accounts, WhatsApp numbers, and A4 PDF.'
     );
     setStudioConfig(nextCfg);
     setStudioStep(1);
-    setStudioPreviewChannel(preset?.defaultPreview || 'EMAIL');
+    const hasAnyPdf = Boolean(nextCfg.channels.whatsappPdf ?? nextCfg.channels.emailPdf ?? nextCfg.channels.pdfAttachment);
+    setStudioPreviewChannel(
+      hasAnyPdf ? 'SPLIT' : nextCfg.channels.whatsappDigest ? 'WHATSAPP' : 'EMAIL'
+    );
     setPageMode('STUDIO');
   };
 
@@ -578,7 +762,7 @@ export const AutomationHubView: React.FC = () => {
     setStudioDescription(wf.description || '');
     setStudioConfig(extracted);
     setStudioStep(1);
-    setStudioPreviewChannel(extracted.channels.emailHtml ? 'EMAIL' : 'WHATSAPP');
+    setStudioPreviewChannel(extracted.channels.pdfAttachment ? 'SPLIT' : extracted.channels.emailHtml ? 'EMAIL' : 'WHATSAPP');
     setPageMode('STUDIO');
   };
 
@@ -745,20 +929,28 @@ export const AutomationHubView: React.FC = () => {
         savedId = res?.data?.id || null;
       }
 
-      let waSummary = '';
+      let dispatchSummary = '';
+      let hadChannelError = false;
       if (runTestAfter && savedId) {
         await themeLabApi.testRunAutomation(savedId);
       }
       if (dispatchRealWa && savedId) {
-        const waRes = await themeLabApi.dispatchAutomationWhatsApp(savedId);
-        waSummary = ` Sent ${waRes.sentCount}/${waRes.totalTargets} WhatsApp message(s) via Baileys.`;
+        const res = await themeLabApi.dispatchAutomationAll(savedId);
+        const waErr = res.waResults?.find((r: any) => r.status === 'FAILED')?.error;
+        const mailErr = res.emailResults?.find((r: any) => r.status === 'FAILED')?.error;
+        hadChannelError = Boolean(waErr || mailErr);
+        const waPart = res.sentCount > 0 ? `WA: ${res.sentCount}` : '';
+        const mailPart = res.emailSentCount > 0 ? `Email: ${res.emailSentCount}` : '';
+        const pdfPart = res.pdfAttached ? '+ PDF' : '';
+        const errText = [mailErr ? `Email Error: ${mailErr}` : '', waErr ? `WA Error: ${waErr}` : ''].filter(Boolean).join(' · ');
+        dispatchSummary = ` ${[waPart, mailPart, pdfPart].filter(Boolean).join(' ')}${errText ? ` | ${errText}` : ''}`;
       }
 
       setBannerMsg({
-        type: 'ok',
+        type: hadChannelError ? 'err' : 'ok',
         text: editingWorkflowId
-          ? `Automation "${studioName.trim()}" updated in PostgreSQL.${waSummary}`
-          : `Automation "${studioName.trim()}" launched & saved to PostgreSQL.${waSummary}`,
+          ? `Automation "${studioName.trim()}" updated.${dispatchSummary}`
+          : `Automation "${studioName.trim()}" launched.${dispatchSummary}`,
       });
       await loadAllData();
       setPageMode('HUB');
@@ -791,28 +983,30 @@ export const AutomationHubView: React.FC = () => {
     setSendingWaId(wf.id);
     setBannerMsg(null);
     try {
-      const res = await themeLabApi.dispatchAutomationWhatsApp(wf.id);
-      if (res.sentCount > 0) {
-        setBannerMsg({
-          type: 'ok',
-          text: `Sent ${res.sentCount}/${res.totalTargets} live WhatsApp message(s) via Baileys for "${wf.name}"${res.failedCount > 0 ? ` (${res.failedCount} failed)` : ''}.`,
-        });
-      } else if (res.totalTargets === 0) {
+      const res = await themeLabApi.dispatchAutomationAll(wf.id);
+      const waErr = res.waResults?.find((r: any) => r.status === 'FAILED')?.error;
+      const mailErr = res.emailResults?.find((r: any) => r.status === 'FAILED')?.error;
+      if (res.totalTargets === 0) {
         setBannerMsg({
           type: 'err',
-          text: `No WhatsApp recipients configured on "${wf.name}". Click Edit -> Step 3 to add numbers.`,
+          text: `No Email or WhatsApp recipients configured on "${wf.name}". Click Edit -> Step 2 to add recipients.`,
+        });
+      } else if (mailErr || waErr) {
+        setBannerMsg({
+          type: 'err',
+          text: `"${wf.name}" partial/blocked — WA: ${res.sentCount}, Email: ${res.emailSentCount}. ${mailErr ? `Email SMTP: ${mailErr}` : ''} ${waErr ? `WA: ${waErr}` : ''}`,
         });
       } else {
         setBannerMsg({
-          type: 'err',
-          text: res?.results?.[0]?.error || 'WhatsApp dispatch failed. Link QR in WhatsApp QR & Groq first.',
+          type: 'ok',
+          text: `Dispatched "${wf.name}": WhatsApp ${res.sentCount}, Email ${res.emailSentCount}${res.pdfAttached ? ' + Signed PDF' : ''}.`,
         });
       }
       await loadAllData();
     } catch (e: any) {
       setBannerMsg({
         type: 'err',
-        text: e?.message || 'WhatsApp dispatch failed. Verify Baileys QR session is linked.',
+        text: e?.message || 'Dispatch failed. Verify WhatsApp QR or SMTP settings.',
       });
     } finally {
       setSendingWaId(null);
@@ -888,9 +1082,13 @@ export const AutomationHubView: React.FC = () => {
     channel: PreviewChannel,
     onSwitchChannel: (c: PreviewChannel) => void
   ) => {
+    const scoped = getScopedMetrics(cfg);
     const whatsappRendered = renderInterpolatedText(cfg.whatsappTemplate, cfg);
     const emailTargets = cfg.recipients.filter((r) => r.sendEmail && r.email.trim());
     const whatsappTargets = cfg.recipients.filter((r) => r.sendWhatsapp && r.whatsapp.trim());
+    const waPdfOn = cfg.channels.whatsappPdf !== undefined ? Boolean(cfg.channels.whatsappPdf) : Boolean(cfg.channels.pdfAttachment);
+    const emailPdfOn = cfg.channels.emailPdf !== undefined ? Boolean(cfg.channels.emailPdf) : Boolean(cfg.channels.pdfAttachment);
+    const anyPdfOn = (cfg.channels.whatsappDigest && waPdfOn) || (cfg.channels.emailHtml && emailPdfOn);
 
     return (
       <div className="space-y-4 min-w-0 w-full">
@@ -898,16 +1096,17 @@ export const AutomationHubView: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
           <div className="min-w-0">
             <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748b] block">
-              Live Multi-Channel Dispatch Output
+              Live Scoped Output · {scoped.scopeDesc}
             </span>
-            <h3 className="text-sm font-bold text-[#0f172a] truncate">{title}</h3>
+            <h3 className="text-sm font-bold text-[#0f172a] truncate">{title || 'Untitled Automation'}</h3>
           </div>
 
           <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 border border-slate-200 p-1 shrink-0">
             {[
-              { id: 'EMAIL' as PreviewChannel, label: 'Executive Email', icon: Mail },
-              { id: 'WHATSAPP' as PreviewChannel, label: 'WhatsApp', icon: MessageSquare },
-              { id: 'PDF' as PreviewChannel, label: 'Signed PDF', icon: FileText },
+              ...(anyPdfOn ? [{ id: 'SPLIT' as PreviewChannel, label: 'Msg + PDF', icon: Layers }] : []),
+              ...(cfg.channels.emailHtml ? [{ id: 'EMAIL' as PreviewChannel, label: 'Email', icon: Mail }] : []),
+              ...(cfg.channels.whatsappDigest ? [{ id: 'WHATSAPP' as PreviewChannel, label: 'WhatsApp QR', icon: MessageSquare }] : []),
+              ...(anyPdfOn ? [{ id: 'PDF' as PreviewChannel, label: 'Signed PDF', icon: FileText }] : []),
             ].map((tab) => {
               const Icon = tab.icon;
               const isSelected = channel === tab.id;
@@ -916,7 +1115,7 @@ export const AutomationHubView: React.FC = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => onSwitchChannel(tab.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${isSelected
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${isSelected
                       ? 'bg-white text-[#0f172a] shadow-xs'
                       : 'text-[#64748b] hover:text-[#0f172a]'
                     }`}
@@ -928,6 +1127,73 @@ export const AutomationHubView: React.FC = () => {
             })}
           </div>
         </div>
+
+        {/* 0. SPLIT SIDE-BY-SIDE VIEW: LIVE MESSAGE + EXECUTIVE PDF */}
+        {channel === 'SPLIT' && (
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
+            <div className="rounded-2xl border border-slate-200 bg-[#f6f5f2] overflow-hidden shadow-xs">
+              <div className="bg-white border-b border-slate-200 px-3.5 py-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#0f172a] truncate">
+                  {cfg.channels.whatsappDigest ? 'WhatsApp QR Message' : 'Email Summary'}
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold">
+                  {baileysStatus?.isConnected ? `+${baileysStatus.linkedPhone}` : 'QR Device'}
+                </span>
+              </div>
+              <div className="p-3">
+                <div className="bg-white rounded-xl border border-slate-200/80 p-3 space-y-2">
+                  <pre className="whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-[#0f172a]">
+                    {whatsappRendered}
+                  </pre>
+                  <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-[#64748b]">
+                    <span>
+                      {cfg.channels.whatsappDigest ? (waPdfOn ? 'WhatsApp + PDF' : 'WhatsApp Text Only') : ''}
+                      {cfg.channels.whatsappDigest && cfg.channels.emailHtml ? ' · ' : ''}
+                      {cfg.channels.emailHtml ? (emailPdfOn ? 'Email + PDF' : 'Email HTML Only') : ''}
+                    </span>
+                    <span className="font-semibold text-[#6d28d9]">
+                      {cfg.expiryMode === 'NEVER' ? 'Continuous Loop' : `Until ${cfg.expiryDate}`}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-300 bg-white p-3.5 shadow-xs space-y-2.5 text-[#0f172a]">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                <div className="min-w-0">
+                  <div className="text-[9.5px] font-bold uppercase text-[#6d28d9]">Attached Executive PDF</div>
+                  <div className="text-xs font-bold truncate">GLOBALINCH · VASTUWHEEL BRIEFING</div>
+                </div>
+                <FileText className="w-4 h-4 text-[#6d28d9] shrink-0" />
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-center rounded-lg bg-slate-50 border border-slate-200 p-2 tabular-nums">
+                <div>
+                  <div className="text-[9px] uppercase text-[#64748b]">Gross Rev</div>
+                  <div className="text-xs font-bold text-emerald-700">₹{scoped.grossRevenue.toLocaleString('en-IN')}</div>
+                </div>
+                <div>
+                  <div className="text-[9px] uppercase text-[#64748b]">Meta Spend</div>
+                  <div className="text-xs font-bold text-indigo-700">₹{scoped.metaSpend.toLocaleString('en-IN')}</div>
+                </div>
+                <div>
+                  <div className="text-[9px] uppercase text-[#64748b]">ROAS</div>
+                  <div className="text-xs font-bold text-[#6d28d9]">{scoped.blendedRoas.toFixed(2)}x</div>
+                </div>
+                <div>
+                  <div className="text-[9px] uppercase text-[#64748b]">Net Profit</div>
+                  <div className="text-xs font-bold text-[#0f172a]">₹{scoped.netProfit.toLocaleString('en-IN')}</div>
+                </div>
+              </div>
+              <div className="rounded-lg bg-violet-50/70 border border-violet-200 p-2 text-[10.5px] text-[#1e1b4b] tabular-nums">
+                <strong>AI Telemate:</strong> {scoped.aiCalled} Called · {scoped.aiRecovered} Recovered (₹{scoped.aiRecoveredRev.toLocaleString('en-IN')}) · Queue: {scoped.failedCount}
+              </div>
+              <div className="text-[10px] text-[#64748b] truncate">
+                Top Campaign: <strong className="text-[#0f172a]">{scoped.topCampaign?.campaign_name || 'GlobalInch CBO'}</strong>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* 1. EXECUTIVE EMAIL PREVIEW */}
         {channel === 'EMAIL' && (
@@ -961,25 +1227,25 @@ export const AutomationHubView: React.FC = () => {
                 <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3">
                   <div className="text-[10px] font-semibold uppercase text-[#475569]">Gross Revenue</div>
                   <div className="text-base font-bold tabular-nums text-emerald-700 mt-0.5">
-                    ₹{liveMetrics.grossRevenue.toLocaleString('en-IN')}
+                    ₹{scoped.grossRevenue.toLocaleString('en-IN')}
                   </div>
                 </div>
                 <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3">
                   <div className="text-[10px] font-semibold uppercase text-[#475569]">Meta Spend</div>
                   <div className="text-base font-bold tabular-nums text-indigo-700 mt-0.5">
-                    ₹{liveMetrics.metaSpend.toLocaleString('en-IN')}
+                    ₹{scoped.metaSpend.toLocaleString('en-IN')}
                   </div>
                 </div>
                 <div className="rounded-xl border border-violet-200/80 bg-violet-50/40 p-3">
                   <div className="text-[10px] font-semibold uppercase text-[#475569]">Blended ROAS</div>
                   <div className="text-base font-bold tabular-nums text-[#6d28d9] mt-0.5">
-                    {liveMetrics.blendedRoas.toFixed(2)}x
+                    {scoped.blendedRoas.toFixed(2)}x
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
                   <div className="text-[10px] font-semibold uppercase text-[#475569]">Net Profit</div>
                   <div className="text-base font-bold tabular-nums text-[#0f172a] mt-0.5">
-                    ₹{liveMetrics.netProfit.toLocaleString('en-IN')}
+                    ₹{scoped.netProfit.toLocaleString('en-IN')}
                   </div>
                 </div>
               </div>
@@ -989,7 +1255,7 @@ export const AutomationHubView: React.FC = () => {
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold text-[#0f172a] flex items-center gap-1.5">
                       <BarChart3 className="w-3.5 h-3.5 text-[#6d28d9]" />
-                      7-Day Captured Revenue vs Meta Spend
+                      Revenue vs Meta Spend ({scoped.scopeDesc})
                     </span>
                     <span className="text-[11px] text-[#64748b] font-medium">
                       {cfg.cadenceMode === 'RECURRING'
@@ -998,12 +1264,12 @@ export const AutomationHubView: React.FC = () => {
                     </span>
                   </div>
                   <div className="h-24 flex items-end justify-between gap-1.5 pt-2 border-b border-slate-200">
-                    {(liveMetrics.last7Days.length > 0
-                      ? liveMetrics.last7Days
-                      : [{ date: 'Recent', revenue: liveMetrics.grossRevenue, spend: liveMetrics.metaSpend }]
+                    {(scoped.last7Days.length > 0
+                      ? scoped.last7Days
+                      : [{ date: 'Recent', revenue: scoped.grossRevenue, spend: scoped.metaSpend }]
                     ).map((d, i) => {
-                      const rPct = Math.max(10, Math.round((Number(d.revenue || 0) / liveMetrics.maxDayVal) * 100));
-                      const sPct = Math.max(8, Math.round((Number(d.spend || 0) / liveMetrics.maxDayVal) * 100));
+                      const rPct = Math.max(10, Math.round((Number(d.revenue || 0) / scoped.maxDayVal) * 100));
+                      const sPct = Math.max(8, Math.round((Number(d.spend || 0) / scoped.maxDayVal) * 100));
                       return (
                         <div key={i} className="flex-1 flex flex-col items-center gap-1 min-w-0">
                           <div className="w-full h-16 flex items-end justify-center gap-0.5">
@@ -1021,16 +1287,16 @@ export const AutomationHubView: React.FC = () => {
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3">
-                  <div className="text-[10.5px] font-bold text-rose-800 uppercase">Recovery Queue</div>
+                <div className="rounded-xl border border-violet-200 bg-violet-50/50 p-3">
+                  <div className="text-[10.5px] font-bold text-[#5b21b6] uppercase">AI Telemate Calling &amp; Recovery</div>
                   <div className="font-semibold text-[#0f172a] mt-0.5 tabular-nums">
-                    {liveMetrics.failedCount} Failed Checkouts (₹{liveMetrics.failedPool.toLocaleString('en-IN')})
+                    {scoped.aiCalled} Calls · {scoped.aiRecovered} Recovered (₹{scoped.aiRecoveredRev.toLocaleString('en-IN')}) · Queue: {scoped.failedCount}
                   </div>
                 </div>
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 min-w-0">
                   <div className="text-[10.5px] font-bold text-emerald-800 uppercase">Top Winner Campaign</div>
                   <div className="font-semibold text-[#0f172a] mt-0.5 truncate">
-                    {liveMetrics.topCampaign?.campaign_name || 'GlobalInch CBO Winner'}
+                    {scoped.topCampaign?.campaign_name || 'GlobalInch CBO Winner'}
                   </div>
                 </div>
               </div>
@@ -1095,7 +1361,11 @@ export const AutomationHubView: React.FC = () => {
                       GlobalInch · VastuWheel
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     </div>
-                    <div className="text-[10.5px] text-[#64748b]">WhatsApp Business Cloud API</div>
+                    <div className="text-[10.5px] text-[#64748b]">
+                      {baileysStatus?.isConnected
+                        ? `WhatsApp QR Linked (+${baileysStatus.linkedPhone})`
+                        : 'WhatsApp QR Session'}
+                    </div>
                   </div>
                 </div>
                 <button
@@ -1181,19 +1451,26 @@ export const AutomationHubView: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-xl bg-slate-50 border border-slate-200 p-3 text-center">
               <div>
                 <div className="text-[9.5px] uppercase font-semibold text-[#64748b]">Gross Revenue</div>
-                <div className="text-xs font-bold tabular-nums">₹{liveMetrics.grossRevenue.toLocaleString('en-IN')}</div>
+                <div className="text-xs font-bold tabular-nums">₹{scoped.grossRevenue.toLocaleString('en-IN')}</div>
               </div>
               <div>
                 <div className="text-[9.5px] uppercase font-semibold text-[#64748b]">Net Settlement</div>
-                <div className="text-xs font-bold tabular-nums text-emerald-700">₹{liveMetrics.netSettlement.toLocaleString('en-IN')}</div>
+                <div className="text-xs font-bold tabular-nums text-emerald-700">₹{scoped.netSettlement.toLocaleString('en-IN')}</div>
               </div>
               <div>
                 <div className="text-[9.5px] uppercase font-semibold text-[#64748b]">Meta Spend</div>
-                <div className="text-xs font-bold tabular-nums text-indigo-700">₹{liveMetrics.metaSpend.toLocaleString('en-IN')}</div>
+                <div className="text-xs font-bold tabular-nums text-indigo-700">₹{scoped.metaSpend.toLocaleString('en-IN')}</div>
               </div>
               <div>
                 <div className="text-[9.5px] uppercase font-semibold text-[#64748b]">Blended ROAS</div>
-                <div className="text-xs font-bold tabular-nums text-[#6d28d9]">{liveMetrics.blendedRoas.toFixed(2)}x</div>
+                <div className="text-xs font-bold tabular-nums text-[#6d28d9]">{scoped.blendedRoas.toFixed(2)}x</div>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-violet-50/70 border border-violet-200 p-3 text-xs text-[#1e1b4b] tabular-nums">
+              <div className="text-[10px] font-bold uppercase text-[#5b21b6]">AI Telemate Voice Telemetry</div>
+              <div className="font-semibold mt-0.5">
+                {scoped.aiCalled} Calls Triggered · {scoped.aiRecovered} Recovered (₹{scoped.aiRecoveredRev.toLocaleString('en-IN')}) · {scoped.failedCount} Pending Queue
               </div>
             </div>
 
@@ -1209,7 +1486,7 @@ export const AutomationHubView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 tabular-nums">
-                    {liveMetrics.top5Campaigns.map((c, idx) => (
+                    {scoped.top5Campaigns.map((c, idx) => (
                       <tr key={idx}>
                         <td className="py-2 px-3 font-medium text-[#0f172a] max-w-[180px] truncate font-sans">
                           {c.campaign_name}
@@ -1233,10 +1510,10 @@ export const AutomationHubView: React.FC = () => {
             {cfg.pdfSections.failureAudit && (
               <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3 text-xs">
                 <div className="font-bold text-rose-800">
-                  Decline & Recovery Pool: {liveMetrics.failedCount} Unrecovered Checkouts (₹{liveMetrics.failedPool.toLocaleString('en-IN')})
+                  Decline &amp; Recovery Pool: {scoped.failedCount} Unrecovered Checkouts (₹{scoped.failedPool.toLocaleString('en-IN')})
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {liveMetrics.failureReasons.map((fr, idx) => (
+                  {scoped.failureReasons.map((fr, idx) => (
                     <span
                       key={idx}
                       className="px-2 py-0.5 rounded bg-white border border-rose-200 text-[10.5px] text-rose-900"
@@ -1278,17 +1555,16 @@ export const AutomationHubView: React.FC = () => {
                 {editingWorkflowId ? `Editing: ${studioName}` : 'Automation & Briefing Builder'}
               </h2>
               <p className="text-xs text-[#64748b] truncate">
-                Step 1: Schedule & Timing • Step 2: Report Template • Step 3: Gmail + WhatsApp Recipients & Launch
+                Step 1: Channel, Schedule, Expiry &amp; Data Scope • Step 2: Name, Email, WhatsApp &amp; Launch
               </p>
             </div>
           </div>
 
-          {/* 3-Step Indicator Pills */}
+          {/* Clean 2-Step Indicator Pills (WATI removed) */}
           <div className="flex flex-wrap items-center gap-1.5">
             {[
-              { n: 1 as const, label: '1. Title & Schedule' },
-              { n: 2 as const, label: '2. Message & PDF' },
-              { n: 3 as const, label: '3. Gmail, WhatsApp & Launch' },
+              { n: 1 as const, label: '1. Channels, Schedule & Expiry' },
+              { n: 2 as const, label: '2. Recipients & Launch Loop' },
             ].map((s) => (
               <button
                 key={s.n}
@@ -1323,9 +1599,166 @@ export const AutomationHubView: React.FC = () => {
             {/* STEP 1: TITLE + MULTI-SELECT FREQUENCIES + WEEKDAYS + TIMING   */}
             {/* ============================================================== */}
             {studioStep === 1 && (
-              <div className="space-y-6">
-                {/* Automation Title Input First */}
-                <div className="space-y-2">
+              <div className="space-y-5">
+                {/* 1. CHANNEL & PAYLOAD SELECTOR FIRST */}
+                <div className="p-4 rounded-2xl border border-violet-200/80 bg-[#f8f7ff] space-y-3">
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-[#5b21b6] block mb-2">
+                      1. Select Delivery Channel (No WATI Required)
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        {
+                          id: 'WHATSAPP_ONLY',
+                          label: 'WhatsApp QR Only',
+                          active: studioConfig.channels.whatsappDigest && !studioConfig.channels.emailHtml,
+                          apply: () => {
+                            setStudioConfig((p) => ({
+                              ...p,
+                              channels: { ...p.channels, whatsappDigest: true, emailHtml: false },
+                            }));
+                            setStudioPreviewChannel(
+                              (studioConfig.channels.whatsappPdf ?? studioConfig.channels.pdfAttachment) ? 'SPLIT' : 'WHATSAPP'
+                            );
+                          },
+                        },
+                        {
+                          id: 'EMAIL_ONLY',
+                          label: 'Email Only',
+                          active: studioConfig.channels.emailHtml && !studioConfig.channels.whatsappDigest,
+                          apply: () => {
+                            setStudioConfig((p) => ({
+                              ...p,
+                              channels: { ...p.channels, emailHtml: true, whatsappDigest: false },
+                            }));
+                            setStudioPreviewChannel(
+                              (studioConfig.channels.emailPdf ?? studioConfig.channels.pdfAttachment) ? 'SPLIT' : 'EMAIL'
+                            );
+                          },
+                        },
+                        {
+                          id: 'BOTH',
+                          label: 'Both (WA + Email)',
+                          active: studioConfig.channels.whatsappDigest && studioConfig.channels.emailHtml,
+                          apply: () => {
+                            setStudioConfig((p) => ({
+                              ...p,
+                              channels: { ...p.channels, whatsappDigest: true, emailHtml: true },
+                            }));
+                            setStudioPreviewChannel('SPLIT');
+                          },
+                        },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={opt.apply}
+                          className={`px-3 py-2.5 rounded-xl border text-xs font-bold transition-all ${
+                            opt.active
+                              ? 'bg-[#6d28d9] border-[#6d28d9] text-white shadow-xs'
+                              : 'bg-white border-slate-200 text-[#334155] hover:border-violet-300'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Per-Channel PDF Attachment Controls */}
+                  <div className="pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-[#5b21b6]">
+                        2. Choose PDF Attachment (Message Only or With PDF)
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStudioConfig((p) => ({
+                              ...p,
+                              channels: { ...p.channels, pdfAttachment: true, whatsappPdf: true, emailPdf: true },
+                            }));
+                            setStudioPreviewChannel('SPLIT');
+                          }}
+                          className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold hover:bg-emerald-200"
+                        >
+                          Attach PDF to All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStudioConfig((p) => ({
+                              ...p,
+                              channels: { ...p.channels, pdfAttachment: false, whatsappPdf: false, emailPdf: false },
+                            }));
+                            setStudioPreviewChannel(studioConfig.channels.whatsappDigest ? 'WHATSAPP' : 'EMAIL');
+                          }}
+                          className="px-2 py-0.5 rounded bg-slate-200 text-[#334155] text-[10px] font-bold hover:bg-slate-300"
+                        >
+                          Text Only (No PDF)
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {studioConfig.channels.whatsappDigest && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStudioConfig((p) => {
+                              const nextWaPdf = !(p.channels.whatsappPdf ?? p.channels.pdfAttachment);
+                              const nextEmailPdf = p.channels.emailHtml ? (p.channels.emailPdf ?? p.channels.pdfAttachment) : false;
+                              const anyPdf = nextWaPdf || nextEmailPdf;
+                              setStudioPreviewChannel(anyPdf ? 'SPLIT' : p.channels.whatsappDigest ? 'WHATSAPP' : 'EMAIL');
+                              return {
+                                ...p,
+                                channels: { ...p.channels, whatsappPdf: nextWaPdf, pdfAttachment: anyPdf },
+                              };
+                            })
+                          }
+                          className={`px-3 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between transition-all ${
+                            (studioConfig.channels.whatsappPdf ?? studioConfig.channels.pdfAttachment)
+                              ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                              : 'bg-white border-slate-200 text-[#334155]'
+                          }`}
+                        >
+                          <span>WhatsApp + PDF</span>
+                          <span>{(studioConfig.channels.whatsappPdf ?? studioConfig.channels.pdfAttachment) ? '✓ ON' : 'OFF (Msg Only)'}</span>
+                        </button>
+                      )}
+
+                      {studioConfig.channels.emailHtml && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStudioConfig((p) => {
+                              const nextEmailPdf = !(p.channels.emailPdf ?? p.channels.pdfAttachment);
+                              const nextWaPdf = p.channels.whatsappDigest ? (p.channels.whatsappPdf ?? p.channels.pdfAttachment) : false;
+                              const anyPdf = nextWaPdf || nextEmailPdf;
+                              setStudioPreviewChannel(anyPdf ? 'SPLIT' : p.channels.emailHtml ? 'EMAIL' : 'WHATSAPP');
+                              return {
+                                ...p,
+                                channels: { ...p.channels, emailPdf: nextEmailPdf, pdfAttachment: anyPdf },
+                              };
+                            })
+                          }
+                          className={`px-3 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between transition-all ${
+                            (studioConfig.channels.emailPdf ?? studioConfig.channels.pdfAttachment)
+                              ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                              : 'bg-white border-slate-200 text-[#334155]'
+                          }`}
+                        >
+                          <span>Email + PDF</span>
+                          <span>{(studioConfig.channels.emailPdf ?? studioConfig.channels.pdfAttachment) ? '✓ ON' : 'OFF (HTML Only)'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Empty Automation Title Input (user types custom name) */}
+                <div className="space-y-1.5">
                   <label className="text-xs font-bold uppercase tracking-wider text-[#475569] block">
                     Automation Title
                   </label>
@@ -1333,41 +1766,16 @@ export const AutomationHubView: React.FC = () => {
                     type="text"
                     value={studioName}
                     onChange={(e) => setStudioName(e.target.value)}
-                    placeholder="e.g., GlobalInch Weekly & Daily Leadership Briefing"
-                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-sm font-bold text-[#0f172a] focus:outline-none focus:border-[#6d28d9] focus:bg-white"
+                    placeholder="Enter your automation title (e.g., Morning Vastu Report Briefing)..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-[#0f172a] focus:outline-none focus:border-[#6d28d9]"
                   />
                 </div>
 
-                {/* Delivery Mode Toggle */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                  <span className="text-xs font-bold text-[#0f172a]">Execution Mode</span>
-                  <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs">
-                    {[
-                      { id: 'RECURRING' as CadenceMode, label: 'Recurring Schedule' },
-                      { id: 'CUSTOM_DATE' as CadenceMode, label: 'Specific Date' },
-                      { id: 'EVENT_TRIGGER' as CadenceMode, label: 'Webhook Event' },
-                    ].map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setStudioConfig((prev) => ({ ...prev, cadenceMode: m.id }))}
-                        className={`px-3 py-1.5 rounded-lg font-semibold transition-all ${studioConfig.cadenceMode === m.id
-                            ? 'bg-white text-[#6d28d9] shadow-xs'
-                            : 'text-[#64748b] hover:text-[#0f172a]'
-                          }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* EXACT USER SCREENSHOT DESIGN: 2x2 MULTI-SELECT FREQUENCY MATRIX + WEEKDAY PILLS + TIME + TIMEZONE */}
-                {studioConfig.cadenceMode === 'RECURRING' && (
-                  <div className="space-y-5">
+                {/* Simplified Delivery Frequencies (Execution Mode removed) */}
+                <div className="space-y-5 pt-2 border-t border-slate-100">
                     <div>
                       <label className="text-sm font-bold text-[#0f172a] block mb-3">
-                        Delivery Frequencies (Multi-Select Allowed):
+                        Delivery Frequencies:
                       </label>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {FREQUENCY_CARDS.map((card) => {
@@ -1376,16 +1784,38 @@ export const AutomationHubView: React.FC = () => {
                             <button
                               key={card.id}
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                if (card.id === 'CUSTOM') {
+                                  const existingRules = studioConfig.customSchedules || [];
+                                  setCustomDraftList(existingRules);
+                                  const d0 = existingRules[0]?.days || studioConfig.customDays || 3;
+                                  setCustomDraftDays(String(d0));
+                                  setCustomDraftDaysApplied(d0);
+                                  setCustomDraftWeekdays(existingRules[0]?.weekdays || studioConfig.weeklyDays || ['Monday']);
+                                  const t24 = labelToTime24(existingRules[0]?.timeIst || studioConfig.dailyTime || '09:00 AM IST');
+                                  const hNum = parseInt(t24.slice(0, 2), 10);
+                                  setCustomDraftPeriod(hNum >= 12 ? 'PM' : 'AM');
+                                  setCustomDraftHour(String(hNum % 12 === 0 ? 12 : hNum % 12).padStart(2, '0'));
+                                  setCustomDraftMin(t24.slice(3, 5));
+                                  setIsCustomModalOpen(true);
+                                  return;
+                                }
                                 setStudioConfig((prev) => {
-                                  const next = selected
-                                    ? prev.frequencies.length > 1
-                                      ? prev.frequencies.filter((f) => f !== card.id)
-                                      : prev.frequencies
-                                    : [...prev.frequencies, card.id];
-                                  return { ...prev, frequencies: next };
-                                })
-                              }
+                                  const withoutCustom: FrequencyType[] = prev.frequencies.filter((f) => f !== 'CUSTOM');
+                                  const exists = withoutCustom.includes(card.id);
+                                  const next = exists
+                                    ? withoutCustom.length > 1
+                                      ? withoutCustom.filter((f) => f !== card.id)
+                                      : withoutCustom
+                                    : [...withoutCustom, card.id];
+                                  const autoScope: StudioConfig['dataScope'] = next.includes('MONTHLY')
+                                    ? 'LAST_30_DAYS'
+                                    : next.includes('WEEKLY')
+                                      ? 'LAST_7_DAYS'
+                                      : 'TODAY';
+                                  return { ...prev, cadenceMode: 'RECURRING', frequencies: next, dataScope: autoScope };
+                                });
+                              }}
                               className={`text-left rounded-xl border-2 p-3.5 transition-all flex items-start gap-3 ${selected
                                   ? 'border-blue-600 bg-blue-50/60 shadow-2xs'
                                   : 'border-slate-200 bg-white hover:border-slate-300'
@@ -1407,9 +1837,36 @@ export const AutomationHubView: React.FC = () => {
                           );
                         })}
                       </div>
+
+                      {/* Added Custom Schedules Short Summary Strip */}
+                      {studioConfig.frequencies.includes('CUSTOM') && studioConfig.customSchedules.length > 0 && (
+                        <div className="mt-3 p-3 rounded-xl bg-violet-50 border border-violet-200 space-y-2">
+                          <div className="flex items-center justify-between text-xs font-bold text-[#5b21b6]">
+                            <span>Active Custom Schedules ({studioConfig.customSchedules.length})</span>
+                            <button
+                              type="button"
+                              onClick={() => setIsCustomModalOpen(true)}
+                              className="px-2.5 py-1 rounded-lg bg-[#6d28d9] text-white text-[11px]"
+                            >
+                              Edit / Add Custom
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {studioConfig.customSchedules.map((cs) => (
+                              <span
+                                key={cs.id}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-violet-200 text-[11px] font-semibold text-[#1e1b4b]"
+                              >
+                                Last {cs.days}d · {cs.days <= 1 ? 'Daily' : cs.weekdays.map((d) => d.slice(0, 3)).join(', ')} @ {cs.timeIst}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
-                    {/* SELECT WEEKLY DELIVERY DAYS */}
+                    {/* SELECT WEEKLY DELIVERY DAYS (Hidden for Daily-only or Custom 1-day) */}
+                    {studioConfig.frequencies.includes('WEEKLY') && (
                     <div className="pt-4 border-t border-slate-200 space-y-2.5">
                       <label className="text-[11px] font-bold uppercase tracking-wider text-[#475569] block">
                         Select Weekly Delivery Days:
@@ -1442,26 +1899,61 @@ export const AutomationHubView: React.FC = () => {
                         })}
                       </div>
                     </div>
+                    )}
 
-                    {/* EXECUTION TIME & TIMEZONE */}
+                    {/* MINUTE-EXACT EXECUTION TIME + QUICK +2 MIN TEST & TIMEZONE */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-[#475569] block mb-1.5">
-                          Execution Time:
-                        </label>
-                        <select
-                          value={studioConfig.dailyTime}
-                          onChange={(e) =>
-                            setStudioConfig((prev) => ({ ...prev, dailyTime: e.target.value }))
-                          }
-                          className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-bold text-[#0f172a] focus:outline-none focus:border-blue-600 focus:bg-white"
-                        >
-                          {TIME_SLOTS.map((slot) => (
-                            <option key={slot} value={slot}>
-                              {slot}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">
+                            Execution Time (Minute Exact):
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setStudioConfig((prev) => ({
+                                ...prev,
+                                dailyTime: plusMinutesIstLabel(2),
+                              }))
+                            }
+                            className="px-2 py-0.5 rounded-md bg-violet-100 text-[#6d28d9] text-[10px] font-bold hover:bg-violet-200"
+                          >
+                            ⚡ Test +2 Min
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="time"
+                            value={labelToTime24(studioConfig.dailyTime)}
+                            onChange={(e) =>
+                              setStudioConfig((prev) => ({
+                                ...prev,
+                                dailyTime: time24ToIstLabel(e.target.value),
+                              }))
+                            }
+                            className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-[#0f172a] focus:outline-none focus:border-blue-600 focus:bg-white"
+                          />
+                          <select
+                            aria-label="Quick time preset"
+                            value={TIME_SLOTS.includes(studioConfig.dailyTime) ? studioConfig.dailyTime : ''}
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                setStudioConfig((prev) => ({ ...prev, dailyTime: e.target.value }));
+                              }
+                            }}
+                            className="w-28 rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-[#475569]"
+                          >
+                            <option value="">Presets</option>
+                            {TIME_SLOTS.map((slot) => (
+                              <option key={slot} value={slot}>
+                                {slot.replace(' IST', '')}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="text-[10.5px] font-semibold text-[#6d28d9] mt-1 tabular-nums">
+                          Scheduled IST: {studioConfig.dailyTime}
+                        </div>
                       </div>
 
                       <div>
@@ -1481,254 +1973,117 @@ export const AutomationHubView: React.FC = () => {
                       </div>
                     </div>
                   </div>
-                )}
 
-                {studioConfig.cadenceMode === 'CUSTOM_DATE' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="text-xs font-bold text-[#334155] block mb-1.5">Exact Dispatch Date</label>
-                      <input
-                        type="date"
-                        value={studioConfig.exactDate}
-                        onChange={(e) => setStudioConfig((prev) => ({ ...prev, exactDate: e.target.value }))}
-                        className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-[#0f172a]"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-bold text-[#334155] block mb-1.5">Execution Time (IST)</label>
-                      <select
-                        value={studioConfig.exactTime}
-                        onChange={(e) => setStudioConfig((prev) => ({ ...prev, exactTime: e.target.value }))}
-                        className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-[#0f172a]"
-                      >
-                        {TIME_SLOTS.map((slot) => (
-                          <option key={slot} value={slot}>
-                            {slot}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                )}
-
-                {studioConfig.cadenceMode === 'EVENT_TRIGGER' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {[
-                      { id: 'PAYMENT_FAILED' as TemplateCategory, title: 'On Checkout Failed', sub: 'Trigger recovery immediately' },
-                      { id: 'PAYMENT_CAPTURED' as TemplateCategory, title: 'On Payment Captured', sub: 'Send PDF report instantly' },
-                    ].map((ev) => {
-                      const active = studioConfig.templateCategory === ev.id;
-                      return (
-                        <button
-                          key={ev.id}
-                          type="button"
-                          onClick={() =>
-                            setStudioConfig((prev) => ({
-                              ...prev,
-                              templateCategory: ev.id,
-                              whatsappTemplate:
-                                ev.id === 'PAYMENT_FAILED' ? DEFAULT_WHATSAPP_FAILED : DEFAULT_WHATSAPP_CAPTURED,
-                            }))
-                          }
-                          className={`text-left rounded-xl border-2 p-3.5 ${active ? 'border-blue-600 bg-blue-50/60' : 'border-slate-200 bg-white'
-                            }`}
-                        >
-                          <div className="text-sm font-bold text-[#0f172a]">{ev.title}</div>
-                          <div className="text-xs text-[#64748b] mt-0.5">{ev.sub}</div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Metrics Window Selector */}
-                <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Metrics Window Selector + Loop Expiry Settings */}
+                <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="text-[11px] font-bold uppercase tracking-wider text-[#475569] block mb-1.5">
-                      Report Data Range
+                      Report Calculation Window
                     </label>
                     <select
                       value={studioConfig.dataScope}
                       onChange={(e) => setStudioConfig((prev) => ({ ...prev, dataScope: e.target.value as any }))}
                       className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-[#0f172a]"
                     >
-                      <option value="YESTERDAY">Yesterday Performance</option>
+                      <option value="TODAY">Today (Real IST Date)</option>
+                      <option value="YESTERDAY">Yesterday (Real IST Date)</option>
                       <option value="LAST_7_DAYS">Last 7 Days (Weekly)</option>
-                      <option value="LAST_30_DAYS">Last 30 Days (Monthly)</option>
-                      <option value="LAST_60_DAYS">Last 60 Days (Strategic)</option>
-                      <option value="ALL_TIME">All Time (Oct 1 – Present)</option>
+                      <option value="LAST_30_DAYS">Last 30 Days (Last Month)</option>
+                      {studioConfig.customDays > 0 && (
+                        <option value="CUSTOM_DAYS">Custom: Last {studioConfig.customDays} Days</option>
+                      )}
+                      <option value="ALL_TIME">All Time (Full Dataset)</option>
                     </select>
                   </div>
+
                   <div>
                     <label className="text-[11px] font-bold uppercase tracking-wider text-[#475569] block mb-1.5">
-                      Report Category Tag
+                      Automation Loop Expiry
                     </label>
-                    <select
-                      value={studioConfig.templateCategory}
-                      onChange={(e) =>
-                        setStudioConfig((prev) => ({ ...prev, templateCategory: e.target.value as TemplateCategory }))
-                      }
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-[#0f172a]"
-                    >
-                      <option value="DAILY_BRIEFING">Daily Executive Report</option>
-                      <option value="WEEKLY_REPORT">Weekly Strategy Digest</option>
-                      <option value="MONTHLY_AUDIT">Monthly Audit & Settlement</option>
-                      <option value="STRATEGIC_60_DAY">60-Day Strategic Review</option>
-                      <option value="PAYMENT_FAILED">Failed Checkout Recovery</option>
-                      <option value="PAYMENT_CAPTURED">Order Paid Fulfillment</option>
-                    </select>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={studioConfig.expiryMode}
+                        onChange={(e) =>
+                          setStudioConfig((prev) => ({ ...prev, expiryMode: e.target.value as 'NEVER' | 'UNTIL_DATE' }))
+                        }
+                        className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-[#0f172a]"
+                      >
+                        <option value="NEVER">No Expiry (Runs Forever)</option>
+                        <option value="UNTIL_DATE">Run Until Specific Date</option>
+                      </select>
+                      {studioConfig.expiryMode === 'UNTIL_DATE' && (
+                        <input
+                          type="date"
+                          value={studioConfig.expiryDate}
+                          onChange={(e) => setStudioConfig((prev) => ({ ...prev, expiryDate: e.target.value }))}
+                          className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0f172a]"
+                        />
+                      )}
+                    </div>
                   </div>
+                </div>
+
+                {/* Optional Inline Message & Subject Customization (replaces old Step 2) */}
+                <div className="pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplateEditor(!showTemplateEditor)}
+                    className="text-xs font-bold text-[#6d28d9] hover:underline flex items-center gap-1"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    {showTemplateEditor ? 'Hide Message / Subject Editor' : 'Customize Email Subject & WhatsApp Message (Optional)'}
+                  </button>
+
+                  {showTemplateEditor && (
+                    <div className="mt-3 space-y-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                      <div>
+                        <label className="text-[11px] font-bold text-[#334155] block mb-1">Email Subject</label>
+                        <input
+                          type="text"
+                          value={studioConfig.emailSubject}
+                          onChange={(e) => setStudioConfig((prev) => ({ ...prev, emailSubject: e.target.value }))}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-[#0f172a]"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex flex-wrap gap-1 mb-1.5">
+                          {[
+                            '{{gross_revenue}}',
+                            '{{meta_spend}}',
+                            '{{blended_roas}}',
+                            '{{net_profit}}',
+                            '{{ai_called}}',
+                            '{{ai_recovered}}',
+                            '{{failed_pool}}',
+                          ].map((tok) => (
+                            <button
+                              key={tok}
+                              type="button"
+                              onClick={() => insertVariable(tok)}
+                              className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-mono text-[#334155] hover:border-[#6d28d9]"
+                            >
+                              {tok}
+                            </button>
+                          ))}
+                        </div>
+                        <textarea
+                          ref={whatsappTextareaRef}
+                          rows={5}
+                          value={studioConfig.whatsappTemplate}
+                          onChange={(e) => setStudioConfig((prev) => ({ ...prev, whatsappTemplate: e.target.value }))}
+                          className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs font-mono text-[#0f172a]"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
 
             {/* ============================================================== */}
-            {/* STEP 2: MESSAGE TEMPLATE, EMAIL SUBJECT & PDF SECTIONS          */}
+            {/* STEP 2 (FINAL STEP): GMAIL + WHATSAPP QR RECIPIENTS & LAUNCH! */}
             {/* ============================================================== */}
             {studioStep === 2 && (
-              <div className="space-y-5">
-                <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#6d28d9]">
-                    Step 2 of 3
-                  </span>
-                  <h3 className="text-base font-bold text-[#0f172a]">
-                    Output Channels, WhatsApp Template & Signed PDF Setup
-                  </h3>
-                </div>
-
-                {/* Channels Row */}
-                <div className="grid grid-cols-2 gap-2.5">
-                  {[
-                    { key: 'emailHtml' as const, label: 'Executive Email HTML', icon: Mail },
-                    { key: 'whatsappDigest' as const, label: 'WhatsApp Dispatch', icon: MessageSquare },
-                    { key: 'pdfAttachment' as const, label: 'Attach Signed A4 PDF', icon: FileText },
-                    { key: 'aiTelemate' as const, label: 'AI Telemate Queue', icon: PhoneCall },
-                  ].map((ch) => {
-                    const Icon = ch.icon;
-                    const enabled = studioConfig.channels[ch.key];
-                    return (
-                      <button
-                        key={ch.key}
-                        type="button"
-                        onClick={() =>
-                          setStudioConfig((prev) => ({
-                            ...prev,
-                            channels: { ...prev.channels, [ch.key]: !enabled },
-                          }))
-                        }
-                        className={`p-3 rounded-xl border text-left flex items-center justify-between gap-2 ${enabled ? 'border-[#6d28d9] bg-violet-50/40' : 'border-slate-200 bg-white'
-                          }`}
-                      >
-                        <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#0f172a]">
-                          <Icon className="w-4 h-4 text-[#6d28d9]" />
-                          {ch.label}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-[#64748b]'
-                            }`}
-                        >
-                          {enabled ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-[#334155] block mb-1.5">Email Subject Line</label>
-                  <input
-                    type="text"
-                    value={studioConfig.emailSubject}
-                    onChange={(e) => setStudioConfig((prev) => ({ ...prev, emailSubject: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-[#0f172a]"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-bold text-[#334155]">WhatsApp Message Body</label>
-                    <span className="text-[10.5px] text-[#6d28d9] font-semibold">Click variable to insert</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1 mb-2">
-                    {[
-                      '{{gross_revenue}}',
-                      '{{meta_spend}}',
-                      '{{blended_roas}}',
-                      '{{net_profit}}',
-                      '{{failed_pool}}',
-                      '{{top_campaign}}',
-                      '{{customer_name}}',
-                      '{{payment_link}}',
-                    ].map((tok) => (
-                      <button
-                        key={tok}
-                        type="button"
-                        onClick={() => insertVariable(tok)}
-                        className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-mono text-[#334155] hover:border-[#6d28d9] hover:text-[#6d28d9]"
-                      >
-                        {tok}
-                      </button>
-                    ))}
-                  </div>
-                  <textarea
-                    ref={whatsappTextareaRef}
-                    rows={6}
-                    value={studioConfig.whatsappTemplate}
-                    onChange={(e) => setStudioConfig((prev) => ({ ...prev, whatsappTemplate: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-mono text-[#0f172a] focus:outline-none focus:border-[#6d28d9] focus:bg-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-[#334155] block mb-1.5">Executive Note / Footer</label>
-                  <input
-                    type="text"
-                    value={studioConfig.executiveMemo}
-                    onChange={(e) => setStudioConfig((prev) => ({ ...prev, executiveMemo: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-[#0f172a]"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-[#334155] block mb-1.5">
-                    Included Sections in A4 PDF & Email
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {[
-                      { k: 'dailyChart' as const, label: '7-Day Trend Chart' },
-                      { k: 'topCampaigns' as const, label: 'Top Campaigns ROAS Table' },
-                      { k: 'failureAudit' as const, label: 'Failed Checkout Leakage' },
-                    ].map((sec) => {
-                      const on = studioConfig.pdfSections[sec.k];
-                      return (
-                        <button
-                          key={sec.k}
-                          type="button"
-                          onClick={() =>
-                            setStudioConfig((prev) => ({
-                              ...prev,
-                              pdfSections: { ...prev.pdfSections, [sec.k]: !on },
-                            }))
-                          }
-                          className={`px-3 py-1.5 rounded-xl border text-xs font-semibold ${on
-                              ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                              : 'bg-slate-50 border-slate-200 text-[#64748b]'
-                            }`}
-                        >
-                          {on ? '✓ ' : ''}
-                          {sec.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* ============================================================== */}
-            {/* STEP 3 (LAST STEP): GMAIL + PAIRED WHATSAPP NUMBERS & LAUNCH!  */}
-            {/* ============================================================== */}
-            {studioStep === 3 && (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -1749,6 +2104,47 @@ export const AutomationHubView: React.FC = () => {
                     </span>
                   </div>
                 </div>
+
+                {studioConfig.channels.emailHtml && !smtpInfo.verified && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="text-[11px] text-amber-900">
+                      <span className="font-bold block">Gmail SMTP App Password Required ({smtpInfo.user || 'Alfaz@mangotreetech.com'})</span>
+                      Google rejects normal login passwords for SMTP. Paste your 16-char Google App Password to verify live email sending:
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <input
+                        type="password"
+                        value={smtpAppPass}
+                        onChange={(e) => setSmtpAppPass(e.target.value)}
+                        placeholder="16-char App Password"
+                        className="w-40 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-[#0f172a]"
+                      />
+                      <button
+                        type="button"
+                        disabled={verifyingSmtp}
+                        onClick={async () => {
+                          setVerifyingSmtp(true);
+                          try {
+                            const res = await themeLabApi.saveSmtpConfig({
+                              user: smtpInfo.user || 'Alfaz@mangotreetech.com',
+                              pass: smtpAppPass || undefined,
+                            });
+                            setSmtpInfo(res);
+                            setBannerMsg({
+                              type: res.verified ? 'ok' : 'err',
+                              text: res.verified ? res.message : res.error || 'SMTP verification failed',
+                            });
+                          } finally {
+                            setVerifyingSmtp(false);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        {verifyingSmtp ? 'Checking...' : 'Verify'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Quick Add Gmail + WhatsApp Number Form */}
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
@@ -1962,13 +2358,13 @@ export const AutomationHubView: React.FC = () => {
               </button>
 
               <div className="flex items-center gap-2">
-                {studioStep < 3 ? (
+                {studioStep < 2 ? (
                   <button
                     type="button"
-                    onClick={() => setStudioStep((prev) => (prev < 3 ? ((prev + 1) as any) : prev))}
+                    onClick={() => setStudioStep(2)}
                     className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#0f172a] text-white text-xs font-bold hover:bg-slate-800"
                   >
-                    Next Step
+                    Next: Recipients &amp; Launch
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 ) : (
@@ -1976,20 +2372,11 @@ export const AutomationHubView: React.FC = () => {
                     <button
                       type="button"
                       disabled={savingStudio}
-                      onClick={() => handleSaveStudio(true, false)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-[#0f172a] text-xs font-bold hover:bg-slate-50 disabled:opacity-50"
-                    >
-                      <Play className="w-3.5 h-3.5 text-slate-600" />
-                      Launch & Test
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingStudio}
                       onClick={() => handleSaveStudio(false, true)}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100 disabled:opacity-50"
                     >
                       <Send className="w-3.5 h-3.5" />
-                      Launch & Send WA
+                      Launch &amp; Dispatch Now
                     </button>
                     <button
                       type="button"
@@ -1998,7 +2385,7 @@ export const AutomationHubView: React.FC = () => {
                       className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#6d28d9] text-white text-xs font-bold hover:bg-[#5b21b6] shadow-sm disabled:opacity-50"
                     >
                       <Rocket className="w-3.5 h-3.5" />
-                      {savingStudio ? 'Launching...' : editingWorkflowId ? 'Save & Update' : 'Launch Automation'}
+                      {savingStudio ? 'Launching...' : editingWorkflowId ? 'Save Loop' : 'Launch Loop'}
                     </button>
                   </>
                 )}
@@ -2011,6 +2398,262 @@ export const AutomationHubView: React.FC = () => {
             {renderLivePreviewCanvas(studioConfig, studioName, studioPreviewChannel, setStudioPreviewChannel)}
           </div>
         </div>
+
+        {/* CUSTOM SCHEDULE POPUP MODAL */}
+        {isCustomModalOpen && (
+          <div
+            className="fixed inset-0 z-[75] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setIsCustomModalOpen(false)}
+          >
+            <div
+              className="bg-white w-full max-w-2xl rounded-2xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-slate-100 bg-gradient-to-r from-[#f8f7ff] via-white to-[#ecfdf5] flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-[#0f172a]">Custom Schedule &amp; Data Window</h3>
+                  <p className="text-xs text-[#475569]">
+                    Enter Days (e.g. 1, 3, 7, 45) &amp; hit Enter, choose Weekdays &amp; Scroll Time, or add multiple rules
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsCustomModalOpen(false)}
+                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto grid grid-cols-1 md:grid-cols-12 gap-5">
+                {/* Left: Builder Inputs */}
+                <div className="md:col-span-7 space-y-4">
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-[#475569] block mb-1.5">
+                      1. Report Days Lookback (Type &amp; Press Enter)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={customDraftDays}
+                        onChange={(e) => {
+                          setCustomDraftDays(e.target.value);
+                          const n = parseInt(e.target.value || '0', 10);
+                          if (n >= 1) setCustomDraftDaysApplied(n);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const n = Math.max(1, parseInt(customDraftDays || '1', 10));
+                            setCustomDraftDaysApplied(n);
+                          }
+                        }}
+                        placeholder="e.g. 3 or 45"
+                        className="w-32 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-[#0f172a] focus:outline-none focus:border-[#6d28d9]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setCustomDraftDaysApplied(Math.max(1, parseInt(customDraftDays || '1', 10)))}
+                        className="px-3 py-2 rounded-xl bg-[#0f172a] text-white text-xs font-bold"
+                      >
+                        Apply Days
+                      </button>
+                      <span className="text-[11px] font-semibold text-[#6d28d9]">
+                        {customDraftDaysApplied <= 1 ? 'Daily Mode' : `Last ${customDraftDaysApplied} Days`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Weekday Selector: Automatically hidden when 1 Day (Daily), shown for >1 Days */}
+                  {customDraftDaysApplied > 1 && (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-[#475569] block">
+                        2. Choose Delivery Days (Sun – Sat)
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {WEEK_DAYS.map((day) => {
+                          const on = customDraftWeekdays.includes(day.id);
+                          return (
+                            <button
+                              key={day.id}
+                              type="button"
+                              onClick={() =>
+                                setCustomDraftWeekdays((prev) =>
+                                  on ? (prev.length > 1 ? prev.filter((d) => d !== day.id) : prev) : [...prev, day.id]
+                                )
+                              }
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border ${
+                                on ? 'bg-[#6d28d9] border-[#6d28d9] text-white' : 'bg-white border-slate-200 text-[#334155]'
+                              }`}
+                            >
+                              {day.short}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Scrollable Hour (1-12) · Minute (00-59) · AM/PM Picker */}
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">
+                        {customDraftDaysApplied > 1 ? '3. Scroll Timing (Hour : Min AM/PM)' : '2. Scroll Timing (Hour : Min AM/PM)'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ist = new Date(new Date(Date.now() + 2 * 60_000).toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+                          const h24 = ist.getHours();
+                          setCustomDraftPeriod(h24 >= 12 ? 'PM' : 'AM');
+                          setCustomDraftHour(String(h24 % 12 === 0 ? 12 : h24 % 12).padStart(2, '0'));
+                          setCustomDraftMin(String(ist.getMinutes()).padStart(2, '0'));
+                        }}
+                        className="px-2 py-0.5 rounded bg-violet-100 text-[#6d28d9] text-[10px] font-bold"
+                      >
+                        ⚡ +2 Min
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="h-32 overflow-y-auto rounded-lg border border-slate-200 bg-white p-1 space-y-0.5">
+                        {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map((hr) => (
+                          <button
+                            key={hr}
+                            type="button"
+                            onClick={() => setCustomDraftHour(hr)}
+                            className={`w-full py-1 rounded text-xs font-bold ${customDraftHour === hr ? 'bg-[#6d28d9] text-white' : 'text-[#334155] hover:bg-slate-100'}`}
+                          >
+                            {hr} hr
+                          </button>
+                        ))}
+                      </div>
+                      <div className="h-32 overflow-y-auto rounded-lg border border-slate-200 bg-white p-1 space-y-0.5">
+                        {Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0')).map((mn) => (
+                          <button
+                            key={mn}
+                            type="button"
+                            onClick={() => setCustomDraftMin(mn)}
+                            className={`w-full py-1 rounded text-xs font-bold ${customDraftMin === mn ? 'bg-[#6d28d9] text-white' : 'text-[#334155] hover:bg-slate-100'}`}
+                          >
+                            {mn} min
+                          </button>
+                        ))}
+                      </div>
+                      <div className="h-32 rounded-lg border border-slate-200 bg-white p-1.5 flex flex-col justify-center gap-2">
+                        {(['AM', 'PM'] as const).map((ap) => (
+                          <button
+                            key={ap}
+                            type="button"
+                            onClick={() => setCustomDraftPeriod(ap)}
+                            className={`w-full py-2.5 rounded-lg text-xs font-bold ${customDraftPeriod === ap ? 'bg-[#6d28d9] text-white' : 'bg-slate-50 text-[#334155]'}`}
+                          >
+                            {ap} IST
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right: Added Rules Short Summary Side Panel */}
+                <div className="md:col-span-5 bg-[#f8fafc] rounded-xl border border-slate-200 p-3.5 flex flex-col justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-[#0f172a] mb-2">
+                      Scheduled Rules ({customDraftList.length})
+                    </div>
+                    {customDraftList.length === 0 ? (
+                      <div className="text-[11px] text-[#64748b] py-6 text-center">
+                        Configure days &amp; time on the left, then click <strong>+ Add</strong> or <strong>Done</strong>.
+                      </div>
+                    ) : (
+                      <div className="space-y-2 max-h-56 overflow-y-auto">
+                        {customDraftList.map((rule) => (
+                          <div key={rule.id} className="p-2.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <div className="font-bold text-[#6d28d9]">Last {rule.days} Day(s)</div>
+                              <div className="text-[11px] text-[#334155] truncate">
+                                {rule.days <= 1 ? 'Daily' : rule.weekdays.map((d) => d.slice(0, 3)).join(', ')} · {rule.timeIst}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setCustomDraftList((prev) => prev.filter((r) => r.id !== rule.id))}
+                              className="p-1 rounded text-slate-400 hover:text-rose-600"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2 pt-2 border-t border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const dNum = Math.max(1, parseInt(customDraftDays || '1', 10) || customDraftDaysApplied || 1);
+                        const timeIst = `${customDraftHour}:${customDraftMin} ${customDraftPeriod} IST`;
+                        const nextRule: CustomScheduleRule = {
+                          id: `cr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                          days: dNum,
+                          weekdays: dNum <= 1 ? [] : [...customDraftWeekdays],
+                          timeIst,
+                        };
+                        setCustomDraftList((prev) => [...prev, nextRule]);
+                        setCustomDraftDays('');
+                        setCustomDraftDaysApplied(1);
+                        setCustomDraftWeekdays(['Monday']);
+                      }}
+                      className="w-full py-2 rounded-xl border border-[#6d28d9] text-[#6d28d9] bg-white hover:bg-violet-50 text-xs font-bold flex items-center justify-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add &amp; Configure Another
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        let finalList = [...customDraftList];
+                        if (customDraftDays.trim()) {
+                          const dNum = Math.max(1, parseInt(customDraftDays, 10) || 1);
+                          const timeIst = `${customDraftHour}:${customDraftMin} ${customDraftPeriod} IST`;
+                          finalList.push({
+                            id: `cr_${Date.now()}`,
+                            days: dNum,
+                            weekdays: dNum <= 1 ? [] : [...customDraftWeekdays],
+                            timeIst,
+                          });
+                        }
+                        if (finalList.length === 0) {
+                          setIsCustomModalOpen(false);
+                          return;
+                        }
+                        const primaryDays = finalList[finalList.length - 1].days;
+                        const primaryTime = finalList[finalList.length - 1].timeIst;
+                        setStudioConfig((prev) => ({
+                          ...prev,
+                          cadenceMode: 'RECURRING',
+                          frequencies: ['CUSTOM'],
+                          dataScope: 'CUSTOM_DAYS',
+                          customDays: primaryDays,
+                          customSchedules: finalList,
+                          dailyTime: primaryTime,
+                          weeklyDays: finalList[0].weekdays.length ? finalList[0].weekdays : prev.weeklyDays,
+                        }));
+                        setIsCustomModalOpen(false);
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-[#6d28d9] hover:bg-[#5b21b6] text-white text-xs font-bold"
+                    >
+                      Done (Apply Custom Only)
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -2097,7 +2740,7 @@ export const AutomationHubView: React.FC = () => {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setActiveModule('wati')}
+                  onClick={() => setActiveModule('whatsapp' as any)}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold transition-colors ${baileysStatus?.isConnected
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
                       : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
@@ -2105,8 +2748,8 @@ export const AutomationHubView: React.FC = () => {
                 >
                   <QrCode className="w-3 h-3" />
                   {baileysStatus?.isConnected
-                    ? `WA Linked: +${baileysStatus.linkedPhone || 'Connected'}`
-                    : 'Link WhatsApp QR →'}
+                    ? `WA QR Linked: +${baileysStatus.linkedPhone || 'Connected'}`
+                    : 'Connect WhatsApp QR →'}
                 </button>
                 <span className="text-xs font-semibold text-[#64748b]">
                   GlobalInch · VastuWheel PostgreSQL
@@ -2454,7 +3097,7 @@ export const AutomationHubView: React.FC = () => {
                           title="Send rendered WhatsApp template via linked Baileys QR device"
                         >
                           <Send className="w-3 h-3" />
-                          {sendingWaId === wf.id ? 'Sending...' : 'Send WA'}
+                          {sendingWaId === wf.id ? 'Dispatching...' : 'Send Now'}
                         </button>
                         <button
                           type="button"
@@ -2624,52 +3267,103 @@ export const AutomationHubView: React.FC = () => {
 
       {/* TAB 4: DELIVERY GATEWAYS */}
       {hubTab === 'GATEWAYS' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[
-            {
-              title: 'WhatsApp Baileys QR',
-              status: baileysStatus?.isConnected ? 'QR Linked' : 'Scan QR Required',
-              tone: baileysStatus?.isConnected
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                : 'bg-amber-50 border-amber-200 text-amber-800',
-              desc: 'Direct QR-linked WhatsApp Web transport sending Automation templates + Groq AI auto-replies.',
-              spec: baileysStatus?.linkedPhone ? `+${baileysStatus.linkedPhone}` : 'Open WhatsApp QR & Groq',
-            },
-            {
-              title: 'Gmail / SMTP Dispatch',
-              status: 'Configured',
-              tone: 'bg-emerald-50 border-emerald-200 text-emerald-700',
-              desc: 'HTML briefing renderer with daily performance bars, Top Campaign ROAS, and signed PDF dossier attachment.',
-              spec: 'reports@globalinch.in',
-            },
-            {
-              title: 'A4 PDF Generator',
-              status: 'Active',
-              tone: 'bg-emerald-50 border-emerald-200 text-emerald-700',
-              desc: 'Generates printable A4 performance dossiers backed by live PostgreSQL journey and Meta insight tables.',
-              spec: 'Vector + Print Export',
-            },
-            {
-              title: 'AI Telemate Queue',
-              status: 'Linked',
-              tone: 'bg-violet-50 border-violet-200 text-[#6d28d9]',
-              desc: 'Tags unrecovered Razorpay checkout declines and queues ₹1,499 leads for automated voice callback.',
-              spec: `${liveMetrics.failedCount} Failed Eligible`,
-            },
-          ].map((g) => (
-            <div key={g.title} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="text-sm font-bold text-[#0f172a]">{g.title}</h4>
-                <span className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${g.tone}`}>
-                  {g.status}
-                </span>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              {
+                title: 'WhatsApp QR Session',
+                status: baileysStatus?.isConnected ? 'QR Linked' : 'Scan QR Required',
+                tone: baileysStatus?.isConnected
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  : 'bg-amber-50 border-amber-200 text-amber-800',
+                desc: 'Direct QR-linked WhatsApp sending Automation text messages & Executive A4 PDFs with zero WATI dependency.',
+                spec: baileysStatus?.linkedPhone ? `+${baileysStatus.linkedPhone}` : 'Open WhatsApp QR in Sidebar',
+              },
+              {
+                title: 'SMTP Email (Google Workspace)',
+                status: smtpInfo.verified === false ? 'App Pass Needed' : 'Configured',
+                tone: smtpInfo.verified === false
+                  ? 'bg-amber-50 border-amber-200 text-amber-800'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-700',
+                desc: 'Dispatches styled executive briefings + signed A4 PDF attachments using your MangoTree Google Workspace email.',
+                spec: smtpInfo.user || 'Alfaz@mangotreetech.com',
+              },
+              {
+                title: 'A4 PDF Engine (pdfkit)',
+                status: 'Active',
+                tone: 'bg-emerald-50 border-emerald-200 text-emerald-700',
+                desc: 'Generates genuine binary A4 PDF reports with live KPIs, AI Telemate recovery & Top Campaigns for Email + WhatsApp.',
+                spec: 'Auto-Attached on Dispatch',
+              },
+              {
+                title: 'AI Telemate Queue',
+                status: 'Linked',
+                tone: 'bg-violet-50 border-violet-200 text-[#6d28d9]',
+                desc: 'Includes AI calling volume, recovery revenue & pending failed checkout pool inside every executive summary.',
+                spec: `${liveMetrics.aiCalled} Calls · ${liveMetrics.failedCount} Queue`,
+              },
+            ].map((g) => (
+              <div key={g.title} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-bold text-[#0f172a]">{g.title}</h4>
+                  <span className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${g.tone}`}>
+                    {g.status}
+                  </span>
+                </div>
+                <p className="text-xs text-[#64748b] leading-relaxed">{g.desc}</p>
+                <div className="pt-2 border-t border-slate-100 text-[11px] font-mono text-[#334155]">
+                  {g.spec}
+                </div>
               </div>
-              <p className="text-xs text-[#64748b] leading-relaxed">{g.desc}</p>
-              <div className="pt-2 border-t border-slate-100 text-[11px] font-mono text-[#334155]">
-                {g.spec}
+            ))}
+          </div>
+
+          {/* Inline Google Workspace SMTP App Password Tester */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="text-xs font-bold text-[#0f172a]">
+                Sender Email SMTP Auth ({smtpInfo.user || 'Alfaz@mangotreetech.com'})
               </div>
+              <p className="text-xs text-[#64748b]">
+                Google Workspace SMTP requires a 16-character App Password when 2FA is active. Enter &amp; verify below anytime.
+              </p>
+              {smtpInfo.error && (
+                <div className="text-[11px] font-semibold text-amber-700">{smtpInfo.error}</div>
+              )}
             </div>
-          ))}
+            <div className="flex items-center gap-2 shrink-0">
+              <input
+                type="password"
+                value={smtpAppPass}
+                onChange={(e) => setSmtpAppPass(e.target.value)}
+                placeholder="16-char Google App Password"
+                className="w-52 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-[#0f172a]"
+              />
+              <button
+                type="button"
+                disabled={verifyingSmtp}
+                onClick={async () => {
+                  setVerifyingSmtp(true);
+                  try {
+                    const res = await themeLabApi.saveSmtpConfig({
+                      user: smtpInfo.user || 'Alfaz@mangotreetech.com',
+                      pass: smtpAppPass || undefined,
+                    });
+                    setSmtpInfo(res);
+                    setBannerMsg({
+                      type: res.verified ? 'ok' : 'err',
+                      text: res.verified ? res.message : res.error || 'SMTP verification failed',
+                    });
+                  } finally {
+                    setVerifyingSmtp(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-[#6d28d9] hover:bg-[#5b21b6] text-white text-xs font-bold disabled:opacity-50"
+              >
+                {verifyingSmtp ? 'Testing...' : 'Verify SMTP'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -127,6 +127,24 @@ export async function journeysRoutes(app: FastifyInstance) {
   });
 
   /**
+   * GET /api/v1/journeys/campaign-overview/:campaignId
+   * Full drilldown for a single Meta campaign (KPIs, daily series, adsets, ads, placements, customer journeys)
+   */
+  app.get('/api/v1/journeys/campaign-overview/:campaignId', { preHandler: [requireAuth] }, async (request, reply) => {
+    if (!hasGlobalInchVastuAccess(request.user)) {
+      return reply.status(200).send({ campaign: null, dailySeries: [], adsets: [], ads: [], placements: [], funnels: [], recentJourneys: [] });
+    }
+    const { campaignId } = request.params as { campaignId: string };
+    const q = request.query as any;
+    const overview = await journeysService.getCampaignOverview(campaignId, {
+      excludeTests: q.excludeTests !== 'false',
+      startDate: q.startDate,
+      endDate: q.endDate,
+    });
+    return reply.status(200).send(overview);
+  });
+
+  /**
    * GET /api/v1/journeys/raw-meta
    * All November raw Meta Ads insights rows for Meta Ads module
    */

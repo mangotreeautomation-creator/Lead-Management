@@ -516,54 +516,79 @@ export class JourneysService {
     if (filters.excludeTests) {
       conditions.push(`is_internal_test = FALSE`);
     }
-    if (filters.finalStatus && filters.finalStatus !== 'ALL') {
-      conditions.push(`final_status = ${pushVal(filters.finalStatus.toUpperCase())}`);
+    const splitVals = (raw?: string, mapFn?: (s: string) => string): string[] =>
+      String(raw || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => s && s !== 'ALL')
+        .map((s) => (mapFn ? mapFn(s) : s));
+
+    const finalStatuses = splitVals(filters.finalStatus, (s) => s.toUpperCase());
+    if (finalStatuses.length > 0) {
+      conditions.push(`final_status = ANY(${pushVal(finalStatuses)}::text[])`);
     }
     if (filters.recoveredOnly) {
       conditions.push(`recovered_after_failure = TRUE`);
     }
-    if (filters.upgradeStatus && filters.upgradeStatus !== 'ALL') {
-      if (filters.upgradeStatus === 'ANY_UPGRADE') {
-        conditions.push(`upgrade_status IN ('CAPTURED', 'BUMP_CAPTURED')`);
+    const upgradeStatuses = splitVals(filters.upgradeStatus, (s) => s.toUpperCase());
+    if (upgradeStatuses.length > 0) {
+      if (upgradeStatuses.includes('ANY_UPGRADE')) {
+        const rest = upgradeStatuses.filter((u) => u !== 'ANY_UPGRADE');
+        const combined = Array.from(new Set(['CAPTURED', 'BUMP_CAPTURED', ...rest]));
+        conditions.push(`upgrade_status = ANY(${pushVal(combined)}::text[])`);
       } else {
-        conditions.push(`upgrade_status = ${pushVal(filters.upgradeStatus.toUpperCase())}`);
+        conditions.push(`upgrade_status = ANY(${pushVal(upgradeStatuses)}::text[])`);
       }
     }
     if (filters.minFailedCount && filters.minFailedCount > 0) {
       conditions.push(`failed_attempts_count >= ${pushVal(filters.minFailedCount)}`);
     }
-    if (filters.landingFunnel && filters.landingFunnel !== 'ALL') {
-      conditions.push(`landing_funnel = ${pushVal(filters.landingFunnel.toLowerCase())}`);
+    const funnels = splitVals(filters.landingFunnel, (s) => s.toLowerCase());
+    if (funnels.length > 0) {
+      conditions.push(`landing_funnel = ANY(${pushVal(funnels)}::text[])`);
     }
-    if (filters.reportLanguage && filters.reportLanguage !== 'ALL') {
-      conditions.push(`report_language = ${pushVal(filters.reportLanguage)}`);
+    const languages = splitVals(filters.reportLanguage);
+    if (languages.length > 0) {
+      conditions.push(`report_language = ANY(${pushVal(languages)}::text[])`);
     }
-    if (filters.metaCampaignId && filters.metaCampaignId !== 'ALL') {
-      conditions.push(`(meta_campaign_id = ${pushVal(filters.metaCampaignId)} OR meta_campaign_name = ${pushVal(filters.metaCampaignId)})`);
+    const campaignIds = splitVals(filters.metaCampaignId);
+    if (campaignIds.length > 0) {
+      const p = pushVal(campaignIds);
+      conditions.push(`(meta_campaign_id = ANY(${p}::text[]) OR meta_campaign_name = ANY(${p}::text[]))`);
     }
-    if (filters.metaAdsetId && filters.metaAdsetId !== 'ALL') {
-      conditions.push(`(meta_adset_id = ${pushVal(filters.metaAdsetId)} OR meta_adset_name = ${pushVal(filters.metaAdsetId)})`);
+    const adsetIds = splitVals(filters.metaAdsetId);
+    if (adsetIds.length > 0) {
+      const p = pushVal(adsetIds);
+      conditions.push(`(meta_adset_id = ANY(${p}::text[]) OR meta_adset_name = ANY(${p}::text[]))`);
     }
-    if (filters.metaAdId && filters.metaAdId !== 'ALL') {
-      conditions.push(`(meta_ad_id = ${pushVal(filters.metaAdId)} OR meta_ad_name = ${pushVal(filters.metaAdId)})`);
+    const adIds = splitVals(filters.metaAdId);
+    if (adIds.length > 0) {
+      const p = pushVal(adIds);
+      conditions.push(`(meta_ad_id = ANY(${p}::text[]) OR meta_ad_name = ANY(${p}::text[]))`);
     }
-    if (filters.placement && filters.placement !== 'ALL') {
-      conditions.push(`placement = ${pushVal(filters.placement)}`);
+    const placements = splitVals(filters.placement);
+    if (placements.length > 0) {
+      conditions.push(`placement = ANY(${pushVal(placements)}::text[])`);
     }
-    if (filters.attributionStatus && filters.attributionStatus !== 'ALL') {
-      conditions.push(`attribution_status = ${pushVal(filters.attributionStatus)}`);
+    const attrStatuses = splitVals(filters.attributionStatus);
+    if (attrStatuses.length > 0) {
+      conditions.push(`attribution_status = ANY(${pushVal(attrStatuses)}::text[])`);
     }
-    if (filters.paymentMethod && filters.paymentMethod !== 'ALL') {
-      conditions.push(`payment_method = ${pushVal(filters.paymentMethod.toLowerCase())}`);
+    const methods = splitVals(filters.paymentMethod, (s) => s.toLowerCase());
+    if (methods.length > 0) {
+      conditions.push(`payment_method = ANY(${pushVal(methods)}::text[])`);
     }
-    if (filters.propertyType && filters.propertyType !== 'ALL') {
-      conditions.push(`property_type = ${pushVal(filters.propertyType)}`);
+    const properties = splitVals(filters.propertyType);
+    if (properties.length > 0) {
+      conditions.push(`property_type = ANY(${pushVal(properties)}::text[])`);
     }
-    if (filters.aiCallStatus && filters.aiCallStatus !== 'ALL') {
-      conditions.push(`ai_call_status = ${pushVal(filters.aiCallStatus.toUpperCase())}`);
+    const aiStatuses = splitVals(filters.aiCallStatus, (s) => s.toUpperCase());
+    if (aiStatuses.length > 0) {
+      conditions.push(`ai_call_status = ANY(${pushVal(aiStatuses)}::text[])`);
     }
-    if (filters.aiCallOutcome && filters.aiCallOutcome !== 'ALL') {
-      conditions.push(`ai_call_outcome = ${pushVal(filters.aiCallOutcome)}`);
+    const aiOutcomes = splitVals(filters.aiCallOutcome);
+    if (aiOutcomes.length > 0) {
+      conditions.push(`ai_call_outcome = ANY(${pushVal(aiOutcomes)}::text[])`);
     }
     if (filters.startDate) {
       conditions.push(`last_attempt_at >= ${pushVal(new Date(`${filters.startDate}T00:00:00+05:30`))}`);
@@ -1008,15 +1033,23 @@ export class JourneysService {
           SELECT
             ad_id,
             max(ad_name) AS ad_name,
+            max(campaign_id) AS campaign_id,
             max(campaign_name) AS campaign_name,
+            max(adset_name) AS adset_name,
+            max(creative_id) AS creative_id,
             max(thumbnail_url) AS thumbnail_url,
             max(effective_status) AS effective_status,
             max(quality_ranking) AS quality_ranking,
             max(conversion_rate_ranking) AS conversion_rate_ranking,
             coalesce(sum(spend), 0)::float AS spend,
             coalesce(sum(impressions), 0)::bigint AS impressions,
+            coalesce(sum(reach), 0)::bigint AS reach,
             coalesce(sum(clicks), 0)::bigint AS clicks,
             coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_play_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_plays,
+            coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p25_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p25,
+            coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p50_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p50,
+            coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p75_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p75,
+            coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p100_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p100,
             coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_thruplay_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS thruplays
           FROM meta_november_raw_insights ${mWhere}
           GROUP BY ad_id
@@ -1034,15 +1067,23 @@ export class JourneysService {
         SELECT
           m.ad_id,
           m.ad_name,
+          m.campaign_id,
           m.campaign_name,
+          m.adset_name,
+          m.creative_id,
           m.thumbnail_url,
           m.effective_status,
           m.quality_ranking,
           m.conversion_rate_ranking,
           m.spend,
           m.impressions::int AS impressions,
+          m.reach::int AS reach,
           m.clicks::int AS clicks,
           m.video_plays::int AS video_plays,
+          m.video_p25::int AS video_p25,
+          m.video_p50::int AS video_p50,
+          m.video_p75::int AS video_p75,
+          m.video_p100::int AS video_p100,
           m.thruplays::int AS thruplays,
           CASE WHEN m.impressions > 0 THEN round((m.clicks::numeric / m.impressions * 100), 2)::float ELSE 0 END AS ctr,
           CASE WHEN m.clicks > 0 THEN round((m.spend::numeric / m.clicks), 2)::float ELSE 0 END AS cpc,
@@ -1455,6 +1496,349 @@ export class JourneysService {
       },
       JOURNEY_SWR_OPTIONS
     );
+  }
+
+  /**
+   * Complete single-campaign deep-dive (KPIs, daily trend, adsets, ads with video stats, placements, recent journeys)
+   */
+  async getCampaignOverview(
+    campaignId: string,
+    filters: { excludeTests?: boolean; startDate?: string; endDate?: string } = {}
+  ) {
+    const cleanId = String(campaignId || '').trim();
+    const cacheKey = `journeys:campaign-overview:${cleanId}:${JSON.stringify(filters)}`;
+    return swrCache.getOrRevalidate(
+      cacheKey,
+      () => this.computeCampaignOverview(cleanId, filters),
+      JOURNEY_SWR_OPTIONS
+    );
+  }
+
+  private async computeCampaignOverview(
+    campaignId: string,
+    filters: { excludeTests?: boolean; startDate?: string; endDate?: string }
+  ) {
+    const mConds: string[] = ['campaign_id = $1'];
+    const mVals: any[] = [campaignId];
+    const pushM = (v: any) => {
+      mVals.push(v);
+      return `$${mVals.length}`;
+    };
+    if (filters.startDate) mConds.push(`date_start >= ${pushM(filters.startDate)}`);
+    if (filters.endDate) mConds.push(`date_start <= ${pushM(filters.endDate)}`);
+    const mWhere = `WHERE ${mConds.join(' AND ')}`;
+
+    const jConds: string[] = ['(meta_campaign_id = $1 OR meta_campaign_name = $1)'];
+    const jVals: any[] = [campaignId];
+    const pushJ = (v: any) => {
+      jVals.push(v);
+      return `$${jVals.length}`;
+    };
+    if (filters.excludeTests !== false) jConds.push(`is_internal_test = FALSE`);
+    if (filters.startDate) jConds.push(`last_attempt_at >= ${pushJ(new Date(`${filters.startDate}T00:00:00+05:30`))}`);
+    if (filters.endDate) {
+      const endStr = filters.endDate.length === 10 ? `${filters.endDate}T23:59:59+05:30` : filters.endDate;
+      jConds.push(`last_attempt_at <= ${pushJ(new Date(endStr))}`);
+    }
+    const jWhere = `WHERE ${jConds.join(' AND ')}`;
+
+    const [summaryRes, jSummaryRes, dailyMetaRes] = await Promise.all([
+      pool.query(
+        `SELECT
+          max(campaign_id) AS campaign_id,
+          max(campaign_name) AS campaign_name,
+          max(objective) AS objective,
+          max(buying_type) AS buying_type,
+          count(DISTINCT adset_id)::int AS adset_count,
+          count(DISTINCT ad_id)::int AS ad_count,
+          min(date_start)::text AS first_date,
+          max(date_stop)::text AS last_date,
+          coalesce(sum(spend), 0)::float AS spend,
+          coalesce(sum(impressions), 0)::bigint AS impressions,
+          coalesce(sum(reach), 0)::bigint AS reach,
+          coalesce(sum(clicks), 0)::bigint AS clicks,
+          coalesce(sum(inline_link_clicks), 0)::bigint AS inline_link_clicks,
+          coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_play_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_plays,
+          coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p25_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p25,
+          coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p50_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p50,
+          coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p75_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p75,
+          coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p100_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p100,
+          coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_thruplay_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS thruplays
+        FROM meta_november_raw_insights ${mWhere}`,
+        mVals
+      ),
+      pool.query(
+        `SELECT
+          count(*)::int AS journeys,
+          count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
+          count(*) FILTER (WHERE final_status = 'FAILED')::int AS failed_only,
+          count(*) FILTER (WHERE recovered_after_failure = TRUE)::int AS recovered,
+          count(*) FILTER (WHERE upgrade_status IN ('CAPTURED', 'BUMP_CAPTURED'))::int AS upgraded,
+          coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue,
+          coalesce(sum(total_net_revenue_inr), 0)::float AS net_revenue
+        FROM customer_journeys ${jWhere}`,
+        jVals
+      ),
+      pool.query(
+        `SELECT
+          date_start::text AS date,
+          coalesce(sum(spend), 0)::float AS spend,
+          coalesce(sum(impressions), 0)::int AS impressions,
+          coalesce(sum(clicks), 0)::int AS clicks
+        FROM meta_november_raw_insights ${mWhere}
+        GROUP BY date_start
+        ORDER BY date_start ASC`,
+        mVals
+      ),
+    ]);
+
+    const [dailyJourneyRes, adsetsRes, adsRes] = await Promise.all([
+      pool.query(
+        `SELECT
+          (coalesce(captured_at, last_attempt_at) AT TIME ZONE 'Asia/Kolkata')::date::text AS date,
+          count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
+          count(*) FILTER (WHERE final_status = 'FAILED')::int AS failed_only,
+          coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
+        FROM customer_journeys ${jWhere}
+        GROUP BY 1
+        ORDER BY 1 ASC`,
+        jVals
+      ),
+      pool.query(
+        `WITH m_as AS (
+          SELECT
+            adset_id,
+            max(adset_name) AS adset_name,
+            max(optimization_goal) AS optimization_goal,
+            coalesce(sum(spend), 0)::float AS spend,
+            coalesce(sum(impressions), 0)::bigint AS impressions,
+            coalesce(sum(clicks), 0)::bigint AS clicks
+          FROM meta_november_raw_insights ${mWhere}
+          GROUP BY adset_id
+        )
+        SELECT m.* FROM m_as m ORDER BY m.spend DESC`,
+        mVals
+      ),
+      pool.query(
+        `SELECT
+          ad_id,
+          max(ad_name) AS ad_name,
+          max(adset_id) AS adset_id,
+          max(adset_name) AS adset_name,
+          max(creative_id) AS creative_id,
+          max(thumbnail_url) AS thumbnail_url,
+          max(effective_status) AS effective_status,
+          max(quality_ranking) AS quality_ranking,
+          max(conversion_rate_ranking) AS conversion_rate_ranking,
+          coalesce(sum(spend), 0)::float AS spend,
+          coalesce(sum(impressions), 0)::bigint AS impressions,
+          coalesce(sum(reach), 0)::bigint AS reach,
+          coalesce(sum(clicks), 0)::bigint AS clicks,
+          coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_play_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_plays,
+          coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p25_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p25,
+          coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p50_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p50,
+          coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p75_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p75,
+          coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p100_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p100,
+          coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_thruplay_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS thruplays
+        FROM meta_november_raw_insights ${mWhere}
+        GROUP BY ad_id
+        ORDER BY sum(spend) DESC`,
+        mVals
+      ),
+    ]);
+
+    const [placementsRes, funnelsRes, journeysRes] = await Promise.all([
+      pool.query(
+        `SELECT
+          coalesce(NULLIF(trim(placement), ''), 'Unknown') AS placement,
+          count(*)::int AS journeys,
+          count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
+          count(*) FILTER (WHERE final_status = 'FAILED')::int AS failed_only,
+          coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
+        FROM customer_journeys ${jWhere}
+        GROUP BY 1
+        ORDER BY revenue DESC, journeys DESC`,
+        jVals
+      ),
+      pool.query(
+        `SELECT
+          coalesce(landing_funnel, 'direct') AS funnel,
+          count(*)::int AS journeys,
+          count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
+          coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
+        FROM customer_journeys ${jWhere}
+        GROUP BY 1
+        ORDER BY revenue DESC, journeys DESC`,
+        jVals
+      ),
+      pool.query(
+        `SELECT
+          id, journey_key, customer_name, phone_number, email_id,
+          landing_funnel, report_language, property_type,
+          final_status, upgrade_status, recovered_after_failure,
+          total_captured_revenue_inr::float AS revenue_inr,
+          placement, meta_adset_id, meta_adset_name, meta_ad_id, meta_ad_name,
+          captured_at, last_attempt_at
+        FROM customer_journeys ${jWhere}
+        ORDER BY coalesce(captured_at, last_attempt_at) DESC
+        LIMIT 60`,
+        jVals
+      ),
+    ]);
+
+    const m = summaryRes.rows[0] || {};
+    const j = jSummaryRes.rows[0] || {};
+    const spend = Number(m.spend || 0);
+    const impressions = Number(m.impressions || 0);
+    const clicks = Number(m.clicks || 0);
+    const captured = Number(j.captured || 0);
+    const revenue = Number(j.revenue || 0);
+
+    // Aggregate per-adset & per-ad journey metrics from customer_journeys in Node using mVals+jVals isolation
+    const jAdsetStatsRes = await pool.query(
+      `SELECT meta_adset_id AS id, count(*)::int AS journeys, count(*) FILTER (WHERE final_status='CAPTURED')::int AS captured,
+              count(*) FILTER (WHERE final_status='FAILED')::int AS failed_only, coalesce(sum(total_captured_revenue_inr),0)::float AS revenue
+       FROM customer_journeys ${jWhere} GROUP BY meta_adset_id`,
+      jVals
+    );
+    const jAdStatsRes = await pool.query(
+      `SELECT meta_ad_id AS id, count(*)::int AS journeys, count(*) FILTER (WHERE final_status='CAPTURED')::int AS captured,
+              count(*) FILTER (WHERE final_status='FAILED')::int AS failed_only, coalesce(sum(total_captured_revenue_inr),0)::float AS revenue
+       FROM customer_journeys ${jWhere} GROUP BY meta_ad_id`,
+      jVals
+    );
+
+    const adsetMap = new Map(jAdsetStatsRes.rows.map((r: any) => [String(r.id), r]));
+    const adMap = new Map(jAdStatsRes.rows.map((r: any) => [String(r.id), r]));
+
+    const dailyMap = new Map<string, any>();
+    for (const d of dailyMetaRes.rows) {
+      dailyMap.set(d.date, {
+        date: d.date,
+        spend: Number(d.spend || 0),
+        impressions: Number(d.impressions || 0),
+        clicks: Number(d.clicks || 0),
+        captured: 0,
+        failed_only: 0,
+        revenue: 0,
+      });
+    }
+    for (const d of dailyJourneyRes.rows) {
+      const existing = dailyMap.get(d.date) || {
+        date: d.date,
+        spend: 0,
+        impressions: 0,
+        clicks: 0,
+        captured: 0,
+        failed_only: 0,
+        revenue: 0,
+      };
+      existing.captured = Number(d.captured || 0);
+      existing.failed_only = Number(d.failed_only || 0);
+      existing.revenue = Number(d.revenue || 0);
+      dailyMap.set(d.date, existing);
+    }
+
+    const dailySeries = Array.from(dailyMap.values())
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((d) => ({
+        ...d,
+        roas: d.spend > 0 ? Number((d.revenue / d.spend).toFixed(2)) : 0,
+      }));
+
+    return {
+      campaign: {
+        campaign_id: m.campaign_id || campaignId,
+        campaign_name: m.campaign_name || campaignId,
+        objective: m.objective || null,
+        buying_type: m.buying_type || null,
+        adset_count: Number(m.adset_count || 0),
+        ad_count: Number(m.ad_count || 0),
+        first_date: m.first_date || null,
+        last_date: m.last_date || null,
+        spend,
+        impressions,
+        reach: Number(m.reach || 0),
+        clicks,
+        inline_link_clicks: Number(m.inline_link_clicks || 0),
+        ctr: impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(2)) : 0,
+        cpc: clicks > 0 ? Number((spend / clicks).toFixed(2)) : 0,
+        cpm: impressions > 0 ? Number(((spend / impressions) * 1000).toFixed(2)) : 0,
+        video_plays: Number(m.video_plays || 0),
+        video_p25: Number(m.video_p25 || 0),
+        video_p50: Number(m.video_p50 || 0),
+        video_p75: Number(m.video_p75 || 0),
+        video_p100: Number(m.video_p100 || 0),
+        thruplays: Number(m.thruplays || 0),
+        journeys: Number(j.journeys || 0),
+        captured,
+        failed_only: Number(j.failed_only || 0),
+        recovered: Number(j.recovered || 0),
+        upgraded: Number(j.upgraded || 0),
+        revenue,
+        net_revenue: Number(j.net_revenue || 0),
+        net_profit: Number((revenue - spend).toFixed(2)),
+        roas: spend > 0 ? Number((revenue / spend).toFixed(2)) : 0,
+        cpa: captured > 0 ? Number((spend / captured).toFixed(2)) : 0,
+        aov: captured > 0 ? Number((revenue / captured).toFixed(2)) : 0,
+      },
+      dailySeries,
+      adsets: adsetsRes.rows.map((a: any) => {
+        const st = adsetMap.get(String(a.adset_id)) || {};
+        const aSpend = Number(a.spend || 0);
+        const aImp = Number(a.impressions || 0);
+        const aClk = Number(a.clicks || 0);
+        const aCap = Number(st.captured || 0);
+        const aRev = Number(st.revenue || 0);
+        return {
+          ...a,
+          spend: aSpend,
+          impressions: aImp,
+          clicks: aClk,
+          ctr: aImp > 0 ? Number(((aClk / aImp) * 100).toFixed(2)) : 0,
+          cpc: aClk > 0 ? Number((aSpend / aClk).toFixed(2)) : 0,
+          journeys: Number(st.journeys || 0),
+          captured: aCap,
+          failed_only: Number(st.failed_only || 0),
+          revenue: aRev,
+          roas: aSpend > 0 ? Number((aRev / aSpend).toFixed(2)) : 0,
+          cpa: aCap > 0 ? Number((aSpend / aCap).toFixed(2)) : 0,
+        };
+      }),
+      ads: adsRes.rows.map((ad: any) => {
+        const st = adMap.get(String(ad.ad_id)) || {};
+        const adSpend = Number(ad.spend || 0);
+        const adImp = Number(ad.impressions || 0);
+        const adClk = Number(ad.clicks || 0);
+        const adRev = Number(st.revenue || 0);
+        const adCap = Number(st.captured || 0);
+        return {
+          ...ad,
+          campaign_id: m.campaign_id || campaignId,
+          campaign_name: m.campaign_name || campaignId,
+          spend: adSpend,
+          impressions: adImp,
+          reach: Number(ad.reach || 0),
+          clicks: adClk,
+          video_plays: Number(ad.video_plays || 0),
+          video_p25: Number(ad.video_p25 || 0),
+          video_p50: Number(ad.video_p50 || 0),
+          video_p75: Number(ad.video_p75 || 0),
+          video_p100: Number(ad.video_p100 || 0),
+          thruplays: Number(ad.thruplays || 0),
+          ctr: adImp > 0 ? Number(((adClk / adImp) * 100).toFixed(2)) : 0,
+          cpc: adClk > 0 ? Number((adSpend / adClk).toFixed(2)) : 0,
+          journeys: Number(st.journeys || 0),
+          captured: adCap,
+          failed_only: Number(st.failed_only || 0),
+          revenue: adRev,
+          roas: adSpend > 0 ? Number((adRev / adSpend).toFixed(2)) : 0,
+        };
+      }),
+      placements: placementsRes.rows,
+      funnels: funnelsRes.rows,
+      recentJourneys: journeysRes.rows,
+    };
   }
 
   /**

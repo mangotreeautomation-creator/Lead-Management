@@ -94,7 +94,10 @@ export function resolveActiveDateRange(
   preset: DateRangeOption,
   custom?: CustomDateRange | null
 ): { startDate?: string; endDate?: string } {
-  if (preset === 'CUSTOM' && custom?.startDate && custom?.endDate) {
+  if (preset === 'ALL_TIME') {
+    return { startDate: undefined, endDate: undefined };
+  }
+  if (custom?.startDate && custom?.endDate) {
     return { startDate: custom.startDate, endDate: custom.endDate };
   }
   const now = new Date();
@@ -134,11 +137,7 @@ export function resolveActiveDateRange(
     case 'LAST_MONTH': {
       return { startDate: `${year}-10-01`, endDate: `${year}-10-31` };
     }
-    case 'ALL_TIME':
     default:
-      if (custom?.startDate && custom?.endDate) {
-        return { startDate: custom.startDate, endDate: custom.endDate };
-      }
       return { startDate: undefined, endDate: undefined };
   }
 }
@@ -493,6 +492,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         localStorage.removeItem('leadpulse_company');
         localStorage.removeItem('leadpulse_vertical');
         localStorage.removeItem('leadpulse_categories');
+        localStorage.removeItem('leadpulse_date_range');
+        localStorage.removeItem('leadpulse_custom_date_range');
       } catch {
         // ignore storage errors
       }
@@ -518,6 +519,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const savedCompany = localStorage.getItem('leadpulse_company') as CompanyCode | null;
       const savedVertical = localStorage.getItem('leadpulse_vertical') as ('ALL' | BusinessUnitCode) | null;
       const savedCatsRaw = localStorage.getItem('leadpulse_categories');
+      const savedDateRange = localStorage.getItem('leadpulse_date_range') as DateRangeOption | null;
+      const savedCustomDateRaw = localStorage.getItem('leadpulse_custom_date_range');
+
+      if (savedDateRange) {
+        setDateRange(savedDateRange);
+      }
+      if (savedCustomDateRaw) {
+        const parsedCustom = JSON.parse(savedCustomDateRaw) as CustomDateRange;
+        if (parsedCustom?.startDate && parsedCustom?.endDate) {
+          setCustomDateRange(parsedCustom);
+        }
+      }
 
       if (savedToken && savedUserRaw) {
         const parsedUser = JSON.parse(savedUserRaw) as AuthenticatedUserClient;
@@ -660,11 +673,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         localStorage.setItem('leadpulse_company', selectedCompany);
         localStorage.setItem('leadpulse_vertical', selectedVertical);
         localStorage.setItem('leadpulse_categories', JSON.stringify(selectedCategories));
+        localStorage.setItem('leadpulse_date_range', dateRange);
+        if (customDateRange) {
+          localStorage.setItem('leadpulse_custom_date_range', JSON.stringify(customDateRange));
+        } else {
+          localStorage.removeItem('leadpulse_custom_date_range');
+        }
       }
     } catch {
       // ignore
     }
-  }, [appStage, authUser, selectedCompany, selectedVertical, selectedCategories, isSessionRestoring]);
+  }, [appStage, authUser, selectedCompany, selectedVertical, selectedCategories, dateRange, customDateRange, isSessionRestoring]);
 
   // Internal Users & Role Management
   const [demoUsers, setDemoUsers] = useState<UserAccount[]>(INTERNAL_USERS);

@@ -1,3 +1,5 @@
+import nodemailer from 'nodemailer';
+import PDFDocument from 'pdfkit';
 import { eq, and, desc } from 'drizzle-orm';
 import { db, pool } from '../../database/client';
 import {
@@ -9,6 +11,7 @@ import {
 import { BadRequestError, NotFoundError } from '../../utils/errors';
 import { baileysService } from '../whatsapp-baileys/baileys.service';
 import { swrCache } from '../../utils/swr-cache';
+import { env } from '../../config/env';
 
 export interface WorkflowDefinition {
   name: string;
@@ -67,8 +70,8 @@ export class AutomationService {
             {
               type: 'SEND_INTERNAL_ALERT',
               parameters: {
-                channel: 'WATI_WHATSAPP',
-                message: 'Payment verified. Trigger 16-Zone Vastu Report delivery template.',
+                channel: 'WHATSAPP_QR',
+                message: 'Payment verified. Trigger 16-Zone Vastu Report delivery via WhatsApp QR + PDF.',
               },
             },
           ],
@@ -378,47 +381,99 @@ export class AutomationService {
     );
   }
 
+  private runtimeSmtp = {
+    host: env.SMTP_HOST || 'smtp.gmail.com',
+    port: Number(env.SMTP_PORT || 465),
+    user: env.SMTP_USER || 'Alfaz@mangotreetech.com',
+    pass: env.SMTP_PASS || 'Alfaz@2026',
+  };
+
+  getSmtpPublicStatus() {
+    return {
+      host: this.runtimeSmtp.host,
+      port: this.runtimeSmtp.port,
+      user: this.runtimeSmtp.user,
+      hasPassword: Boolean(this.runtimeSmtp.pass),
+    };
+  }
+
+  async updateAndVerifySmtp(cfg: { host?: string; port?: number; user?: string; pass?: string }) {
+    if (cfg.host) this.runtimeSmtp.host = cfg.host.trim();
+    if (cfg.port) this.runtimeSmtp.port = Number(cfg.port);
+    if (cfg.user) this.runtimeSmtp.user = cfg.user.trim();
+    if (cfg.pass) this.runtimeSmtp.pass = cfg.pass.trim();
+
+    const transporter = nodemailer.createTransport({
+      host: this.runtimeSmtp.host,
+      port: this.runtimeSmtp.port,
+      secure: this.runtimeSmtp.port === 465,
+      auth: {
+        user: this.runtimeSmtp.user,
+        pass: this.runtimeSmtp.pass,
+      },
+    });
+
+    try {
+      await transporter.verify();
+      return { verified: true, ...this.getSmtpPublicStatus(), message: `SMTP connected as ${this.runtimeSmtp.user}` };
+    } catch (err: any) {
+      return { verified: false, ...this.getSmtpPublicStatus(), error: err?.message || 'SMTP verification failed' };
+    }
+  }
+
+  private async resolveDataWindowBounds(cfg: any): Promise<{ startDate?: string; endDate?: string; scopeLabel: string }> {
+    const scope = String(cfg?.dataScope || 'ALL_TIME');
+    const customDays = Number(cfg?.customDays || cfg?.customSchedules?.[0]?.days || 0);
+    if (scope === 'CUSTOM_RANGE' && cfg?.customStart && cfg?.customEnd) {
+      return { startDate: cfg.customStart, endDate: cfg.customEnd, scopeLabel: `${cfg.customStart} to ${cfg.customEnd}` };
+    }
+    const nowIst = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const fmtDate = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const todayStr = fmtDate(nowIst);
+    const minusDays = (n: number) => {
+      const d = new Date(nowIst.getFullYear(), nowIst.getMonth(), nowIst.getDate() - n);
+      return fmtDate(d);
+    };
+
+    if (scope === 'CUSTOM_DAYS' && customDays > 0) {
+      const s = minusDays(customDays - 1);
+      return {
+        startDate: s,
+        endDate: todayStr,
+        scopeLabel: customDays === 1 ? `Today (${todayStr})` : `Last ${customDays} Days (${s} to ${todayStr})`,
+      };
+    }
+
+    if (scope === 'TODAY') {
+      return { startDate: todayStr, endDate: todayStr, scopeLabel: `Today (${todayStr})` };
+    }
+    if (scope === 'YESTERDAY') {
+      const y = minusDays(1);
+      return { startDate: y, endDate: y, scopeLabel: `Yesterday (${y})` };
+    }
+    if (scope === 'LAST_7_DAYS') {
+      const s = minusDays(6);
+      return { startDate: s, endDate: todayStr, scopeLabel: `Last 7 Days (${s} to ${todayStr})` };
+    }
+    if (scope === 'LAST_30_DAYS') {
+      const s = minusDays(29);
+      return { startDate: s, endDate: todayStr, scopeLabel: `Last 30 Days (${s} to ${todayStr})` };
+    }
+    if (scope === 'LAST_60_DAYS') {
+      const s = minusDays(59);
+      return { startDate: s, endDate: todayStr, scopeLabel: `Last 60 Days (${s} to ${todayStr})` };
+    }
+    return { scopeLabel: 'All Time (Full Store)' };
+  }
+
   /**
-   * Build live interpolated WhatsApp message text using PostgreSQL GlobalInch telemetry
+   * Build live interpolated WhatsApp & Email briefing + AI Telemate telemetry scoped by workflow frequency
    */
   async buildRenderedWhatsAppText(
     wf: any,
     overrides?: { customerName?: string; paymentLink?: string }
-  ): Promise<{ text: string; metrics: Record<string, any> }> {
-    const [jRes, mRes, topRes] = await Promise.all([
-      pool.query(`
-        SELECT
-          count(*) FILTER (WHERE is_internal_test = FALSE)::int AS journeys,
-          count(*) FILTER (WHERE is_internal_test = FALSE AND final_status = 'CAPTURED')::int AS captured,
-          count(*) FILTER (WHERE is_internal_test = FALSE AND final_status = 'FAILED')::int AS failed_only,
-          coalesce(sum(total_captured_revenue_inr) FILTER (WHERE is_internal_test = FALSE), 0)::numeric AS gross_inr,
-          coalesce(sum(total_net_revenue_inr) FILTER (WHERE is_internal_test = FALSE), 0)::numeric AS net_inr
-        FROM customer_journeys
-      `),
-      pool.query(`
-        SELECT coalesce(sum(spend_inr), 0)::numeric AS meta_spend
-        FROM meta_november_raw_insights
-      `),
-      pool.query(`
-        SELECT meta_campaign_name, coalesce(sum(total_captured_revenue_inr), 0)::numeric AS rev
-        FROM customer_journeys
-        WHERE is_internal_test = FALSE AND final_status = 'CAPTURED' AND meta_campaign_name IS NOT NULL
-        GROUP BY meta_campaign_name
-        ORDER BY rev DESC
-        LIMIT 1
-      `),
-    ]);
-
-    const j = jRes.rows[0] || {};
-    const gross = Math.round(Number(j.gross_inr || 0));
-    const netSettlement = Math.round(Number(j.net_inr || 0));
-    const metaSpend = Math.round(Number(mRes.rows[0]?.meta_spend || 0));
-    const netProfit = Math.round(netSettlement - metaSpend);
-    const blendedRoas = metaSpend > 0 ? (gross / metaSpend).toFixed(2) : '0.00';
-    const failedCount = Number(j.failed_only || 0);
-    const failedPool = failedCount * 1499;
-    const topCamp = topRes.rows[0]?.meta_campaign_name || 'VW_Report CBO';
-
+  ): Promise<{ text: string; html: string; metrics: Record<string, any>; cfg: any; scopeLabel: string }> {
     const tc: any = wf.triggerConditions || {};
     const actions: any[] = Array.isArray(wf.actions) ? wf.actions : [];
     const cfg: any =
@@ -426,29 +481,117 @@ export class AutomationService {
       tc?.studioConfig ||
       {};
 
-    const defaultTemplate = `*GlobalInch · VastuWheel Briefing*
+    const { startDate, endDate, scopeLabel } = await this.resolveDataWindowBounds(cfg);
+    const jConds: string[] = ['is_internal_test = FALSE'];
+    const jVals: any[] = [];
+    if (startDate) {
+      jVals.push(new Date(`${startDate}T00:00:00+05:30`));
+      jConds.push(`last_attempt_at >= $${jVals.length}`);
+    }
+    if (endDate) {
+      jVals.push(new Date(`${endDate}T23:59:59+05:30`));
+      jConds.push(`last_attempt_at <= $${jVals.length}`);
+    }
+    const jWhere = `WHERE ${jConds.join(' AND ')}`;
+
+    const mConds: string[] = [];
+    const mVals: any[] = [];
+    if (startDate) {
+      mVals.push(startDate);
+      mConds.push(`date_start >= $${mVals.length}`);
+    }
+    if (endDate) {
+      mVals.push(endDate);
+      mConds.push(`date_start <= $${mVals.length}`);
+    }
+    const mWhere = mConds.length ? `WHERE ${mConds.join(' AND ')}` : '';
+
+    const [jRes, mRes, topRes, failRes] = await Promise.all([
+      pool.query(
+        `SELECT
+          count(*)::int AS journeys,
+          count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
+          count(*) FILTER (WHERE final_status = 'FAILED')::int AS failed_only,
+          count(*) FILTER (WHERE recovered_after_failure = TRUE)::int AS recovered,
+          count(*) FILTER (WHERE ai_call_status IS NOT NULL AND ai_call_status NOT IN ('NOT_CALLED', 'NOT_REQUIRED'))::int AS ai_called,
+          count(*) FILTER (WHERE ai_call_status = 'CONNECTED')::int AS ai_connected,
+          count(*) FILTER (WHERE ai_call_status = 'RECOVERED_BY_AI')::int AS ai_recovered,
+          coalesce(sum(total_captured_revenue_inr) FILTER (WHERE ai_call_status = 'RECOVERED_BY_AI'), 0)::numeric AS ai_recovered_inr,
+          coalesce(sum(total_captured_revenue_inr), 0)::numeric AS gross_inr,
+          coalesce(sum(total_net_revenue_inr), 0)::numeric AS net_inr
+        FROM customer_journeys ${jWhere}`,
+        jVals
+      ),
+      pool.query(
+        `SELECT coalesce(sum(spend), 0)::numeric AS meta_spend
+        FROM meta_november_raw_insights ${mWhere}`,
+        mVals
+      ),
+      pool.query(
+        `SELECT meta_campaign_name, count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS buyers,
+          coalesce(sum(total_captured_revenue_inr), 0)::numeric AS rev
+        FROM customer_journeys ${jWhere} AND final_status = 'CAPTURED' AND meta_campaign_name IS NOT NULL
+        GROUP BY meta_campaign_name
+        ORDER BY rev DESC
+        LIMIT 5`,
+        jVals
+      ),
+      pool.query(
+        `SELECT coalesce(NULLIF(trim(last_failure_reason), ''), 'Checkout Abandoned') AS reason, count(*)::int AS cnt
+         FROM customer_journeys ${jWhere} AND final_status = 'FAILED'
+         GROUP BY 1 ORDER BY cnt DESC LIMIT 4`,
+        jVals
+      ),
+    ]);
+
+    const j = jRes.rows[0] || {};
+    const totalJourneys = Number(j.journeys || 0);
+    const capturedCount = Number(j.captured || 0);
+    const gross = Math.round(Number(j.gross_inr || 0));
+    const netSettlement = Math.round(Number(j.net_inr || 0));
+    const metaSpend = Math.round(Number(mRes.rows[0]?.meta_spend || 0));
+    const netProfit = Math.round(gross - metaSpend);
+    const blendedRoas = metaSpend > 0 ? (gross / metaSpend).toFixed(2) : '0.00';
+    const failedCount = Number(j.failed_only || 0);
+    const failedPool = failedCount * 1499;
+    const aiCalled = Number(j.ai_called || 0);
+    const aiConnected = Number(j.ai_connected || 0);
+    const aiRecovered = Number(j.ai_recovered || 0);
+    const aiRecoveredRev = Math.round(Number(j.ai_recovered_inr || 0));
+    const topCamp = topRes.rows[0]?.meta_campaign_name || 'VW_Report CBO';
+    const convPct = totalJourneys > 0 ? ((capturedCount / totalJourneys) * 100).toFixed(1) : '0.0';
+
+    const defaultTemplate = `*GlobalInch · VastuWheel Executive Briefing*
 Period: {{data_scope}}
 
-• Gross Revenue: *{{gross_revenue}}*
-• Meta Ad Spend: *{{meta_spend}}*
-• Blended ROAS: *{{blended_roas}}*
+*Revenue & Ad Performance*
+• Gross Revenue: *{{gross_revenue}}* (Net: {{net_settlement}})
+• Paid Buyers: *{{captured_count}}* ({{conv_rate}}% Conv)
+• Meta Ad Spend: *{{meta_spend}}* | ROAS: *{{blended_roas}}*
 • Net Profit After Ads: *{{net_profit}}*
 
-Top Scaling Campaign: {{top_campaign}}
-Recovery Queue: {{failed_count}} unrecovered checkouts ({{failed_pool}})
+*AI Telemate Recovery Summary*
+• AI Calls Placed: *{{ai_called}}* | Recovered: *{{ai_recovered}}* ({{ai_recovered_rev}})
+• Pending Queue: *{{failed_count}} leads ({{failed_pool}})*
 
+Top Scaling Campaign: {{top_campaign}}
 Executive Note: {{memo}}`;
 
     const rawTemplate = String(cfg.whatsappTemplate || wf.description || defaultTemplate);
     const replacements: Record<string, string> = {
-      '{{data_scope}}': String(cfg.dataScope || 'ALL_TIME').replace(/_/g, ' '),
+      '{{data_scope}}': scopeLabel,
       '{{gross_revenue}}': `₹${gross.toLocaleString('en-IN')}`,
       '{{net_settlement}}': `₹${netSettlement.toLocaleString('en-IN')}`,
       '{{meta_spend}}': `₹${metaSpend.toLocaleString('en-IN')}`,
       '{{blended_roas}}': `${blendedRoas}x`,
       '{{net_profit}}': `₹${netProfit.toLocaleString('en-IN')}`,
+      '{{captured_count}}': String(capturedCount),
+      '{{conv_rate}}': convPct,
       '{{failed_count}}': String(failedCount),
       '{{failed_pool}}': `₹${failedPool.toLocaleString('en-IN')}`,
+      '{{ai_called}}': String(aiCalled),
+      '{{ai_recovered}}': String(aiRecovered),
+      '{{ai_recovered_rev}}': `₹${aiRecoveredRev.toLocaleString('en-IN')}`,
       '{{top_campaign}}': String(topCamp),
       '{{memo}}': String(cfg.executiveMemo || wf.description || 'Live PostgreSQL telemetry synced.'),
       '{{customer_name}}': overrides?.customerName || 'Valued Customer',
@@ -460,30 +603,141 @@ Executive Note: {{memo}}`;
       text = text.split(k).join(v);
     }
 
+    const html = `
+      <div style="font-family:Inter,Arial,sans-serif;max-width:680px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#ffffff;">
+        <div style="background:linear-gradient(135deg,#4c1d95,#6d28d9);color:#fff;padding:20px 24px;">
+          <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;opacity:0.85;">GlobalInch · VastuWheel Executive Briefing</div>
+          <h2 style="margin:6px 0 2px;font-size:18px;">${wf.name}</h2>
+          <div style="font-size:12px;opacity:0.9;">Period: ${scopeLabel} · Dispatched at ${cfg.dailyTime || '09:00 AM IST'}</div>
+        </div>
+        <div style="padding:20px 24px;">
+          <table style="width:100%;border-collapse:separate;border-spacing:8px;">
+            <tr>
+              <td style="padding:12px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;"><div style="font-size:11px;color:#065f46;">Gross Revenue</div><div style="font-size:18px;font-weight:700;color:#047857;">₹${gross.toLocaleString('en-IN')}</div></td>
+              <td style="padding:12px;background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;"><div style="font-size:11px;color:#3730a3;">Meta Ad Spend</div><div style="font-size:18px;font-weight:700;color:#4338ca;">₹${metaSpend.toLocaleString('en-IN')}</div></td>
+              <td style="padding:12px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;"><div style="font-size:11px;color:#5b21b6;">Blended ROAS</div><div style="font-size:18px;font-weight:700;color:#6d28d9;">${blendedRoas}x</div></td>
+              <td style="padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;"><div style="font-size:11px;color:#334155;">Net Profit</div><div style="font-size:18px;font-weight:700;color:#0f172a;">₹${netProfit.toLocaleString('en-IN')}</div></td>
+            </tr>
+          </table>
+          <div style="margin-top:14px;padding:12px 14px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;font-size:12px;color:#1e1b4b;">
+            <strong>AI Telemate Calling &amp; Recovery:</strong> ${aiCalled} Calls Placed · ${aiConnected} Connected · ${aiRecovered} Recovered (₹${aiRecoveredRev.toLocaleString('en-IN')}) · Pending Failed Pool: ${failedCount} leads (₹${failedPool.toLocaleString('en-IN')})
+          </div>
+          <p style="margin-top:14px;font-size:12px;color:#475569;"><strong>Top Scaling Campaign:</strong> ${topCamp}</p>
+          <p style="font-size:12px;color:#64748b;">Sent from ${this.runtimeSmtp.user} via LeadPulse Automation Hub.</p>
+        </div>
+      </div>`;
+
     return {
       text,
-      metrics: { gross, netSettlement, metaSpend, netProfit, blendedRoas, failedCount, failedPool },
+      html,
+      cfg,
+      scopeLabel,
+      metrics: {
+        gross,
+        netSettlement,
+        metaSpend,
+        netProfit,
+        blendedRoas,
+        totalJourneys,
+        capturedCount,
+        convPct,
+        failedCount,
+        failedPool,
+        aiCalled,
+        aiConnected,
+        aiRecovered,
+        aiRecoveredRev,
+        topCamp,
+        topCampaigns: topRes.rows,
+        failureReasons: failRes.rows,
+      },
     };
   }
 
   /**
-   * Dispatch saved Automation Template to all WhatsApp-enabled recipients via linked Baileys QR session
+   * Generate a genuine printable A4 PDF Buffer via pdfkit
    */
-  async dispatchWorkflowWhatsApp(
+  async generateExecutivePdfBuffer(wf: any, rendered: { metrics: Record<string, any>; scopeLabel: string; cfg: any }): Promise<Buffer> {
+    const m = rendered.metrics;
+    return new Promise((resolve, reject) => {
+      const doc = new PDFDocument({ size: 'A4', margin: 40 });
+      const chunks: Buffer[] = [];
+      doc.on('data', (chunk) => chunks.push(chunk));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      doc.rect(0, 0, doc.page.width, 86).fill('#4c1d95');
+      doc.fillColor('#ffffff').fontSize(10).text('GLOBALINCH · VASTUWHEEL EXECUTIVE BRIEFING', 40, 22);
+      doc.fontSize(17).text(wf.name || 'Executive Performance Report', 40, 38, { width: 515 });
+      doc.fontSize(9.5).text(`Period: ${rendered.scopeLabel}   |   Schedule: ${rendered.cfg?.dailyTime || '09:00 AM IST'}   |   Generated IST`, 40, 62);
+
+      doc.fillColor('#0f172a').fontSize(12).text('1. Financial & Meta Ads Performance', 40, 108);
+      const boxes = [
+        { k: 'Gross Captured Revenue', v: `INR ${Number(m.gross || 0).toLocaleString('en-IN')}` },
+        { k: 'Meta Ad Spend', v: `INR ${Number(m.metaSpend || 0).toLocaleString('en-IN')}` },
+        { k: 'Blended ROAS', v: `${m.blendedRoas}x` },
+        { k: 'Net Profit After Ads', v: `INR ${Number(m.netProfit || 0).toLocaleString('en-IN')}` },
+        { k: 'Paid Buyers / Conv %', v: `${m.capturedCount} (${m.convPct}%)` },
+        { k: 'Net Bank Settlement', v: `INR ${Number(m.netSettlement || 0).toLocaleString('en-IN')}` },
+      ];
+      let y = 132;
+      boxes.forEach((b, idx) => {
+        const x = idx % 2 === 0 ? 40 : 305;
+        if (idx > 0 && idx % 2 === 0) y += 46;
+        doc.roundedRect(x, y, 250, 38, 6).fillAndStroke('#f8fafc', '#cbd5e1');
+        doc.fillColor('#475569').fontSize(8.5).text(b.k.toUpperCase(), x + 10, y + 7);
+        doc.fillColor('#0f172a').fontSize(12).text(b.v, x + 10, y + 19);
+      });
+
+      y += 66;
+      doc.fillColor('#5b21b6').fontSize(12).text('2. AI Telemate Calling & Recovery Pipeline', 40, y);
+      y += 20;
+      doc.roundedRect(40, y, 515, 56, 6).fillAndStroke('#f5f3ff', '#c4b5fd');
+      doc.fillColor('#1e1b4b').fontSize(10).text(
+        `AI Calls Triggered: ${m.aiCalled}    |    Calls Connected: ${m.aiConnected}    |    AI Recovered: ${m.aiRecovered} (INR ${Number(m.aiRecoveredRev || 0).toLocaleString('en-IN')})`,
+        52,
+        y + 12
+      );
+      doc.fillColor('#b91c1c').fontSize(10).text(
+        `Pending Recovery Queue: ${m.failedCount} Unrecovered Checkouts (INR ${Number(m.failedPool || 0).toLocaleString('en-IN')} Potential Pool)`,
+        52,
+        y + 32
+      );
+
+      y += 76;
+      doc.fillColor('#0f172a').fontSize(12).text('3. Top Performing Meta Campaigns', 40, y);
+      y += 18;
+      const camps: any[] = m.topCampaigns || [];
+      if (camps.length === 0) {
+        doc.fillColor('#64748b').fontSize(10).text('No attributed campaign rows in selected period.', 40, y);
+        y += 18;
+      } else {
+        camps.forEach((c: any) => {
+          doc.fillColor('#1e293b').fontSize(9.5).text(
+            `• ${String(c.meta_campaign_name || '').slice(0, 62)}   —   ${c.buyers} Buyers   |   INR ${Math.round(Number(c.rev || 0)).toLocaleString('en-IN')}`,
+            44,
+            y
+          );
+          y += 16;
+        });
+      }
+
+      y += 16;
+      doc.fillColor('#64748b').fontSize(8.5).text('Dispatched automatically by LeadPulse Enterprise Automation Hub.', 40, y);
+      doc.end();
+    });
+  }
+
+  /**
+   * Dispatch saved Automation Template across enabled channels (WhatsApp QR + PDF & Email + PDF)
+   */
+  async dispatchWorkflowChannels(
     tenantId: string,
     id: string,
     triggeredBy?: string,
-    opts?: { customerPhone?: string; customerName?: string; paymentLink?: string }
+    opts?: { customerPhone?: string; customerName?: string; paymentLink?: string; whatsappOnly?: boolean }
   ) {
     const wf = await this.getWorkflow(tenantId, id);
-    const waStatus = await baileysService.getStatus(tenantId);
-    if (!waStatus.isConnected) {
-      throw new BadRequestError(
-        'WhatsApp Baileys device is not connected. Go to WATI WhatsApp -> QR Link Setup and scan QR first.',
-        'WA_NOT_CONNECTED'
-      );
-    }
-
     const tc: any = wf.triggerConditions || {};
     const actions: any[] = Array.isArray(wf.actions) ? wf.actions : [];
     const cfg: any =
@@ -491,71 +745,114 @@ Executive Note: {{memo}}`;
       tc?.studioConfig ||
       {};
 
-    let targets: Array<{ name: string; phone: string }> = [];
-    if (opts?.customerPhone) {
-      targets = [{ name: opts.customerName || 'Customer', phone: opts.customerPhone }];
-    } else {
-      const recipients: any[] = Array.isArray(cfg.recipients) ? cfg.recipients : [];
-      targets = recipients
-        .filter((r) => r?.sendWhatsapp && r?.whatsapp && String(r.whatsapp).trim())
-        .map((r) => ({
-          name: r.name || String(r.whatsapp),
-          phone: String(r.whatsapp).trim(),
-        }));
+    // Enforce Automation Expiry Date if configured
+    if (cfg.expiryMode === 'UNTIL_DATE' && cfg.expiryDate) {
+      const todayIst = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+      const todayStr = `${todayIst.getFullYear()}-${String(todayIst.getMonth() + 1).padStart(2, '0')}-${String(todayIst.getDate()).padStart(2, '0')}`;
+      if (todayStr > String(cfg.expiryDate)) {
+        await db.update(automationWorkflows).set({ status: 'PAUSED', updatedAt: new Date() }).where(eq(automationWorkflows.id, wf.id));
+        swrCache.invalidatePrefix('automation:');
+        throw new BadRequestError(`Workflow expired on ${cfg.expiryDate} and was automatically paused.`, 'WORKFLOW_EXPIRED');
+      }
     }
 
-    if (targets.length === 0) {
-      throw new BadRequestError(
-        'No WhatsApp target numbers enabled in this workflow. Open Edit -> Step 3 and add WhatsApp numbers.',
-        'NO_WHATSAPP_TARGETS'
-      );
-    }
-
-    const { text: renderedMessage, metrics } = await this.buildRenderedWhatsAppText(wf, {
+    const rendered = await this.buildRenderedWhatsAppText(wf, {
       customerName: opts?.customerName,
       paymentLink: opts?.paymentLink,
     });
 
-    const results: Array<{
-      name: string;
-      phone: string;
-      status: 'SENT' | 'FAILED';
-      messageId?: string | null;
-      error?: string;
-    }> = [];
+    const sendWa = Boolean(cfg?.channels?.whatsappDigest || opts?.whatsappOnly || opts?.customerPhone);
+    const sendEmail = !opts?.whatsappOnly && Boolean(cfg?.channels?.emailHtml);
+    const attachWaPdf = cfg?.channels?.whatsappPdf !== undefined ? Boolean(cfg.channels.whatsappPdf) : Boolean(cfg?.channels?.pdfAttachment);
+    const attachEmailPdf = cfg?.channels?.emailPdf !== undefined ? Boolean(cfg.channels.emailPdf) : Boolean(cfg?.channels?.pdfAttachment);
+    const pdfBuffer = (sendWa && attachWaPdf) || (sendEmail && attachEmailPdf)
+      ? await this.generateExecutivePdfBuffer(wf, rendered)
+      : null;
+    const pdfFileName = `GlobalInch_Executive_Briefing_${new Date().toISOString().slice(0, 10)}.pdf`;
 
-    for (let i = 0; i < targets.length; i++) {
-      const t = targets[i];
-      try {
-        const sent = await baileysService.sendTextMessage(tenantId, t.phone, renderedMessage, {
-          senderType: 'SYSTEM',
-          senderName: t.name,
-        });
-        results.push({
-          name: t.name,
-          phone: sent.phone,
-          status: 'SENT',
-          messageId: sent.messageId,
-        });
-      } catch (err: any) {
-        results.push({
-          name: t.name,
-          phone: t.phone,
-          status: 'FAILED',
-          error: err?.message || 'Send error',
-        });
-      }
-      if (i < targets.length - 1) {
-        await new Promise((r) => setTimeout(r, 650));
+    const recipients: any[] = Array.isArray(cfg.recipients) ? cfg.recipients : [];
+    const waTargets = opts?.customerPhone
+      ? [{ name: opts.customerName || 'Customer', phone: opts.customerPhone }]
+      : recipients
+          .filter((r) => r?.sendWhatsapp && r?.whatsapp && String(r.whatsapp).trim())
+          .map((r) => ({ name: r.name || String(r.whatsapp), phone: String(r.whatsapp).trim() }));
+
+    const emailTargets = opts?.whatsappOnly
+      ? []
+      : recipients
+          .filter((r) => r?.sendEmail && r?.email && String(r.email).trim())
+          .map((r) => ({ name: r.name || String(r.email), email: String(r.email).trim() }));
+
+    const waResults: any[] = [];
+    const emailResults: any[] = [];
+
+    // 1. WhatsApp QR Dispatch (Text + optional WhatsApp PDF)
+    if (sendWa && waTargets.length > 0) {
+      const waStatus = await baileysService.getStatus(tenantId);
+      if (!waStatus.isConnected) {
+        if (opts?.whatsappOnly && !sendEmail) {
+          throw new BadRequestError('WhatsApp QR device is not connected. Open WhatsApp QR & Groq to link your phone.', 'WA_NOT_CONNECTED');
+        }
+        waTargets.forEach((t) => waResults.push({ name: t.name, phone: t.phone, status: 'FAILED', error: 'WhatsApp QR not connected' }));
+      } else {
+        for (let i = 0; i < waTargets.length; i++) {
+          const t = waTargets[i];
+          try {
+            const sent = await baileysService.sendTextMessage(tenantId, t.phone, rendered.text, {
+              senderType: 'SYSTEM',
+              senderName: t.name,
+            });
+            if (pdfBuffer && attachWaPdf) {
+              await baileysService.sendDocumentMessage(tenantId, t.phone, pdfBuffer, pdfFileName, `${wf.name} — Executive PDF`, {
+                senderType: 'SYSTEM',
+                senderName: t.name,
+              });
+            }
+            waResults.push({ name: t.name, phone: sent.phone, status: 'SENT', pdfAttached: Boolean(pdfBuffer && attachWaPdf), messageId: sent.messageId });
+          } catch (err: any) {
+            waResults.push({ name: t.name, phone: t.phone, status: 'FAILED', error: err?.message || 'WhatsApp send failed' });
+          }
+          if (i < waTargets.length - 1) await new Promise((r) => setTimeout(r, 650));
+        }
       }
     }
 
-    const sentCount = results.filter((r) => r.status === 'SENT').length;
-    const failedCount = results.filter((r) => r.status === 'FAILED').length;
+    // 2. Real SMTP Email Dispatch (HTML + optional Email PDF)
+    if (sendEmail && emailTargets.length > 0) {
+      const transporter = nodemailer.createTransport({
+        host: this.runtimeSmtp.host,
+        port: this.runtimeSmtp.port,
+        secure: this.runtimeSmtp.port === 465,
+        auth: { user: this.runtimeSmtp.user, pass: this.runtimeSmtp.pass },
+      });
+      for (const e of emailTargets) {
+        try {
+          const info = await transporter.sendMail({
+            from: `"GlobalInch · LeadPulse Reports" <${this.runtimeSmtp.user}>`,
+            to: e.email,
+            subject: String(cfg.emailSubject || `[GlobalInch] ${wf.name}`),
+            html: rendered.html,
+            text: rendered.text,
+            attachments: pdfBuffer && attachEmailPdf ? [{ filename: pdfFileName, content: pdfBuffer, contentType: 'application/pdf' }] : [],
+          });
+          emailResults.push({ name: e.name, email: e.email, status: 'SENT', pdfAttached: Boolean(pdfBuffer && attachEmailPdf), messageId: info.messageId });
+        } catch (err: any) {
+          emailResults.push({ name: e.name, email: e.email, status: 'FAILED', error: err?.message || 'SMTP error' });
+        }
+      }
+    }
+
+    const waSent = waResults.filter((r) => r.status === 'SENT').length;
+    const emailSent = emailResults.filter((r) => r.status === 'SENT').length;
+    const totalSent = waSent + emailSent;
+    const totalAttempted = waResults.length + emailResults.length;
+
     const logs = [
-      `[${new Date().toISOString()}] Real WhatsApp Baileys dispatch by ${triggeredBy || 'admin@leadpulse.io'}`,
-      `Sent ${sentCount}/${targets.length} WhatsApp messages via linked ${waStatus.linkedPhone || 'Baileys'}`,
-      ...results.map((r) => `${r.status}: ${r.name} (${r.phone})${r.error ? ` — ${r.error}` : ''}`),
+      `[${new Date().toISOString()}] Multi-channel dispatch by ${triggeredBy || 'admin@leadpulse.io'} (${rendered.scopeLabel})`,
+      ...(waResults.length ? [`WhatsApp QR: ${waSent}/${waResults.length} delivered${pdfBuffer ? ' + PDF' : ''}`] : []),
+      ...(emailResults.length ? [`Email (${this.runtimeSmtp.user}): ${emailSent}/${emailResults.length} delivered${pdfBuffer ? ' + PDF' : ''}`] : []),
+      ...waResults.map((r) => `WA ${r.status}: ${r.name} (${r.phone})${r.error ? ` — ${r.error}` : ''}`),
+      ...emailResults.map((r) => `EMAIL ${r.status}: ${r.name} (${r.email})${r.error ? ` — ${r.error}` : ''}`),
     ];
 
     const [exec] = await db
@@ -563,13 +860,14 @@ Executive Note: {{memo}}`;
       .values({
         workflowId: wf.id,
         tenantId,
-        triggerEventId: `wa_dispatch_${Date.now()}`,
-        status: failedCount > 0 && sentCount === 0 ? 'FAILED' : 'SUCCESS',
+        triggerEventId: `dispatch_${Date.now()}`,
+        status: totalAttempted > 0 && totalSent === 0 ? 'FAILED' : 'SUCCESS',
         inputPayload: {
           triggeredBy: triggeredBy || 'admin@leadpulse.io',
-          channel: 'BAILEYS_WHATSAPP',
-          targetsCount: targets.length,
-          metrics,
+          waSent,
+          emailSent,
+          pdfAttached: Boolean(pdfBuffer),
+          metrics: rendered.metrics,
         },
         executionLogs: logs,
         completedAt: new Date(),
@@ -577,33 +875,40 @@ Executive Note: {{memo}}`;
       .returning();
 
     await Promise.all([
-      db
-        .update(automationWorkflows)
-        .set({
-          executionCount: wf.executionCount + 1,
-          lastTriggeredAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(automationWorkflows.id, wf.id)),
+      db.update(automationWorkflows).set({ executionCount: wf.executionCount + 1, lastTriggeredAt: new Date(), updatedAt: new Date() }).where(eq(automationWorkflows.id, wf.id)),
       db.insert(auditLogs).values({
         tenantId,
-        action: 'AUTOMATION_WHATSAPP_DISPATCH',
+        action: 'AUTOMATION_MULTI_CHANNEL_DISPATCH',
         entityName: 'automation_workflows',
         entityId: wf.id,
-        newValues: { workflowName: wf.name, sentCount, failedCount, targets: results },
+        newValues: { workflowName: wf.name, waSent, emailSent, pdfAttached: Boolean(pdfBuffer), waResults, emailResults },
       }),
     ]);
 
     swrCache.invalidatePrefix('automation:');
     return {
-      success: sentCount > 0,
-      sentCount,
-      failedCount,
-      totalTargets: targets.length,
-      renderedMessage,
-      results,
+      success: totalSent > 0,
+      sentCount: waSent,
+      emailSentCount: emailSent,
+      totalTargets: waTargets.length + emailTargets.length,
+      waResults,
+      emailResults,
+      pdfAttached: Boolean(pdfBuffer),
+      renderedMessage: rendered.text,
       execution: exec,
     };
+  }
+
+  /**
+   * Dispatch saved Automation Template to WhatsApp recipients via linked QR session (+ PDF when enabled)
+   */
+  async dispatchWorkflowWhatsApp(
+    tenantId: string,
+    id: string,
+    triggeredBy?: string,
+    opts?: { customerPhone?: string; customerName?: string; paymentLink?: string }
+  ) {
+    return this.dispatchWorkflowChannels(tenantId, id, triggeredBy, { ...opts, whatsappOnly: true });
   }
 }
 

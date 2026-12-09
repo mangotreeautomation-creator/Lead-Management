@@ -606,6 +606,204 @@ export class MetaAdsService {
       .from(metaCampaigns)
       .orderBy(desc(metaCampaigns.createdAt));
   }
+
+  private adMediaCache = new Map<string, { expiresAt: number; payload: any }>();
+  private adVideosIndexCache: { expiresAt: number; map: Map<string, { source?: string; picture?: string; length?: number }> } | null = null;
+
+  private async getAdVideosIndex(token: string, version: string) {
+    if (this.adVideosIndexCache && this.adVideosIndexCache.expiresAt > Date.now()) {
+      return this.adVideosIndexCache.map;
+    }
+    const map = new Map<string, { source?: string; picture?: string; length?: number }>();
+    try {
+      let nextUrl: string | null =
+        `https://graph.facebook.com/${version}/${env.META_AD_ACCOUNT_ID}/advideos?fields=id,source,picture,length&limit=100&access_token=${encodeURIComponent(token)}`;
+      let pages = 0;
+      while (nextUrl && pages < 8) {
+        pages++;
+        const r = await fetch(nextUrl);
+        const j: any = await r.json();
+        if (!r.ok || j?.error) break;
+        for (const v of j.data || []) {
+          if (v?.id) {
+            map.set(String(v.id), { source: v.source, picture: v.picture, length: v.length });
+          }
+        }
+        nextUrl = j?.paging?.next || null;
+      }
+      this.adVideosIndexCache = { expiresAt: Date.now() + 15 * 60_000, map };
+    } catch {
+      // Non-fatal fallback
+    }
+    return map;
+  }
+
+  /**
+   * Resolve live playable video stream (MP4 or Meta embed player), poster, ad copy & share preview from Meta Graph API
+   */
+  async resolvePlayableAdMedia(adId: string) {
+    const cleanAdId = String(adId || '').trim();
+    if (!cleanAdId) {
+      throw new Error('Missing Meta adId');
+    }
+
+    const cached = this.adMediaCache.get(cleanAdId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.payload;
+    }
+
+    const token = (env.META_SYSTEM_USER_ACCESS_TOKEN || '').trim();
+    const version = env.META_GRAPH_API_VERSION || 'v21.0';
+    if (!token) {
+      return {
+        adId: cleanAdId,
+        mediaType: 'UNKNOWN',
+        videoId: null,
+        videoUrl: null,
+        embedVideoSrc: null,
+        posterUrl: null,
+        imageUrl: null,
+        durationSec: null,
+        headline: null,
+        adCopy: null,
+        cta: null,
+        previewShareableLink: null,
+        previewIframeSrc: null,
+        error: 'META_SYSTEM_USER_ACCESS_TOKEN not configured',
+      };
+    }
+
+    const adFields =
+      'id,name,effective_status,preview_shareable_link,creative{id,name,title,body,call_to_action_type,thumbnail_url,image_url,video_id,object_story_spec,asset_feed_spec,effective_object_story_id}';
+    const adUrl = `https://graph.facebook.com/${version}/${encodeURIComponent(cleanAdId)}?fields=${encodeURIComponent(adFields)}&access_token=${encodeURIComponent(token)}`;
+    const adRes = await fetch(adUrl);
+    const adJson: any = await adRes.json();
+
+    if (!adRes.ok || adJson?.error) {
+      throw new Error(adJson?.error?.message || `Meta Graph API error (${adRes.status})`);
+    }
+
+    const creative = adJson.creative || {};
+    const storySpec = creative.object_story_spec || {};
+    const assetFeed = creative.asset_feed_spec || {};
+    const childAttachments: any[] = storySpec.template_data?.child_attachments || [];
+
+    const videoId: string | null =
+      creative.video_id ||
+      storySpec.video_data?.video_id ||
+      assetFeed.videos?.[0]?.video_id ||
+      childAttachments.find((c) => c?.video_id)?.video_id ||
+      null;
+
+    const posterUrl: string | null =
+      storySpec.video_data?.image_url ||
+      assetFeed.videos?.[0]?.thumbnail_url ||
+      creative.image_url ||
+      creative.thumbnail_url ||
+      null;
+
+    const imageUrl: string | null =
+      creative.image_url ||
+      storySpec.link_data?.picture ||
+      assetFeed.images?.[0]?.url ||
+      posterUrl;
+
+    const adCopy: string | null =
+      creative.body ||
+      storySpec.video_data?.message ||
+      storySpec.link_data?.message ||
+      assetFeed.bodies?.[0]?.text ||
+      null;
+
+    const headline: string | null =
+      creative.title ||
+      storySpec.video_data?.title ||
+      storySpec.link_data?.name ||
+      assetFeed.titles?.[0]?.text ||
+      creative.name ||
+      null;
+
+    const cta: string | null =
+      creative.call_to_action_type ||
+      storySpec.video_data?.call_to_action?.type ||
+      storySpec.link_data?.call_to_action?.type ||
+      null;
+
+    let videoUrl: string | null = null;
+    let embedVideoSrc: string | null = null;
+    let videoPicture: string | null = posterUrl;
+    let durationSec: number | null = null;
+    let videoPermalink: string | null = null;
+
+    if (videoId) {
+      const [vidRes, adVidMap] = await Promise.all([
+        fetch(
+          `https://graph.facebook.com/${version}/${encodeURIComponent(videoId)}?fields=id,title,source,embed_html,embeddable,picture,permalink_url,length&access_token=${encodeURIComponent(token)}`
+        ),
+        this.getAdVideosIndex(token, version),
+      ]);
+      const vidJson: any = await vidRes.json();
+      const idxEntry = adVidMap.get(String(videoId));
+      if (vidRes.ok && !vidJson?.error) {
+        videoUrl = vidJson.source || idxEntry?.source || null;
+        videoPicture = vidJson.picture || idxEntry?.picture || videoPicture;
+        const rawLen = vidJson.length ?? idxEntry?.length;
+        durationSec = typeof rawLen === 'number' ? Math.round(rawLen) : null;
+        videoPermalink = vidJson.permalink_url ? `https://www.facebook.com${vidJson.permalink_url}` : null;
+        if (vidJson.embed_html) {
+          const m = String(vidJson.embed_html).match(/src="([^"]+)"/);
+          if (m?.[1]) {
+            embedVideoSrc = `${m[1].replace(/&amp;/g, '&')}&autoplay=true&show_text=false`;
+          }
+        }
+      } else if (idxEntry?.source) {
+        videoUrl = idxEntry.source;
+        videoPicture = idxEntry.picture || videoPicture;
+        durationSec = typeof idxEntry.length === 'number' ? Math.round(idxEntry.length) : null;
+      }
+    }
+
+    let previewIframeSrc: string | null = null;
+    if (!videoUrl && !embedVideoSrc) {
+      try {
+        const prevUrl = `https://graph.facebook.com/${version}/${encodeURIComponent(cleanAdId)}/previews?ad_format=MOBILE_FEED_STANDARD&access_token=${encodeURIComponent(token)}`;
+        const prevRes = await fetch(prevUrl);
+        const prevJson: any = await prevRes.json();
+        const bodyHtml = prevJson?.data?.[0]?.body || '';
+        const match = bodyHtml.match(/src="([^"]+)"/);
+        if (match?.[1]) previewIframeSrc = match[1].replace(/&amp;/g, '&');
+      } catch {
+        // Ignore optional preview fallback failure
+      }
+    }
+
+    const payload = {
+      adId: cleanAdId,
+      name: adJson.name || null,
+      effectiveStatus: adJson.effective_status || null,
+      creativeId: creative.id || null,
+      mediaType: videoUrl || embedVideoSrc || videoId ? 'VIDEO' : imageUrl ? 'IMAGE' : 'UNKNOWN',
+      videoId,
+      videoUrl,
+      embedVideoSrc,
+      posterUrl: videoPicture,
+      imageUrl,
+      durationSec,
+      headline,
+      adCopy,
+      cta,
+      previewShareableLink: adJson.preview_shareable_link || videoPermalink || null,
+      previewIframeSrc,
+      fetchedAt: new Date().toISOString(),
+    };
+
+    this.adMediaCache.set(cleanAdId, {
+      expiresAt: Date.now() + 20 * 60_000,
+      payload,
+    });
+
+    return payload;
+  }
 }
 
 export const metaAdsService = new MetaAdsService();

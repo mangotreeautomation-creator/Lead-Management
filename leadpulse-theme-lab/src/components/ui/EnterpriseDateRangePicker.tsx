@@ -42,13 +42,13 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
   const [viewMonth, setViewMonth] = useState(10); // Nov 2026
 
   const initialStart = useMemo(() => {
-    if (customDateRange?.startDate) return new Date(customDateRange.startDate);
-    return new Date(2026, 9, 1);
+    if (customDateRange?.startDate) return new Date(`${customDateRange.startDate}T00:00:00`);
+    return new Date(2026, 10, 1);
   }, [customDateRange]);
 
   const initialEnd = useMemo(() => {
-    if (customDateRange?.endDate) return new Date(customDateRange.endDate);
-    return new Date(2026, 10, 24);
+    if (customDateRange?.endDate) return new Date(`${customDateRange.endDate}T00:00:00`);
+    return new Date(2026, 10, 30);
   }, [customDateRange]);
 
   const [selectedStart, setSelectedStart] = useState<Date | null>(initialStart);
@@ -72,9 +72,13 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
     setActivePreset(dateRange);
     if (customDateRange?.startDate) {
       setSelectedStart(new Date(`${customDateRange.startDate}T00:00:00`));
+    } else if (dateRange === 'ALL_TIME') {
+      setSelectedStart(new Date(2026, 10, 1));
     }
     if (customDateRange?.endDate) {
       setSelectedEnd(new Date(`${customDateRange.endDate}T00:00:00`));
+    } else if (dateRange === 'ALL_TIME') {
+      setSelectedEnd(new Date(2026, 10, 30));
     }
   }, [dateRange, customDateRange]);
 
@@ -126,7 +130,7 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
     {
       id: 'ALL_TIME',
       label: 'All Time',
-      getRange: () => ({ start: new Date(2026, 9, 1), end: new Date(2026, 10, 24) })
+      getRange: () => ({ start: new Date(2026, 10, 1), end: new Date(2026, 10, 30) })
     }
   ];
 
@@ -244,11 +248,15 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
           : preset.id === 'ALL_TIME'
             ? 'All Time'
             : formatShortRange(range.start, range.end);
-    setCustomDateRange({
-      startDate: formatDateStr(range.start),
-      endDate: formatDateStr(range.end),
-      label
-    });
+    if (preset.id === 'ALL_TIME') {
+      setCustomDateRange(null);
+    } else {
+      setCustomDateRange({
+        startDate: formatDateStr(range.start),
+        endDate: formatDateStr(range.end),
+        label
+      });
+    }
     setIsOpen(false);
   };
 

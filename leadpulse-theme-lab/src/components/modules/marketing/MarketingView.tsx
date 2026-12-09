@@ -9,6 +9,8 @@ import { AnimatedNumber } from '../../ui/AnimatedNumber';
 import { MetaPerformanceTrendCard } from './MetaPerformanceTrendCard';
 import { MetaAdFunnelCard } from './MetaAdFunnelCard';
 import { MetaPlacementVideoGrid } from './MetaPlacementVideoGrid';
+import { CampaignOverviewModal } from '../../modals/CampaignOverviewModal';
+import { MetaVideoPlayerModal, PlayableAdSummary } from '../../modals/MetaVideoPlayerModal';
 import {
   TrendingUp,
   Download,
@@ -21,6 +23,7 @@ import {
   IndianRupee,
   Users,
   Video,
+  Play,
 } from 'lucide-react';
 
 function buildWeeklyDetails(
@@ -72,6 +75,8 @@ export const MarketingView: React.FC = () => {
   const [analytics, setAnalytics] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
+  const [selectedCampaign, setSelectedCampaign] = useState<{ campaign_id: string; campaign_name?: string } | null>(null);
+  const [selectedAd, setSelectedAd] = useState<PlayableAdSummary | null>(null);
 
   const effectiveSearch = searchTerm || globalSearch || '';
 
@@ -440,9 +445,14 @@ export const MarketingView: React.FC = () => {
                 {campaigns.map((c) => {
                   const rVal = Number(c.roas || 0);
                   return (
-                    <tr key={c.campaign_id} className="hover:bg-[#f5f3ff]/40 transition-colors">
+                    <tr
+                      key={c.campaign_id}
+                      onClick={() => setSelectedCampaign({ campaign_id: c.campaign_id, campaign_name: c.campaign_name })}
+                      className="hover:bg-[#f5f3ff]/60 cursor-pointer transition-colors"
+                      title="Click to inspect full campaign overview"
+                    >
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-[#1e1b4b]">{c.campaign_name}</div>
+                        <div className="font-semibold text-[#1e1b4b] hover:text-[#6d28d9]">{c.campaign_name}</div>
                         <div className="text-[10.5px] font-mono text-[#475569]">{c.campaign_id}</div>
                       </td>
                       <td className="py-3 px-4 text-right tabular-nums font-bold text-[#0f172a]">
@@ -494,20 +504,28 @@ export const MarketingView: React.FC = () => {
                 {topAds.map((a) => {
                   const rVal = Number(a.roas || 0);
                   return (
-                    <tr key={a.ad_id} className="hover:bg-[#f5f3ff]/40 transition-colors">
+                    <tr
+                      key={a.ad_id}
+                      onClick={() => setSelectedAd(a)}
+                      className="hover:bg-[#f5f3ff]/60 cursor-pointer transition-colors group"
+                      title="Click to play video creative"
+                    >
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-3">
-                          {a.thumbnail_url ? (
-                            <img
-                              src={a.thumbnail_url}
-                              alt={a.ad_name}
-                              className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0 bg-slate-100"
-                            />
-                          ) : (
-                            <div className="w-10 h-10 rounded-lg bg-violet-50 border border-violet-100 flex items-center justify-center shrink-0">
-                              <Video className="w-4 h-4 text-[#7c3aed]" />
-                            </div>
-                          )}
+                          <div className="relative w-11 h-11 rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-slate-900 flex items-center justify-center">
+                            {a.thumbnail_url ? (
+                              <img
+                                src={a.thumbnail_url}
+                                alt={a.ad_name}
+                                className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform"
+                              />
+                            ) : (
+                              <Video className="w-4 h-4 text-violet-300" />
+                            )}
+                            <span className="absolute inset-0 bg-black/30 flex items-center justify-center">
+                              <Play className="w-3.5 h-3.5 text-white fill-white" />
+                            </span>
+                          </div>
                           <div className="min-w-0">
                             <div className="font-semibold text-[#1e1b4b] truncate max-w-[320px]">
                               {a.ad_name}
@@ -596,6 +614,16 @@ export const MarketingView: React.FC = () => {
           )}
         </div>
       </div>
+
+      <CampaignOverviewModal
+        campaignId={selectedCampaign?.campaign_id || null}
+        campaignName={selectedCampaign?.campaign_name}
+        startDate={resolveActiveDateRange(dateRange, customDateRange).startDate}
+        endDate={resolveActiveDateRange(dateRange, customDateRange).endDate}
+        onClose={() => setSelectedCampaign(null)}
+        onPlayAd={(ad) => setSelectedAd(ad)}
+      />
+      <MetaVideoPlayerModal ad={selectedAd} onClose={() => setSelectedAd(null)} />
     </div>
   );
 };

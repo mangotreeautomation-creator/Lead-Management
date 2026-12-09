@@ -63,6 +63,12 @@ const envSchema = z.object({
   BAILEYS_AUTH_DIR: z.string().default('./data/baileys_auth'),
   GROQ_API_KEY: z.string().default(''),
   GROQ_MODEL: z.string().default('llama-3.3-70b-versatile'),
+
+  // SMTP Executive Email Dispatch
+  SMTP_HOST: z.string().default('smtp.gmail.com'),
+  SMTP_PORT: z.coerce.number().default(465),
+  SMTP_USER: z.string().default('Alfaz@mangotreetech.com'),
+  SMTP_PASS: z.string().default('Alfaz@2026'),
 });
 
 export type Env = z.infer<typeof envSchema>;

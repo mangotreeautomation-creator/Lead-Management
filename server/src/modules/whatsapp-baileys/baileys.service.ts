@@ -538,6 +538,70 @@ export class BaileysService {
     };
   }
 
+  /**
+   * Send a PDF / binary document through the linked WhatsApp QR session
+   */
+  async sendDocumentMessage(
+    tenantId: string = PRIMARY_TENANT_ID,
+    rawPhone: string,
+    documentBuffer: Buffer,
+    fileName: string,
+    caption?: string,
+    meta?: {
+      senderType?: 'AI_AGENT' | 'HUMAN_AGENT' | 'SYSTEM';
+      senderName?: string;
+    }
+  ) {
+    const rt = this.getOrCreateRuntime(tenantId);
+    if (!rt.socket || rt.status !== 'CONNECTED') {
+      throw new Error('WhatsApp QR device is not connected. Scan QR in WhatsApp & Groq setup first.');
+    }
+
+    const digits = this.normalizePhoneDigits(rawPhone);
+    if (digits.length < 10) {
+      throw new Error(`Invalid phone number: ${rawPhone}`);
+    }
+
+    let targetJid = `${digits}@s.whatsapp.net`;
+    try {
+      const checkRes = await rt.socket.onWhatsApp(digits);
+      if (Array.isArray(checkRes) && checkRes[0]?.jid) {
+        targetJid = checkRes[0].jid;
+      }
+    } catch {
+      // fallback cleanly
+    }
+
+    const sent = await rt.socket.sendMessage(targetJid, {
+      document: documentBuffer,
+      mimetype: 'application/pdf',
+      fileName,
+      caption: caption || fileName,
+    });
+    if (sent?.key?.id) {
+      const msgId = sent.key.id;
+      this.botSentIds.add(msgId);
+      setTimeout(() => this.botSentIds.delete(msgId), 60_000);
+    }
+    const e164Phone = `+${digits}`;
+
+    await whatsappAiService.ingestMessage({
+      externalConvoId: `wa_baileys_${digits}`,
+      senderPhone: e164Phone,
+      senderName: meta?.senderName || e164Phone,
+      senderType: meta?.senderType || 'SYSTEM',
+      messageType: 'document',
+      content: `[PDF: ${fileName}] ${caption || ''}`.trim(),
+    });
+
+    return {
+      success: true,
+      phone: e164Phone,
+      jid: targetJid,
+      messageId: sent?.key?.id || null,
+    };
+  }
+
   async autoRestoreOnBoot() {
     try {
       await this.ensureTable();
