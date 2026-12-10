@@ -1,34 +1,41 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useApp, resolveActiveDateRange } from '../context/AppContext';
-import { Sidebar } from '../components/layout/Sidebar';
-import { TopHeader } from '../components/layout/TopHeader';
-import { AnalyticsPerspectiveBar } from '../components/dashboard/AnalyticsPerspectiveBar';
-import { RevenuePerformanceCard } from '../components/dashboard/RevenuePerformanceCard';
-import { CheckoutConversionFunnelCard } from '../components/dashboard/CheckoutConversionFunnelCard';
-import { CheckoutCohortExplorerModal, CohortStageKey } from '../components/dashboard/CheckoutCohortExplorerModal';
-import { FunnelCard } from '../components/dashboard/FunnelCard';
-import { PaymentDistributionCard } from '../components/dashboard/PaymentDistributionCard';
-import { MiniBarChart, MiniBarDetail } from '../components/dashboard/MiniBarChart';
-import { TopMetaCampaignsCard } from '../components/dashboard/TopMetaCampaignsCard';
-import { LandingFunnelEfficiencyCard } from '../components/dashboard/LandingFunnelEfficiencyCard';
-import { JourneyDetailDrawer } from '../components/journeys/JourneyDetailDrawer';
-import { DedicatedModuleView } from '../components/modules/DedicatedModuleView';
-import { MarketingView } from '../components/modules/marketing/MarketingView';
-import { RazorpayPaymentsView } from '../components/modules/razorpay/RazorpayPaymentsView';
-import { CustomerDetailModal } from '../components/modules/customers/CustomerDetailModal';
-import { CampaignOverviewModal } from '../components/modals/CampaignOverviewModal';
-import { MetaVideoPlayerModal, PlayableAdSummary } from '../components/modals/MetaVideoPlayerModal';
-import { MasterGatewayPortal } from '../components/modules/gateway/MasterGatewayPortal';
-import { FloatingGroqCopilot } from '../components/copilot/FloatingGroqCopilot';
-import { EnterpriseDateRangePicker } from '../components/ui/EnterpriseDateRangePicker';
-import { AnimatedNumber } from '../components/ui/AnimatedNumber';
-import { ScrollAnchoredCanvas } from '../components/annotation/ScrollAnchoredCanvas';
-import { FloatingKalamDock } from '../components/annotation/FloatingKalamDock';
-import { AvengersRadialHud } from '../components/annotation/AvengersRadialHud';
-import { useAnnotation } from '../context/AnnotationContext';
-import { apiClient, themeLabApi } from '../lib/api';
+import { useApp, resolveActiveDateRange } from '../../context/AppContext';
+import { Sidebar } from '../../components/layout/Sidebar';
+import { TopHeader } from '../../components/layout/TopHeader';
+import { AnalyticsPerspectiveBar } from '../../components/dashboard/AnalyticsPerspectiveBar';
+import { RevenuePerformanceCard } from '../../components/dashboard/RevenuePerformanceCard';
+import { CheckoutConversionFunnelCard } from '../../components/dashboard/CheckoutConversionFunnelCard';
+import { CheckoutCohortExplorerModal, CohortStageKey } from '../../components/dashboard/CheckoutCohortExplorerModal';
+import { FunnelCard } from '../../components/dashboard/FunnelCard';
+import { PaymentDistributionCard } from '../../components/dashboard/PaymentDistributionCard';
+import { MiniBarChart, MiniBarDetail } from '../../components/dashboard/MiniBarChart';
+import { TopMetaCampaignsCard } from '../../components/dashboard/TopMetaCampaignsCard';
+import { LandingFunnelEfficiencyCard } from '../../components/dashboard/LandingFunnelEfficiencyCard';
+import { JourneyDetailDrawer } from '../../components/journeys/JourneyDetailDrawer';
+import { DedicatedModuleView } from '../../components/modules/DedicatedModuleView';
+import { MarketingView } from '../../components/modules/marketing/MarketingView';
+import { RazorpayPaymentsView } from '../../components/modules/razorpay/RazorpayPaymentsView';
+import { CustomerDetailModal } from '../../components/modules/customers/CustomerDetailModal';
+import { CampaignOverviewModal } from '../../components/modals/CampaignOverviewModal';
+import { MetaVideoPlayerModal, PlayableAdSummary } from '../../components/modals/MetaVideoPlayerModal';
+import { MasterGatewayPortal } from '../../components/modules/gateway/MasterGatewayPortal';
+import { FloatingGroqCopilot } from '../../components/copilot/FloatingGroqCopilot';
+import { EnterpriseDateRangePicker } from '../../components/ui/EnterpriseDateRangePicker';
+import { AnimatedNumber } from '../../components/ui/AnimatedNumber';
+import { ScrollAnchoredCanvas } from '../../components/annotation/ScrollAnchoredCanvas';
+import { FloatingKalamDock } from '../../components/annotation/FloatingKalamDock';
+import { AvengersRadialHud } from '../../components/annotation/AvengersRadialHud';
+import { useAnnotation } from '../../context/AnnotationContext';
+import { apiClient, themeLabApi } from '../../lib/api';
+import {
+  buildPathForModule,
+  getPageTitleForModule,
+  parseRouteUrl,
+  scrollMainCanvasToTop,
+  syncBrowserUrl,
+} from '../../lib/routeSync';
 import {
   NavigationModule,
   FunnelData,
@@ -36,7 +43,7 @@ import {
   RevenueDailyPoint,
   CustomerJourneyItem,
   JourneySummary,
-} from '../lib/types';
+} from '../../lib/types';
 import {
   ArrowRight,
   TrendingUp,
@@ -117,20 +124,100 @@ export default function ThemeLabDashboardPage() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hasBackendError, setHasBackendError] = useState<boolean>(false);
 
+  const computeDashboardPath = useCallback((mod: NavigationModule, tab: 'ALL' | 'META' | 'RAZORPAY') => {
+    if (mod === 'dashboard') {
+      if (tab === 'META') return '/dashboard/meta-intelligence';
+      if (tab === 'RAZORPAY') return '/dashboard/razorpay-settlements';
+      return '/dashboard';
+    }
+    return buildPathForModule(mod);
+  }, []);
+
+  // Restore exact module & perspective from browser URL on mount + support Browser Back/Forward (popstate)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const applyFromLocation = () => {
+      const parsed = parseRouteUrl(window.location.pathname, window.location.search);
+      setActiveModuleState(parsed.module);
+      if (contextSetActiveModule) {
+        contextSetActiveModule(parsed.module as any);
+      }
+      if (parsed.perspectiveTab) {
+        setPerspectiveTab(parsed.perspectiveTab);
+      } else if (parsed.module === 'dashboard') {
+        setPerspectiveTab('ALL');
+      }
+      document.title = getPageTitleForModule(parsed.module, parsed.subSegment);
+    };
+
+    applyFromLocation();
+    const onPop = () => {
+      applyFromLocation();
+      scrollMainCanvasToTop();
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // Sync browser URL when entering PORTAL, switching module, or switching Dashboard perspective tab
+  useEffect(() => {
+    if (appStage !== 'PORTAL') return;
+    if (typeof window === 'undefined') return;
+    const currentParsed = parseRouteUrl(window.location.pathname, window.location.search);
+    const keepSub =
+      currentParsed.module === activeModule && currentParsed.subSegment ? currentParsed.subSegment : undefined;
+    const targetPath =
+      activeModule === 'dashboard'
+        ? computeDashboardPath('dashboard', perspectiveTab)
+        : buildPathForModule(activeModule, keepSub);
+
+    const query: Record<string, string | null> | undefined =
+      activeModule === 'dashboard'
+        ? {
+            campaign: selectedMetaCampaign?.campaign_id || null,
+            video: selectedVideoAd?.ad_id || null,
+            journey: selectedJourney?.unique_customer_id || null,
+          }
+        : undefined;
+
+    if (activeModule !== 'dashboard' && currentParsed.module === activeModule) {
+      document.title = getPageTitleForModule(activeModule, keepSub);
+      return;
+    }
+
+    const shouldReplace = window.location.pathname === '/';
+    syncBrowserUrl(targetPath, {
+      replace: shouldReplace,
+      title: getPageTitleForModule(activeModule, keepSub),
+      query,
+    });
+  }, [
+    appStage,
+    activeModule,
+    perspectiveTab,
+    selectedMetaCampaign,
+    selectedVideoAd,
+    selectedJourney,
+    computeDashboardPath,
+  ]);
+
   useEffect(() => {
     if (contextActiveModule) {
       const normalized: NavigationModule =
         (contextActiveModule as any) === 'overview' ? 'dashboard' : (contextActiveModule as NavigationModule);
-      if (normalized !== activeModule) {
-        setActiveModuleState(normalized);
-      }
+      setActiveModuleState((prev) => (prev === normalized ? prev : normalized));
     }
-  }, [contextActiveModule, activeModule]);
+  }, [contextActiveModule]);
 
   const setActiveModule = (mod: NavigationModule) => {
     setActiveModuleState(mod);
     if (contextSetActiveModule) {
       contextSetActiveModule(mod as any);
+    }
+    scrollMainCanvasToTop();
+    if (typeof window !== 'undefined' && appStage === 'PORTAL') {
+      const targetPath = computeDashboardPath(mod, mod === 'dashboard' ? perspectiveTab : 'ALL');
+      syncBrowserUrl(targetPath, { title: getPageTitleForModule(mod) });
     }
   };
 
@@ -144,7 +231,7 @@ export default function ThemeLabDashboardPage() {
       const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
       const [jRes, aRes] = await Promise.all([
         themeLabApi.getJourneys({
-          limit: 500,
+          limit: 10,
           finalStatus: statusQuickFilter !== 'ALL' ? statusQuickFilter : undefined,
           search: globalSearch || undefined,
           excludeTests: true,
@@ -199,7 +286,7 @@ export default function ThemeLabDashboardPage() {
     const total = Number(summary.totalJourneys || 0);
     const captured = Number(summary.capturedJourneys || 0);
     const failedOnly = Number(summary.failedOnlyJourneys || 0);
-    const refunded = journeys.filter((j) => Number(j.refund_amount_inr || 0) > 0).length;
+    const refunded = Number(summary.refundedJourneys || 0);
     return {
       totalPayments: total,
       capturedCount: captured,
@@ -394,7 +481,10 @@ export default function ThemeLabDashboardPage() {
         />
 
         {/* Right Content Canvas (Independent Vertical Scroll — Header & Sidebar Stay Locked) */}
-        <div className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden relative sidebar-scrollbar">
+        <div
+          id="leadpulse-main-scroll"
+          className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden relative sidebar-scrollbar"
+        >
           <main
             className={`relative min-h-full p-5 sm:p-6 w-full min-w-0 mx-auto transition-all duration-200 ${
               isSidebarCollapsed ? 'max-w-[1680px]' : 'max-w-[1440px]'

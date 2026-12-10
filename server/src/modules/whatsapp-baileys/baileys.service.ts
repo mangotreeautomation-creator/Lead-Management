@@ -490,6 +490,7 @@ export class BaileysService {
       senderType?: 'AI_AGENT' | 'HUMAN_AGENT' | 'SYSTEM';
       aiModel?: string;
       senderName?: string;
+      rawOnly?: boolean;
     }
   ) {
     const rt = this.getOrCreateRuntime(tenantId);
@@ -520,15 +521,17 @@ export class BaileysService {
     }
     const e164Phone = `+${digits}`;
 
-    await whatsappAiService.ingestMessage({
-      externalConvoId: `wa_baileys_${digits}`,
-      senderPhone: e164Phone,
-      senderName: meta?.senderName || e164Phone,
-      senderType: meta?.senderType || 'SYSTEM',
-      messageType: 'text',
-      content: text,
-      aiModel: meta?.aiModel,
-    });
+    if (!meta?.rawOnly) {
+      await whatsappAiService.ingestMessage({
+        externalConvoId: `wa_baileys_${digits}`,
+        senderPhone: e164Phone,
+        senderName: meta?.senderName || e164Phone,
+        senderType: meta?.senderType || 'SYSTEM',
+        messageType: 'text',
+        content: text,
+        aiModel: meta?.aiModel,
+      });
+    }
 
     return {
       success: true,

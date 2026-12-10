@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { themeLabApi } from '../../../lib/api';
 import { useApp } from '../../../context/AppContext';
+import { buildPathForModule, parseRouteUrl, syncBrowserUrl } from '../../../lib/routeSync';
 import {
   Bot,
   CheckCheck,
@@ -55,7 +56,20 @@ type StudioTab = 'qr-link' | 'groq-setup' | 'inbox';
 
 export const WatiView: React.FC = () => {
   const { setActiveModule } = useApp();
-  const [activeTab, setActiveTab] = useState<StudioTab>('qr-link');
+  const [activeTab, setActiveTab] = useState<StudioTab>(() => {
+    if (typeof window === 'undefined') return 'qr-link';
+    const seg = (parseRouteUrl(window.location.pathname).subSegment || '').toLowerCase();
+    return seg === 'groq-setup' || seg === 'inbox' ? seg : 'qr-link';
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sub = activeTab === 'qr-link' ? undefined : activeTab;
+    syncBrowserUrl(buildPathForModule('wati', sub), {
+      replace: true,
+      title: `LeadPulse · WhatsApp QR & Groq${sub ? ` (${sub})` : ''}`,
+    });
+  }, [activeTab]);
 
   // Baileys QR state
   const [baileys, setBaileys] = useState<{

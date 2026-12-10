@@ -161,7 +161,7 @@ export const CheckoutCohortExplorerModal: React.FC<CheckoutCohortExplorerModalPr
     setIsLoading(true);
     try {
       const res = await themeLabApi.getJourneys({
-        limit: 1000,
+        limit: 5000,
         excludeTests: true,
         startDate: startDate || undefined,
         endDate: endDate || undefined,

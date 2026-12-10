@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { API_BASE_URL, themeLabApi } from '../../../lib/api';
 import { useApp } from '../../../context/AppContext';
+import { buildPathForModule, parseRouteUrl, syncBrowserUrl } from '../../../lib/routeSync';
 import {
   Settings,
   Webhook,
@@ -52,7 +53,25 @@ const BACKEND_ORIGIN = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
 
 export const SettingsView: React.FC<{ initialTab?: SettingsTab }> = ({ initialTab = 'webhooks' }) => {
   const { setActiveModule } = useApp();
-  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
+    if (typeof window === 'undefined') return initialTab;
+    const parsed = parseRouteUrl(window.location.pathname);
+    const seg = (parsed.subSegment || '').toLowerCase();
+    if (seg === 'webhooks' || seg === 'api-keys' || seg === 'workspace' || seg === 'alerts') {
+      return seg as SettingsTab;
+    }
+    return initialTab;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const parsed = parseRouteUrl(window.location.pathname);
+    const baseMod = parsed.module === 'webhooks' || parsed.module === 'settings' ? parsed.module : 'settings';
+    syncBrowserUrl(buildPathForModule(baseMod, activeTab), {
+      replace: true,
+      title: `LeadPulse · Settings (${activeTab})`,
+    });
+  }, [activeTab]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showSecretMap, setShowSecretMap] = useState<Record<string, boolean>>({});
   const [pingSuccessId, setPingSuccessId] = useState<string | null>(null);

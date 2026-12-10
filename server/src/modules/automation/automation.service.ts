@@ -404,7 +404,8 @@ export class AutomationService {
     if (cfg.host) this.runtimeSmtp.host = cfg.host.trim();
     if (cfg.port) this.runtimeSmtp.port = Number(cfg.port);
     if (cfg.user) this.runtimeSmtp.user = cfg.user.trim();
-    if (cfg.pass) this.runtimeSmtp.pass = cfg.pass.trim();
+    // Google App Passwords often copy with spaces ("xxxx xxxx xxxx xxxx"); strip spaces automatically
+    if (cfg.pass) this.runtimeSmtp.pass = cfg.pass.replace(/\s+/g, '');
 
     const nodemailer = this.getNodemailer();
     const transporter = nodemailer.createTransport({
@@ -421,7 +422,12 @@ export class AutomationService {
       await transporter.verify();
       return { verified: true, ...this.getSmtpPublicStatus(), message: `SMTP connected as ${this.runtimeSmtp.user}` };
     } catch (err: any) {
-      return { verified: false, ...this.getSmtpPublicStatus(), error: err?.message || 'SMTP verification failed' };
+      const rawMsg = String(err?.message || 'SMTP verification failed');
+      const friendlyError =
+        rawMsg.includes('534-5.7.9') || rawMsg.includes('InvalidSecondFactor')
+          ? 'Google ne normal login password reject kiya (534-5.7.9): Gmail SMTP ke liye myaccount.google.com/apppasswords se 16-letter App Password banakar dalein (normal Gmail password SMTP par kaam nahi karta).'
+          : rawMsg;
+      return { verified: false, ...this.getSmtpPublicStatus(), error: friendlyError };
     }
   }
 
@@ -510,7 +516,19 @@ export class AutomationService {
     }
     const mWhere = mConds.length ? `WHERE ${mConds.join(' AND ')}` : '';
 
-    const [jRes, mRes, topRes, failRes] = await Promise.all([
+    const rConds: string[] = ["status = 'captured'", 'amount_inr > 1'];
+    const rVals: any[] = [];
+    if (startDate) {
+      rVals.push(new Date(`${startDate}T00:00:00+05:30`));
+      rConds.push(`razorpay_created_at >= $${rVals.length}`);
+    }
+    if (endDate) {
+      rVals.push(new Date(`${endDate}T23:59:59+05:30`));
+      rConds.push(`razorpay_created_at <= $${rVals.length}`);
+    }
+    const rWhere = `WHERE ${rConds.join(' AND ')}`;
+
+    const [jRes, rzpRes, mRes, topRes, failRes] = await Promise.all([
       pool.query(
         `SELECT
           count(*)::int AS journeys,
@@ -525,6 +543,13 @@ export class AutomationService {
           coalesce(sum(total_net_revenue_inr), 0)::numeric AS net_inr
         FROM customer_journeys ${jWhere}`,
         jVals
+      ),
+      pool.query(
+        `SELECT
+          coalesce(sum(amount_inr), 0)::numeric AS rzp_gross,
+          coalesce(sum(amount_inr - (coalesce(fee, 0) + coalesce(tax, 0)) / 100.0), 0)::numeric AS rzp_net
+        FROM razorpay_november_raw_payments ${rWhere}`,
+        rVals
       ),
       pool.query(
         `SELECT coalesce(sum(spend), 0)::numeric AS meta_spend
@@ -551,8 +576,8 @@ export class AutomationService {
     const j = jRes.rows[0] || {};
     const totalJourneys = Number(j.journeys || 0);
     const capturedCount = Number(j.captured || 0);
-    const gross = Math.round(Number(j.gross_inr || 0));
-    const netSettlement = Math.round(Number(j.net_inr || 0));
+    const gross = Math.round(Number(rzpRes.rows[0]?.rzp_gross ?? j.gross_inr ?? 0));
+    const netSettlement = Math.round(Number(rzpRes.rows[0]?.rzp_net ?? j.net_inr ?? 0));
     const metaSpend = Math.round(Number(mRes.rows[0]?.meta_spend || 0));
     const netProfit = Math.round(gross - metaSpend);
     const blendedRoas = metaSpend > 0 ? (gross / metaSpend).toFixed(2) : '0.00';

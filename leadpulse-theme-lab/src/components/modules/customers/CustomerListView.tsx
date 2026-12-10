@@ -6,6 +6,7 @@ import { themeLabApi } from '../../../lib/api';
 import { CustomerJourneyItem } from '../../../lib/types';
 import { JourneyDetailDrawer } from '../../journeys/JourneyDetailDrawer';
 import { exportToXLSX, exportToCSV } from '../../../utils/exportUtils';
+import { TableLoadingOverlay, ServerPaginationFooter } from '../../ui/TableLoadingOverlay';
 import {
   Search,
   Users,
@@ -28,115 +29,118 @@ type CrmSegment = 'ALL' | 'CAPTURED' | 'VIP' | 'RECOVERED' | 'FAILED';
 export const CustomerListView: React.FC = () => {
   const { globalSearch, dateRange, customDateRange } = useApp();
   const [journeys, setJourneys] = useState<CustomerJourneyItem[]>([]);
+  const [globalKpis, setGlobalKpis] = useState<any>({});
+  const [funnels, setFunnels] = useState<string[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [segment, setSegment] = useState<CrmSegment>('ALL');
   const [funnelFilter, setFunnelFilter] = useState<string>('ALL');
   const [sortField, setSortField] = useState<'ltv' | 'name' | 'recent' | 'attempts'>('ltv');
   const [sortAsc, setSortAsc] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(7);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [selectedJourney, setSelectedJourney] = useState<CustomerJourneyItem | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const pageSize = 25;
 
   const effectiveSearch = searchTerm || globalSearch || '';
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(effectiveSearch), 220);
+    return () => clearTimeout(t);
+  }, [effectiveSearch]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [dateRange, customDateRange, debouncedSearch, segment, funnelFilter]);
+
+  const sortColMap: Record<'ltv' | 'name' | 'recent' | 'attempts', string> = {
+    ltv: 'total_captured_revenue_inr',
+    name: 'customer_name',
+    recent: 'last_attempt_at',
+    attempts: 'total_attempts_count',
+  };
+
+  const buildParams = useCallback(
+    (pageOverride?: number, limitOverride?: number) => {
+      const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
+      return {
+        page: pageOverride ?? currentPage,
+        limit: limitOverride ?? pageSize,
+        sortBy: sortColMap[sortField],
+        sortDir: (sortAsc ? 'asc' : 'desc') as 'asc' | 'desc',
+        excludeTests: true,
+        search: debouncedSearch || undefined,
+        finalStatus: segment === 'CAPTURED' || segment === 'FAILED' ? segment : undefined,
+        upgradeStatus: segment === 'VIP' ? 'ANY_UPGRADE' : undefined,
+        recoveredOnly: segment === 'RECOVERED' ? true : undefined,
+        landingFunnel: funnelFilter !== 'ALL' ? funnelFilter : undefined,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+      };
+    },
+    [dateRange, customDateRange, currentPage, pageSize, sortField, sortAsc, debouncedSearch, segment, funnelFilter]
+  );
 
   const loadCustomers = useCallback(async () => {
     setIsLoading(true);
     try {
       const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
-      const res = await themeLabApi.getJourneys({
-        limit: 500,
-        excludeTests: true,
-        startDate: startDate || undefined,
-        endDate: endDate || undefined,
-      });
+      const [res, aRes] = await Promise.all([
+        themeLabApi.getJourneys(buildParams()),
+        themeLabApi.getJourneyAnalytics({
+          excludeTests: true,
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+        }).catch(() => null),
+      ]);
       setJourneys(Array.isArray(res?.data) ? res.data : []);
+      setTotalCount(Number(res?.pagination?.total ?? res?.summary?.totalJourneys ?? 0));
+      setTotalPages(Math.max(1, Number(res?.pagination?.totalPages || 1)));
+      if (Array.isArray(res?.filterOptions?.funnels)) {
+        setFunnels(res.filterOptions.funnels);
+      }
+      setGlobalKpis(aRes?.kpis || res?.summary || {});
     } catch {
       setJourneys([]);
+      setTotalCount(0);
+      setTotalPages(1);
     } finally {
       setIsLoading(false);
     }
-  }, [dateRange, customDateRange]);
+  }, [buildParams, dateRange, customDateRange]);
 
   useEffect(() => {
     loadCustomers();
   }, [loadCustomers]);
 
   const stats = useMemo(() => {
-    const total = journeys.length;
-    const paidList = journeys.filter((j) => j.final_status === 'CAPTURED');
-    const failedList = journeys.filter((j) => j.final_status === 'FAILED');
-    const vipList = journeys.filter(
-      (j) => j.upgrade_status === 'CAPTURED' || j.upgrade_status === 'BUMP_CAPTURED',
-    );
-    const recoveredList = journeys.filter((j) => j.recovered_after_failure);
-    const ltvSum = journeys.reduce((s, j) => s + Number(j.total_captured_revenue_inr || 0), 0);
-    const avgLtv = paidList.length > 0 ? Math.round(ltvSum / paidList.length) : 0;
-    const convPct = total > 0 ? ((paidList.length / total) * 100).toFixed(1) : '0.0';
-    const funnels = Array.from(
-      new Set(journeys.map((j) => j.landing_funnel || 'direct').filter(Boolean)),
-    ).sort();
+    const total = Number(globalKpis.totalJourneys ?? 0);
+    const paidCount = Number(globalKpis.capturedJourneys ?? 0);
+    const failedCount = Number(globalKpis.failedOnlyJourneys ?? 0);
+    const vipCount = Number(globalKpis.upgradedJourneys ?? 0);
+    const recoveredCount = Number(globalKpis.recoveredJourneys ?? 0);
+    const ltvSum = Number(globalKpis.grossRevenueInr ?? 0);
+    const avgLtv = paidCount > 0 ? Math.round(ltvSum / paidCount) : 0;
+    const convPct = total > 0 ? ((paidCount / total) * 100).toFixed(1) : '0.0';
 
     return {
       total,
-      paidCount: paidList.length,
-      failedCount: failedList.length,
-      vipCount: vipList.length,
-      recoveredCount: recoveredList.length,
+      paidCount,
+      failedCount,
+      vipCount,
+      recoveredCount,
       ltvSum,
       avgLtv,
       convPct,
-      recoveryPoolInr: failedList.length * 1499,
+      recoveryPoolInr: failedCount * 1499,
       funnels,
     };
-  }, [journeys]);
+  }, [globalKpis, funnels]);
 
-  const filtered = useMemo(() => {
-    const q = effectiveSearch.toLowerCase().trim();
-    return journeys
-      .filter((j) => {
-        if (segment === 'CAPTURED' && j.final_status !== 'CAPTURED') return false;
-        if (segment === 'FAILED' && j.final_status !== 'FAILED') return false;
-        if (
-          segment === 'VIP' &&
-          j.upgrade_status !== 'CAPTURED' &&
-          j.upgrade_status !== 'BUMP_CAPTURED'
-        ) {
-          return false;
-        }
-        if (segment === 'RECOVERED' && !j.recovered_after_failure) return false;
-        if (funnelFilter !== 'ALL' && (j.landing_funnel || 'direct') !== funnelFilter) return false;
-
-        if (!q) return true;
-        return (
-          (j.customer_name || '').toLowerCase().includes(q) ||
-          (j.phone_number || '').toLowerCase().includes(q) ||
-          (j.email_id || '').toLowerCase().includes(q) ||
-          (j.unique_customer_id || '').toLowerCase().includes(q) ||
-          (j.landing_funnel || '').toLowerCase().includes(q) ||
-          (j.meta_campaign_name || '').toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => {
-        let comp = 0;
-        if (sortField === 'ltv') {
-          comp = Number(a.total_captured_revenue_inr || 0) - Number(b.total_captured_revenue_inr || 0);
-        } else if (sortField === 'attempts') {
-          comp = (a.total_attempts_count || 0) - (b.total_attempts_count || 0);
-        } else if (sortField === 'name') {
-          comp = (a.customer_name || '').localeCompare(b.customer_name || '');
-        } else {
-          comp =
-            new Date(a.last_attempt_at || 0).getTime() -
-            new Date(b.last_attempt_at || 0).getTime();
-        }
-        return sortAsc ? comp : -comp;
-      });
-  }, [journeys, segment, funnelFilter, effectiveSearch, sortField, sortAsc]);
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
-  const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const pageRows = journeys;
 
   const toggleSort = (f: typeof sortField) => {
     if (sortField === f) setSortAsc(!sortAsc);
@@ -144,10 +148,11 @@ export const CustomerListView: React.FC = () => {
       setSortField(f);
       setSortAsc(false);
     }
+    setCurrentPage(1);
   };
 
-  const buildExportRows = () =>
-    filtered.map((j) => ({
+  const formatExportRows = (rows: CustomerJourneyItem[]) =>
+    rows.map((j) => ({
       'Customer ID': j.unique_customer_id || j.journey_key,
       'Customer Name': j.customer_name,
       Phone: j.phone_number || '',
@@ -164,6 +169,13 @@ export const CustomerListView: React.FC = () => {
       'Meta Campaign': j.meta_campaign_name || 'Direct',
       'Last Activity': j.last_attempt_at ? new Date(j.last_attempt_at).toLocaleString('en-IN') : '',
     }));
+
+  const handleExportAll = async (fmt: 'csv' | 'xlsx') => {
+    const res = await themeLabApi.getJourneys(buildParams(1, 10000));
+    const allRows = formatExportRows(Array.isArray(res?.data) ? res.data : pageRows);
+    if (fmt === 'csv') exportToCSV(allRows, 'LeadPulse_Customers_CRM');
+    else exportToXLSX(allRows, 'LeadPulse_Customers_CRM');
+  };
 
   return (
     <div className="space-y-6 min-w-0 w-full">
@@ -332,7 +344,7 @@ export const CustomerListView: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => exportToCSV(buildExportRows(), 'LeadPulse_Customers_CRM')}
+              onClick={() => void handleExportAll('csv')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#f8fafc] border border-slate-200 text-xs font-semibold text-[#1e1b4b] hover:bg-slate-100"
             >
               <Download className="w-3.5 h-3.5 text-[#7c3aed]" />
@@ -340,7 +352,7 @@ export const CustomerListView: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => exportToXLSX(buildExportRows(), 'LeadPulse_Customers_CRM')}
+              onClick={() => void handleExportAll('xlsx')}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1e1b4b] text-white text-xs font-semibold hover:bg-[#312e81]"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -379,13 +391,46 @@ export const CustomerListView: React.FC = () => {
               </option>
             ))}
           </select>
+
+          <select
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setCurrentPage(1);
+            }}
+            className="px-3 py-2 rounded-xl bg-[#f8fafc] border border-slate-200 text-xs font-semibold text-[#1e1b4b]"
+            aria-label="Rows per page"
+          >
+            <option value={7}>Show: 7</option>
+            <option value={10}>Show: 10</option>
+            <option value={25}>Show: 25</option>
+            <option value={50}>Show: 50</option>
+          </select>
         </div>
       </div>
 
-      {/* Responsive Non-Clipping Customer Directory Table */}
+      {/* Responsive Non-Clipping Customer Directory Table (10 Rows Server-Side Paginated + Blur Loader) */}
       <div className="w-full min-w-0 bg-white rounded-2xl border border-[#eef0f6] shadow-theme-card overflow-hidden">
-        <div className="w-full overflow-x-auto">
-          <table className="w-full text-left text-xs">
+        <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-white">
+          <div className="flex items-center gap-2">
+            <h3 className="text-[15px] font-semibold text-[#0f172a]">Customer 360 Directory</h3>
+            <span className="px-2.5 py-0.5 rounded-full bg-violet-50 text-[#7c3aed] border border-purple-200 text-[11px] font-semibold tabular-nums">
+              {totalCount.toLocaleString('en-IN')} Customers · Page {safePage}/{totalPages}
+            </span>
+          </div>
+          <span className="text-[11px] font-medium text-[#64748b] tabular-nums">
+            Showing {pageSize} rows per page from database
+          </span>
+        </div>
+        <div className="relative w-full overflow-x-auto">
+          <TableLoadingOverlay
+            isLoading={isLoading}
+            hasRows={pageRows.length > 0}
+            page={safePage}
+            totalPages={totalPages}
+            label={`Fetching ${pageSize} customers from database...`}
+          />
+          <table className={`w-full text-left text-xs transition-all duration-200 ${isLoading && pageRows.length > 0 ? 'blur-[2.5px] opacity-55 pointer-events-none select-none' : ''}`}>
             <thead className="bg-[#f8fafc] text-[#1e1b4b] uppercase text-[10.5px] font-semibold border-b border-slate-200">
               <tr>
                 <th className="py-3 px-4 cursor-pointer" onClick={() => toggleSort('name')}>
@@ -415,7 +460,7 @@ export const CustomerListView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#f1f5f9]">
-              {isLoading ? (
+              {isLoading && pageRows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-[#334155] font-semibold">
                     Loading Customer 360 CRM directory...
@@ -533,32 +578,16 @@ export const CustomerListView: React.FC = () => {
           </table>
         </div>
 
-        {/* Pagination */}
-        <div className="p-3.5 border-t border-slate-100 bg-[#f8fafc] flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#1e1b4b]">
-          <span>
-            Showing {filtered.length > 0 ? (safePage - 1) * pageSize + 1 : 0}–
-            {Math.min(safePage * pageSize, filtered.length)} of {filtered.length} customers
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              disabled={safePage <= 1}
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              className="px-3 py-1 rounded-lg border border-slate-200 bg-white disabled:opacity-40 hover:bg-slate-50"
-            >
-              Prev
-            </button>
-            <span className="tabular-nums">
-              {safePage} / {totalPages}
-            </span>
-            <button
-              disabled={safePage >= totalPages}
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              className="px-3 py-1 rounded-lg border border-slate-200 bg-white disabled:opacity-40 hover:bg-slate-50"
-            >
-              Next
-            </button>
-          </div>
-        </div>
+        {/* Server-Side Pagination Footer */}
+        <ServerPaginationFooter
+          page={safePage}
+          totalPages={totalPages}
+          total={totalCount}
+          pageSize={pageSize}
+          noun="customers"
+          isLoading={isLoading}
+          onPageChange={setCurrentPage}
+        />
       </div>
 
       <JourneyDetailDrawer journey={selectedJourney} onClose={() => setSelectedJourney(null)} />

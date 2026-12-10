@@ -11,6 +11,7 @@ export type NavigationModule =
   | 'reports'
   | 'landing-pages'
   | 'ai-voice'
+  | 'testing-ai'
   | 'wati'
   | 'health'
   | 'webhooks'
@@ -222,6 +223,7 @@ export interface JourneySummary {
   totalFailedAttempts: number;
   aiCalledJourneys: number;
   aiRecoveredJourneys: number;
+  refundedJourneys?: number;
   totalMetaSpendInr: number;
 }
 

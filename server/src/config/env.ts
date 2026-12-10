@@ -69,6 +69,10 @@ const envSchema = z.object({
   SMTP_PORT: z.coerce.number().default(465),
   SMTP_USER: z.string().default('Alfaz@mangotreetech.com'),
   SMTP_PASS: z.string().default('Alfaz@2026'),
+
+  // Isolated AI Telemate Testing Sandbox (never writes to CRM DB)
+  AITELEMATE_API_KEY: z.string().default('agl_sk_BTq1NeYDQUaVcKQNjqWsXb0dx6FFoes6dGbuSa7i-cs'),
+  SANDBOX_WEBHOOK_BASE_URL: z.string().default('https://knife-friendship-ken-pure.trycloudflare.com'),
 });
 
 export type Env = z.infer<typeof envSchema>;

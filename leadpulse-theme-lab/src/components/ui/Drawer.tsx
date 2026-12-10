@@ -1,4 +1,5 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 interface DrawerProps {
@@ -9,6 +10,7 @@ interface DrawerProps {
   children: React.ReactNode;
   width?: 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl';
   hideHeader?: boolean;
+  resetScrollKey?: string | number | null;
 }
 
 export const Drawer: React.FC<DrawerProps> = ({
@@ -19,7 +21,15 @@ export const Drawer: React.FC<DrawerProps> = ({
   children,
   width = 'xl',
   hideHeader = false,
+  resetScrollKey,
 }) => {
+  const [mounted, setMounted] = useState(false);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -27,14 +37,22 @@ export const Drawer: React.FC<DrawerProps> = ({
     if (isOpen) {
       document.body.style.overflow = 'hidden';
       window.addEventListener('keydown', handleKeyDown);
+      // Always start Drawer cleanly at the top when opened or switched to another record
+      const resetScroll = () => {
+        if (scrollBodyRef.current) {
+          scrollBodyRef.current.scrollTop = 0;
+        }
+      };
+      resetScroll();
+      requestAnimationFrame(resetScroll);
     }
     return () => {
       document.body.style.overflow = 'unset';
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, resetScrollKey]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !mounted || typeof document === 'undefined') return null;
 
   const widthClasses = {
     md: 'max-w-md',
@@ -45,8 +63,8 @@ export const Drawer: React.FC<DrawerProps> = ({
     '4xl': 'max-w-4xl',
   };
 
-  return (
-    <div className="fixed inset-0 z-[70] overflow-hidden">
+  return createPortal(
+    <div className="fixed inset-0 z-[120] overflow-hidden">
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-slate-900/35 backdrop-blur-[2px] transition-opacity"
@@ -55,10 +73,10 @@ export const Drawer: React.FC<DrawerProps> = ({
 
       <div className="fixed inset-y-0 right-0 flex max-w-full pl-6 sm:pl-10">
         <div
-          className={`w-screen ${widthClasses[width]} border-l border-slate-200 bg-[#fcfcfd] shadow-[0_20px_60px_-15px_rgba(15,23,42,0.18)] flex flex-col text-[#0f172a] animate-in slide-in-from-right duration-200`}
+          className={`w-screen ${widthClasses[width]} h-full border-l border-slate-200 bg-[#fcfcfd] shadow-[0_20px_60px_-15px_rgba(15,23,42,0.18)] flex flex-col text-[#0f172a] animate-in slide-in-from-right duration-200`}
         >
           {!hideHeader && (
-            <div className="flex items-start justify-between border-b border-[#eef0f6] p-5 bg-white">
+            <div className="flex items-start justify-between border-b border-[#eef0f6] p-5 bg-white shrink-0">
               <div>
                 <h3 className="text-base font-extrabold text-[#0f172a]">
                   {title}
@@ -78,12 +96,16 @@ export const Drawer: React.FC<DrawerProps> = ({
             </div>
           )}
 
-          {/* Scrollable Content */}
-          <div className={hideHeader ? 'flex-1 overflow-y-auto' : 'flex-1 overflow-y-auto p-5'}>
+          {/* Scrollable Content (always anchored top-first on open) */}
+          <div
+            ref={scrollBodyRef}
+            className={hideHeader ? 'flex-1 overflow-y-auto' : 'flex-1 overflow-y-auto p-5'}
+          >
             {children}
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

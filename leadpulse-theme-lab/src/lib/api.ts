@@ -218,7 +218,7 @@ export class ApiClient {
     if (!this.isWorkspaceActiveWithData() || typeof window === 'undefined') return;
     switch (moduleId) {
       case 'dashboard':
-        void this.getJourneys({ limit: 500, excludeTests: true }).catch(() => {});
+        void this.getJourneys({ limit: 10, excludeTests: true }).catch(() => {});
         void this.getJourneyAnalytics({ excludeTests: true }).catch(() => {});
         break;
       case 'analytics':
@@ -227,22 +227,14 @@ export class ApiClient {
         void this.getJourneyAnalytics({ excludeTests: true }).catch(() => {});
         break;
       case 'razorpay':
-        void this.getRawRazorpayPayments({ excludeTests: true }).catch(() => {});
-        void this.getJourneyAnalytics({ excludeTests: true }).catch(() => {});
-        break;
       case 'meta-ads':
-        void this.getRawMetaInsights({}).catch(() => {});
+      case 'reports':
         void this.getJourneyAnalytics({ excludeTests: true }).catch(() => {});
         break;
       case 'leads':
       case 'customers':
       case 'ai-voice':
-        void this.getJourneys({ limit: 500, excludeTests: true }).catch(() => {});
-        break;
-      case 'reports':
-        void this.getJourneys({ limit: 500, excludeTests: true }).catch(() => {});
         void this.getJourneyAnalytics({ excludeTests: true }).catch(() => {});
-        void this.getRawRazorpayPayments({ excludeTests: true }).catch(() => {});
         break;
       case 'automation':
         void this.getAutomations().catch(() => {});
@@ -284,8 +276,6 @@ export class ApiClient {
     const warmWave1 = () => {
       void Promise.allSettled([
         this.getJourneyAnalytics({ excludeTests: true }),
-        this.getRawRazorpayPayments({ excludeTests: true }),
-        this.getRawMetaInsights({}),
         this.getAutomations(),
         this.getGroqConfig(),
       ]);
@@ -351,7 +341,13 @@ export class ApiClient {
 
   private async request<T>(endpoint: string, options: RequestInit = {}, isRetry = false): Promise<T> {
     const method = (options.method || 'GET').toUpperCase();
+    const isPaginatedTableEndpoint =
+      endpoint.includes('page=') &&
+      (endpoint.startsWith('/journeys?') ||
+        endpoint.startsWith('/journeys/raw-razorpay') ||
+        endpoint.startsWith('/journeys/raw-meta'));
     const isLivePollingEndpoint =
+      isPaginatedTableEndpoint ||
       endpoint.includes('/whatsapp-ai/') ||
       endpoint.includes('/whatsapp-baileys/') ||
       endpoint.includes('/health');
@@ -702,9 +698,11 @@ export class ApiClient {
     search?: string;
     startDate?: string;
     endDate?: string;
+    sortBy?: string;
+    sortDir?: 'asc' | 'desc';
   } = {}): Promise<any> {
     if (!this.isWorkspaceActiveWithData()) {
-      return { data: [], total: 0, page: 1, limit: 50 };
+      return { data: [], total: 0, page: 1, limit: 10 };
     }
     const searchParams = new URLSearchParams();
     if (params.page) searchParams.set('page', params.page.toString());
@@ -728,6 +726,8 @@ export class ApiClient {
     if (params.search) searchParams.set('search', params.search);
     if (params.startDate) searchParams.set('startDate', params.startDate);
     if (params.endDate) searchParams.set('endDate', params.endDate);
+    if (params.sortBy) searchParams.set('sortBy', params.sortBy);
+    if (params.sortDir) searchParams.set('sortDir', params.sortDir);
 
     if (!this.isWorkspaceActiveWithData()) {
       return {
@@ -810,7 +810,16 @@ export class ApiClient {
     return this.request(`/journeys/analytics${q ? `?${q}` : ''}`);
   }
 
-  async getRawRazorpayPayments(params: { status?: string; method?: string; search?: string; excludeTests?: boolean } = {}): Promise<any> {
+  async getRawRazorpayPayments(params: {
+    status?: string;
+    method?: string;
+    search?: string;
+    excludeTests?: boolean;
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+  } = {}): Promise<any> {
     if (!this.isWorkspaceActiveWithData()) {
       return {
         data: [],
@@ -823,6 +832,7 @@ export class ApiClient {
           taxInr: 0,
           netInr: 0,
         },
+        pagination: { page: 1, limit: 10, total: 0, totalPages: 1 },
       };
     }
     const searchParams = new URLSearchParams();
@@ -830,11 +840,21 @@ export class ApiClient {
     if (params.method && params.method !== 'ALL') searchParams.set('method', params.method);
     if (params.search) searchParams.set('search', params.search);
     if (params.excludeTests) searchParams.set('excludeTests', 'true');
+    if (params.startDate) searchParams.set('startDate', params.startDate);
+    if (params.endDate) searchParams.set('endDate', params.endDate);
+    if (params.page) searchParams.set('page', String(params.page));
+    if (params.limit) searchParams.set('limit', String(params.limit));
     const q = searchParams.toString();
     return this.request(`/journeys/raw-razorpay${q ? `?${q}` : ''}`);
   }
 
-  async getRawMetaInsights(params: { search?: string } = {}): Promise<any> {
+  async getRawMetaInsights(params: {
+    search?: string;
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+  } = {}): Promise<any> {
     if (!this.isWorkspaceActiveWithData()) {
       return {
         data: [],
@@ -843,10 +863,15 @@ export class ApiClient {
           totalImpressions: 0,
           totalClicks: 0,
         },
+        pagination: { page: 1, limit: 10, total: 0, totalPages: 1 },
       };
     }
     const searchParams = new URLSearchParams();
     if (params.search) searchParams.set('search', params.search);
+    if (params.startDate) searchParams.set('startDate', params.startDate);
+    if (params.endDate) searchParams.set('endDate', params.endDate);
+    if (params.page) searchParams.set('page', String(params.page));
+    if (params.limit) searchParams.set('limit', String(params.limit));
     const q = searchParams.toString();
     return this.request(`/journeys/raw-meta${q ? `?${q}` : ''}`);
   }
@@ -1035,6 +1060,79 @@ export class ApiClient {
 
   async deleteTeamUser(id: string): Promise<any> {
     return this.request(`/users/${id}`, { method: 'DELETE' });
+  }
+
+  // Isolated AI Telemate Testing Sandbox (Zero CRM DB Writes)
+  async getAiTelemateSandboxStatus(): Promise<any> {
+    return this.request('/ai-telemate-sandbox/status');
+  }
+
+  async toggleAiTelematePower(enabled: boolean): Promise<any> {
+    return this.request('/ai-telemate-sandbox/power', {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  async updateAiTelemateSandboxKey(apiKey: string): Promise<any> {
+    return this.request('/ai-telemate-sandbox/api-key', {
+      method: 'POST',
+      body: JSON.stringify({ apiKey }),
+    });
+  }
+
+  async getAiTelemateCallDetail(callId: string): Promise<any> {
+    return this.request(`/ai-telemate-sandbox/calls/${encodeURIComponent(callId)}`);
+  }
+
+  async triggerAiTelemateTestCall(body: {
+    rowId: string;
+    allowCall: boolean;
+    agentId: string;
+    phoneNumber: string;
+    customerName?: string;
+    email?: string;
+    prompt?: string;
+    scenarioType?: string;
+    whatsappLink?: string;
+    whatsappMessage?: string;
+    midCallWebhookUrl?: string;
+    apiKeyOverride?: string;
+    fromPhoneNumberId?: string;
+    telephonyConfigId?: string;
+    recordOnly?: boolean;
+    customFields?: Record<string, any>;
+  }): Promise<any> {
+    return this.request('/ai-telemate-sandbox/trigger-call', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  async publishAiTelematePrompt(body: {
+    agentId: string;
+    prompt: string;
+    whatsappLink?: string;
+  }): Promise<any> {
+    return this.request('/ai-telemate-sandbox/publish-prompt', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  async sendAiTelemateSandboxWhatsApp(body: {
+    rowId: string;
+    phoneNumber: string;
+    customerName?: string;
+    scenarioType?: string;
+    linkUrl?: string;
+    customMessage?: string;
+    callId?: string;
+  }): Promise<any> {
+    return this.request('/ai-telemate-sandbox/send-whatsapp-link', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   }
 }
 

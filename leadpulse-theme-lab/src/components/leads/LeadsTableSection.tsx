@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { CustomerJourneyItem } from '../../lib/types';
 import { exportToXLSX } from '../../utils/exportUtils';
+import { TableLoadingOverlay, ServerPaginationFooter } from '../ui/TableLoadingOverlay';
 import {
   Download,
   ChevronLeft,
@@ -26,6 +27,17 @@ interface LeadsTableSectionProps {
   visibleColumns: Record<string, boolean>;
   onSelectJourney: (journey: CustomerJourneyItem) => void;
   isLoading?: boolean;
+  currentPage?: number;
+  totalPages?: number;
+  totalCount?: number;
+  pageSize?: number;
+  onPageChange?: (page: number) => void;
+  onPageSizeChange?: (size: number) => void;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+  onToggleSort?: (field: string) => void;
+  onFetchAllForExport?: () => Promise<CustomerJourneyItem[]>;
+  isExporting?: boolean;
 }
 
 export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
@@ -33,16 +45,32 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
   visibleColumns,
   onSelectJourney,
   isLoading = false,
+  currentPage: serverPage,
+  totalPages: serverTotalPages,
+  totalCount: serverTotalCount,
+  pageSize: serverPageSize,
+  onPageChange,
+  onPageSizeChange,
+  sortBy: serverSortBy,
+  sortDir: serverSortDir,
+  onToggleSort: serverToggleSort,
+  onFetchAllForExport,
+  isExporting = false,
 }) => {
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(15);
-  const [sortField, setSortField] = useState<keyof CustomerJourneyItem>('last_attempt_at');
-  const [sortAsc, setSortAsc] = useState<boolean>(false);
+  const [localPage, setLocalPage] = useState<number>(1);
+  const [localPageSize, setLocalPageSize] = useState<number>(10);
+  const [localSortField, setLocalSortField] = useState<keyof CustomerJourneyItem>('last_attempt_at');
+  const [localSortAsc, setLocalSortAsc] = useState<boolean>(false);
+
+  const isServerPaginated = typeof onPageChange === 'function';
+  const pageSize = isServerPaginated ? (serverPageSize || 10) : localPageSize;
+  const sortField = (isServerPaginated && serverSortBy ? serverSortBy : localSortField) as keyof CustomerJourneyItem;
+  const sortAsc = isServerPaginated && serverSortDir ? serverSortDir === 'asc' : localSortAsc;
 
   const isVis = (key: string) => visibleColumns[key] !== false;
 
-  // Sorting
   const sortedJourneys = useMemo(() => {
+    if (isServerPaginated) return journeys;
     return [...journeys].sort((a, b) => {
       let valA: any = a[sortField] ?? '';
       let valB: any = b[sortField] ?? '';
@@ -59,25 +87,32 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
       if (valA > valB) return sortAsc ? 1 : -1;
       return 0;
     });
-  }, [journeys, sortField, sortAsc]);
+  }, [journeys, sortField, sortAsc, isServerPaginated]);
 
-  const totalPages = Math.ceil(sortedJourneys.length / pageSize) || 1;
-  const safePage = Math.min(currentPage, totalPages);
+  const totalCount = isServerPaginated ? (serverTotalCount ?? journeys.length) : sortedJourneys.length;
+  const totalPages = isServerPaginated ? Math.max(1, serverTotalPages || 1) : Math.max(1, Math.ceil(sortedJourneys.length / pageSize));
+  const safePage = isServerPaginated ? Math.min(serverPage || 1, totalPages) : Math.min(localPage, totalPages);
   const pageRows = useMemo(() => {
+    if (isServerPaginated) return journeys;
     return sortedJourneys.slice((safePage - 1) * pageSize, safePage * pageSize);
-  }, [sortedJourneys, safePage, pageSize]);
+  }, [isServerPaginated, journeys, sortedJourneys, safePage, pageSize]);
 
   const toggleSort = (field: keyof CustomerJourneyItem) => {
-    if (sortField === field) {
-      setSortAsc(!sortAsc);
+    if (serverToggleSort) {
+      serverToggleSort(String(field));
+      return;
+    }
+    if (localSortField === field) {
+      setLocalSortAsc(!localSortAsc);
     } else {
-      setSortField(field);
-      setSortAsc(false);
+      setLocalSortField(field);
+      setLocalSortAsc(false);
     }
   };
 
-  const handleExportXLSX = () => {
-    const rows = journeys.map((j) => ({
+  const handleExportXLSX = async () => {
+    const sourceRows = onFetchAllForExport ? await onFetchAllForExport() : journeys;
+    const rows = sourceRows.map((j) => ({
       'Customer ID': j.unique_customer_id || 'N/A',
       'Customer Name': j.customer_name,
       'Phone Number': j.phone_number || 'N/A',
@@ -121,8 +156,8 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
             <h3 className="text-[17px] font-semibold text-[#0f172a] tracking-tight">
               Customer Journeys &amp; Captured Payment Flow
             </h3>
-            <span className="text-xs font-semibold bg-[#ede9fe] text-[#7c3aed] px-3 py-1 rounded-full border border-purple-200">
-              {journeys.length} Unique Customers
+            <span className="text-xs font-semibold bg-[#ede9fe] text-[#7c3aed] px-3 py-1 rounded-full border border-purple-200 tabular-nums">
+              {totalCount.toLocaleString('en-IN')} Unique Customers
             </span>
           </div>
           <p className="text-xs font-semibold text-[#475569] mt-1">
@@ -136,8 +171,12 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
             <select
               value={pageSize}
               onChange={(e) => {
-                setPageSize(Number(e.target.value));
-                setCurrentPage(1);
+                const nextSz = Number(e.target.value);
+                if (onPageSizeChange) onPageSizeChange(nextSz);
+                else {
+                  setLocalPageSize(nextSz);
+                  setLocalPage(1);
+                }
               }}
               className="bg-[#f8fafc] border border-[#cbd5e1] rounded-lg px-2 py-1 text-xs font-bold text-[#0f172a] focus:outline-none focus:border-purple-500"
             >
@@ -151,17 +190,25 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
 
           <button
             onClick={handleExportXLSX}
-            className="flex items-center gap-2 px-3.5 py-1.5 bg-[#f8fafc] border border-[#cbd5e1] rounded-xl text-xs font-bold text-[#0f172a] hover:bg-slate-100 hover:border-purple-300 transition-colors shadow-xs"
+            disabled={isExporting}
+            className="flex items-center gap-2 px-3.5 py-1.5 bg-[#f8fafc] border border-[#cbd5e1] rounded-xl text-xs font-bold text-[#0f172a] hover:bg-slate-100 hover:border-purple-300 transition-colors shadow-xs disabled:opacity-50"
           >
             <Download className="w-4 h-4 text-[#7c3aed]" />
-            <span>Export Excel (.xlsx)</span>
+            <span>{isExporting ? 'Preparing Excel...' : 'Export Excel (.xlsx)'}</span>
           </button>
         </div>
       </div>
 
-      {/* Horizontal Scrollable Table Canvas */}
-      <div className="w-full overflow-x-auto scrollbar-thin">
-        <table className="w-max min-w-full text-left text-xs border-collapse">
+      {/* Horizontal Scrollable Table Canvas with Blurred Page-Reload Overlay */}
+      <div className="relative w-full overflow-x-auto scrollbar-thin">
+        <TableLoadingOverlay
+          isLoading={isLoading}
+          hasRows={pageRows.length > 0}
+          page={safePage}
+          totalPages={totalPages}
+          label={`Loading ${pageSize} customer journeys from PostgreSQL...`}
+        />
+        <table className={`w-max min-w-full text-left text-xs border-collapse transition-all duration-200 ${isLoading && pageRows.length > 0 ? 'blur-[2.5px] opacity-55 pointer-events-none select-none' : ''}`}>
           <thead className="bg-[#f8fafc] text-[#0f172a] uppercase text-[11px] font-semibold tracking-wider border-b border-[#e2e8f0]">
             <tr>
               {isVis('customer') && (
@@ -262,7 +309,7 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
           </thead>
 
           <tbody className="divide-y divide-[#e2e8f0] text-[#0f172a] bg-white font-sans">
-            {isLoading ? (
+            {isLoading && pageRows.length === 0 ? (
               <tr>
                 <td colSpan={30} className="py-12 text-center text-sm font-bold text-[#334155]">
                   Loading correlated Customer Journeys from PostgreSQL...
@@ -640,35 +687,18 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
         </table>
       </div>
 
-      {/* Pagination Footer */}
-      <div className="p-4 border-t border-[#e2e8f0] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#0f172a] bg-[#f8fafc]">
-        <div className="font-bold">
-          Showing {sortedJourneys.length > 0 ? (safePage - 1) * pageSize + 1 : 0} to{' '}
-          {Math.min(safePage * pageSize, sortedJourneys.length)} of {sortedJourneys.length} customer journeys
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            disabled={safePage <= 1}
-            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[#cbd5e1] bg-white text-xs font-bold text-[#0f172a] disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-50 shadow-xs"
-          >
-            <ChevronLeft className="w-4 h-4" />
-            <span>Previous</span>
-          </button>
-          <span className="px-3 py-1 bg-white border border-[#cbd5e1] rounded-xl font-semibold text-[#0f172a] shadow-xs">
-            {safePage} / {totalPages}
-          </span>
-          <button
-            disabled={safePage >= totalPages}
-            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[#cbd5e1] bg-white text-xs font-bold text-[#0f172a] disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-50 shadow-xs"
-          >
-            <span>Next</span>
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
+      <ServerPaginationFooter
+        page={safePage}
+        totalPages={totalPages}
+        total={totalCount}
+        pageSize={pageSize}
+        noun="customer journeys"
+        isLoading={isLoading}
+        onPageChange={(nextPage) => {
+          if (onPageChange) onPageChange(nextPage);
+          else setLocalPage(nextPage);
+        }}
+      />
     </div>
   );
 };

@@ -17,6 +17,7 @@ import {
   RawMetaInsightRecord,
   ExtractedMetaMetrics,
 } from './meta-metrics.extractor';
+import { journeysService } from '../journeys/journeys.service';
 
 export class MetaAdsService {
   /**
@@ -336,6 +337,13 @@ export class MetaAdsService {
         })
         .where(eq(metaSyncRuns.id, syncRun.id));
 
+      if (isLive) {
+        const todayIso = new Date().toISOString().split('T')[0];
+        await this.syncAdLevelInsightsToJourneys(todayIso, todayIso, false).catch((e: any) =>
+          console.warn('[Meta Sync] Realtime ad-level auto-merge warning:', e?.message)
+        );
+      }
+
       return {
         success: true,
         mode: isLive ? 'LIVE_GRAPH_API' : 'AWAITING_CREDENTIALS',
@@ -490,6 +498,12 @@ export class MetaAdsService {
           completedAt: new Date(),
         })
         .where(eq(metaSyncRuns.id, syncRun.id));
+
+      if (isLive) {
+        await this.syncAdLevelInsightsToJourneys(since, until, true).catch((e: any) =>
+          console.warn('[Meta Backfill] Ad-level auto-merge warning:', e?.message)
+        );
+      }
 
       return {
         success: true,
@@ -803,6 +817,75 @@ export class MetaAdsService {
     });
 
     return payload;
+  }
+
+  /**
+   * Fetch ad-level Meta insights for a date range, upsert into meta_november_raw_insights,
+   * and re-correlate customer_journeys so attribution stays 100% automatic on every API sync.
+   */
+  async syncAdLevelInsightsToJourneys(since: string, until: string, triggerRebuild = true): Promise<number> {
+    const token = env.META_SYSTEM_USER_ACCESS_TOKEN;
+    const version = env.META_GRAPH_API_VERSION || 'v21.0';
+    const accountId = env.META_AD_ACCOUNT_ID;
+    if (!token || !accountId || token.length < 20) return 0;
+
+    const adMetaMap = new Map<string, any>();
+    let adsUrl: string | null = `https://graph.facebook.com/${version}/${accountId}/ads?fields=id,effective_status,creative{id,name,thumbnail_url}&limit=25&access_token=${token}`;
+    while (adsUrl) {
+      try {
+        const res = await fetch(adsUrl);
+        const body: any = await res.json();
+        if (!res.ok || body.error) break;
+        for (const ad of body.data || []) {
+          adMetaMap.set(ad.id, {
+            effective_status: ad.effective_status || 'UNKNOWN',
+            creative_id: ad.creative?.id || null,
+            creative_name: ad.creative?.name || null,
+            thumbnail_url: ad.creative?.thumbnail_url || null,
+          });
+        }
+        adsUrl = body.paging?.next || null;
+      } catch {
+        break;
+      }
+    }
+
+    const fields = [
+      'account_id', 'account_name', 'account_currency',
+      'campaign_id', 'campaign_name', 'objective', 'buying_type',
+      'adset_id', 'adset_name', 'optimization_goal', 'ad_id', 'ad_name',
+      'date_start', 'date_stop', 'spend', 'impressions', 'reach', 'frequency',
+      'clicks', 'unique_clicks', 'ctr', 'unique_ctr', 'cpc', 'cpm', 'cpp', 'cost_per_unique_click',
+      'inline_link_clicks', 'inline_link_click_ctr', 'cost_per_inline_link_click',
+      'inline_post_engagement', 'cost_per_inline_post_engagement', 'social_spend',
+      'outbound_clicks', 'outbound_clicks_ctr', 'cost_per_outbound_click',
+      'actions', 'unique_actions', 'action_values', 'cost_per_action_type', 'cost_per_unique_action_type',
+      'conversions', 'conversion_values', 'cost_per_conversion', 'purchase_roas', 'website_purchase_roas', 'website_ctr',
+      'video_play_actions', 'video_p25_watched_actions', 'video_p50_watched_actions', 'video_p75_watched_actions',
+      'video_p95_watched_actions', 'video_p100_watched_actions', 'video_thruplay_watched_actions',
+      'video_30_sec_watched_actions', 'video_avg_time_watched_actions',
+      'quality_ranking', 'engagement_rate_ranking', 'conversion_rate_ranking',
+    ].join(',');
+
+    let nextUrl: string | null =
+      `https://graph.facebook.com/${version}/${accountId}/insights?level=ad` +
+      `&time_range=${encodeURIComponent(JSON.stringify({ since, until }))}` +
+      `&time_increment=1&fields=${encodeURIComponent(fields)}&limit=100&access_token=${token}`;
+
+    const collected: any[] = [];
+    while (nextUrl) {
+      const res = await fetch(nextUrl);
+      const body: any = await res.json();
+      if (!res.ok || body.error) break;
+      collected.push(...(body.data || []));
+      nextUrl = body.paging?.next || null;
+    }
+
+    return journeysService.upsertMetaRawInsights(
+      collected,
+      { accountId, adMetaMap },
+      triggerRebuild && collected.length > 0
+    );
   }
 }
 

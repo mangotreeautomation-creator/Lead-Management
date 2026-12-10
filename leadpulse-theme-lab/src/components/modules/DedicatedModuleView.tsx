@@ -16,6 +16,7 @@ import { SettingsView } from './settings/SettingsView';
 import { CorporateAccountsView } from './gateway/CorporateAccountsView';
 import { WatiView } from './wati/WatiView';
 import { WhatsAppAiView } from './whatsapp-ai/WhatsAppAiView';
+import { TestingAiView } from './testing-ai/TestingAiView';
 import { AnalyticsSuiteView } from './analytics/AnalyticsSuiteView';
 import { EnterpriseDateRangePicker } from '../ui/EnterpriseDateRangePicker';
 import { ArrowLeft } from 'lucide-react';
@@ -70,6 +71,8 @@ export const DedicatedModuleView: React.FC<DedicatedModuleViewProps> = ({
         return <WatiView />;
       case 'ai-voice':
         return <WhatsAppAiView />;
+      case 'testing-ai':
+        return <TestingAiView />;
       case 'analytics':
         return <AnalyticsSuiteView />;
       default:
@@ -144,6 +147,12 @@ export const DedicatedModuleView: React.FC<DedicatedModuleViewProps> = ({
           section: 'Business & Growth',
           title: 'AI Telemate Recovery Engine',
           desc: 'Unrecovered failed checkout calling queue and voice recovery telemetry.',
+        };
+      case 'testing-ai':
+        return {
+          section: 'Business & Growth',
+          title: 'Testing AI — 3-Scenario Sandbox & WhatsApp Automation',
+          desc: 'Payment Failed, Bump ₹1,799 Offer & Full-Paid Thank You rows with custom AI prompts & live WhatsApp QR links (Zero CRM DB writes).',
         };
       case 'wati':
         return {

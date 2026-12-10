@@ -96,6 +96,7 @@ export const JourneyDetailDrawer: React.FC<JourneyDetailDrawerProps> = ({ journe
       title={journey.customer_name}
       width="3xl"
       hideHeader
+      resetScrollKey={journey.id}
     >
       <div className="min-h-full flex flex-col bg-[#f8fafc] text-[#0f172a]">
         {/* 1. CLEAN COLOR-ACCENTED LIGHT PROFILE HEADER */}

@@ -5,6 +5,7 @@ import { themeLabApi } from '../../../lib/api';
 import { CustomerJourneyItem } from '../../../lib/types';
 import { JourneyDetailDrawer } from '../../journeys/JourneyDetailDrawer';
 import { exportToXLSX } from '../../../utils/exportUtils';
+import { TableLoadingOverlay, ServerPaginationFooter } from '../../ui/TableLoadingOverlay';
 import {
   Bot,
   PhoneCall,
@@ -22,31 +23,45 @@ export const WhatsAppAiView: React.FC = () => {
   const [summary, setSummary] = useState<any>({});
   const [selectedJourney, setSelectedJourney] = useState<CustomerJourneyItem | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
 
   const loadQueue = useCallback(async () => {
     setIsLoading(true);
     try {
       const res = await themeLabApi.getJourneys({
-        limit: 500,
+        page: currentPage,
+        limit: pageSize,
         finalStatus: 'FAILED',
         excludeTests: true,
       });
       setFailedJourneys(Array.isArray(res?.data) ? res.data : []);
       setSummary(res?.summary || {});
+      setTotalCount(Number(res?.pagination?.total ?? res?.summary?.failedOnlyJourneys ?? 0));
+      setTotalPages(Math.max(1, Number(res?.pagination?.totalPages || 1)));
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [currentPage, pageSize]);
 
   useEffect(() => {
     loadQueue();
   }, [loadQueue]);
 
-  const recoverablePipeline = failedJourneys.length * 1499;
+  const recoverablePipeline = Number(totalCount || summary.failedOnlyJourneys || failedJourneys.length) * 1499;
 
-  const handleExportQueue = () => {
+  const handleExportQueue = async () => {
+    const res = await themeLabApi.getJourneys({
+      page: 1,
+      limit: 10000,
+      finalStatus: 'FAILED',
+      excludeTests: true,
+    });
+    const allFailed: CustomerJourneyItem[] = Array.isArray(res?.data) ? res.data : failedJourneys;
     exportToXLSX(
-      failedJourneys.map((j) => ({
+      allFailed.map((j) => ({
         'Customer Name': j.customer_name,
         Phone: j.phone_number || '',
         Email: j.email_id || '',
@@ -172,8 +187,15 @@ export const WhatsAppAiView: React.FC = () => {
           </span>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+        <div className="relative overflow-x-auto">
+          <TableLoadingOverlay
+            isLoading={isLoading}
+            hasRows={failedJourneys.length > 0}
+            page={currentPage}
+            totalPages={totalPages}
+            label={`Loading ${pageSize} failed leads from database...`}
+          />
+          <table className={`w-full text-left text-xs transition-all duration-200 ${isLoading && failedJourneys.length > 0 ? 'blur-[2.5px] opacity-55 pointer-events-none select-none' : ''}`}>
             <thead className="bg-[#f8fafc] uppercase text-[10.5px] font-semibold text-[#0f172a] border-b border-[#e2e8f0]">
               <tr>
                 <th className="py-2.5 px-4">Customer</th>
@@ -188,7 +210,7 @@ export const WhatsAppAiView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#f1f5f9]">
-              {isLoading ? (
+              {isLoading && failedJourneys.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-10 text-center font-bold text-[#334155]">
                     Loading unrecovered failed journeys...
@@ -264,6 +286,15 @@ export const WhatsAppAiView: React.FC = () => {
             </tbody>
           </table>
         </div>
+        <ServerPaginationFooter
+          page={currentPage}
+          totalPages={totalPages}
+          total={totalCount}
+          pageSize={pageSize}
+          noun="failed leads"
+          isLoading={isLoading}
+          onPageChange={setCurrentPage}
+        />
       </div>
 
       <JourneyDetailDrawer journey={selectedJourney} onClose={() => setSelectedJourney(null)} />

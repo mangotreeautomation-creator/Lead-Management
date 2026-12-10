@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import * as echarts from 'echarts';
 import { useApp, resolveActiveDateRange } from '../../../context/AppContext';
 import { themeLabApi } from '../../../lib/api';
+import { buildPathForModule, parseRouteUrl, syncBrowserUrl } from '../../../lib/routeSync';
 import { exportToXLSX } from '../../../utils/exportUtils';
 import { EChartBox } from '../../charts/EChartBox';
 import { AnimatedNumber } from '../../ui/AnimatedNumber';
@@ -83,16 +84,81 @@ const TOOLTIP_STYLE = {
   },
 };
 
+const DEEP_DIVE_SLUGS: Record<AnalyticsDeepDiveTopic, string> = {
+  CAMPAIGNS_DEEP: 'campaigns-lab',
+  VIDEO_CREATIVES_DEEP: 'video-creatives-lab',
+  REVENUE_SPEND_DEEP: 'daily-pnl',
+  FUNNEL_PERSONAS_DEEP: 'funnel-personas',
+  DAYPARTING_TIMING_DEEP: 'dayparting',
+  FAILURES_METHODS_DEEP: 'declines-methods',
+  SIMULATOR_DEEP: 'what-if-strategy',
+};
+
+const SLUG_TO_DEEP_DIVE: Record<string, AnalyticsDeepDiveTopic> = Object.entries(DEEP_DIVE_SLUGS).reduce(
+  (acc, [k, v]) => {
+    acc[v] = k as AnalyticsDeepDiveTopic;
+    return acc;
+  },
+  {} as Record<string, AnalyticsDeepDiveTopic>
+);
+
 export const AnalyticsSuiteView: React.FC = () => {
   const { dateRange, customDateRange } = useApp();
   const [excludeTests, setExcludeTests] = useState(true);
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
-  const [activeTab, setActiveTab] = useState<'ALL' | 'SIMULATOR' | 'META' | 'FUNNEL' | 'PAYMENTS'>('ALL');
+  const [activeTab, setActiveTab] = useState<'ALL' | 'SIMULATOR' | 'META' | 'FUNNEL' | 'PAYMENTS'>(() => {
+    if (typeof window === 'undefined') return 'ALL';
+    const seg = (parseRouteUrl(window.location.pathname).subSegment || '').toUpperCase();
+    return seg === 'SIMULATOR' || seg === 'META' || seg === 'FUNNEL' || seg === 'PAYMENTS' ? (seg as any) : 'ALL';
+  });
+
   const [matrixMode, setMatrixMode] = useState<'campaigns' | 'adsets'>('campaigns');
-  const [deepDiveTopic, setDeepDiveTopic] = useState<AnalyticsDeepDiveTopic | null>(null);
+  const [deepDiveTopic, setDeepDiveTopic] = useState<AnalyticsDeepDiveTopic | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const seg = (parseRouteUrl(window.location.pathname).subSegment || '').toLowerCase();
+    return SLUG_TO_DEEP_DIVE[seg] || null;
+  });
   const [selectedAd, setSelectedAd] = useState<PlayableAdSummary | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      const parsed = parseRouteUrl(window.location.pathname, window.location.search);
+      if (parsed.module !== 'analytics') return;
+      const seg = (parsed.subSegment || '').toLowerCase();
+      if (SLUG_TO_DEEP_DIVE[seg]) {
+        setDeepDiveTopic(SLUG_TO_DEEP_DIVE[seg]);
+      } else {
+        setDeepDiveTopic(null);
+        const upper = seg.toUpperCase();
+        setActiveTab(
+          upper === 'SIMULATOR' || upper === 'META' || upper === 'FUNNEL' || upper === 'PAYMENTS'
+            ? (upper as any)
+            : 'ALL'
+        );
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sub = deepDiveTopic
+      ? DEEP_DIVE_SLUGS[deepDiveTopic]
+      : activeTab === 'ALL'
+        ? undefined
+        : activeTab.toLowerCase();
+    const target = buildPathForModule('analytics', sub);
+    const isSamePath = window.location.pathname.replace(/\/+$/, '') === target;
+    syncBrowserUrl(target, {
+      replace: isSamePath,
+      title: `LeadPulse · Analytics${sub ? ` (${sub})` : ''}`,
+      query: { video: selectedAd?.ad_id || null },
+    });
+  }, [activeTab, deepDiveTopic, selectedAd]);
 
   const fetchAnalytics = useCallback(async () => {
     setIsLoading(true);

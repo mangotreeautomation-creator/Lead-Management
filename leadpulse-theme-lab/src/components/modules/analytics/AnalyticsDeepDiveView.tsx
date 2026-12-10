@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import * as echarts from 'echarts';
 import { EChartBox } from '../../charts/EChartBox';
 import { StrategySimulatorCard } from './StrategySimulatorCard';
 import { exportToXLSX } from '../../../utils/exportUtils';
 import { useApp, resolveActiveDateRange } from '../../../context/AppContext';
+import { syncBrowserUrl, scrollMainCanvasToTop } from '../../../lib/routeSync';
 import { CampaignOverviewModal } from '../../modals/CampaignOverviewModal';
 import { MetaVideoPlayerModal, PlayableAdSummary } from '../../modals/MetaVideoPlayerModal';
 import { MetaCreativeThumb } from '../../ui/MetaCreativeThumb';
@@ -115,8 +116,27 @@ export const AnalyticsDeepDiveView: React.FC<AnalyticsDeepDiveViewProps> = ({
   const [campLevel, setCampLevel] = useState<'campaigns' | 'adsets'>('campaigns');
   const [campTier, setCampTier] = useState<'ALL' | 'SCALE' | 'WATCH' | 'CUT'>('ALL');
   const [videoSort, setVideoSort] = useState<'revenue' | 'roas' | 'spend' | 'thruplays'>('revenue');
-  const [selectedCampaign, setSelectedCampaign] = useState<{ campaign_id: string; campaign_name?: string } | null>(null);
+  const [selectedCampaign, setSelectedCampaign] = useState<{ campaign_id: string; campaign_name?: string } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const cid = new URLSearchParams(window.location.search).get('campaign');
+    return cid ? { campaign_id: cid } : null;
+  });
   const [selectedAd, setSelectedAd] = useState<PlayableAdSummary | null>(null);
+
+  useEffect(() => {
+    scrollMainCanvasToTop();
+  }, [topic]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    syncBrowserUrl(window.location.pathname, {
+      replace: true,
+      query: {
+        campaign: selectedCampaign?.campaign_id || null,
+        video: selectedAd?.ad_id || null,
+      },
+    });
+  }, [selectedCampaign, selectedAd]);
 
   const kpis = data?.kpis || {};
   const campaigns: any[] = Array.isArray(data?.campaigns) ? data.campaigns : [];

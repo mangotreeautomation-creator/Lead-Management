@@ -15,6 +15,7 @@ import {
 } from '../../database/schema/index';
 import { verifyRazorpaySignature } from '../../utils/crypto';
 import { env } from '../../config/env';
+import { journeysService } from '../journeys/journeys.service';
 
 export interface WebhookProcessingResult {
   status: 'PROCESSED' | 'IGNORED_DUPLICATE' | 'INVALID_SIGNATURE' | 'FAILED';
@@ -327,6 +328,10 @@ export class RazorpayService {
           }
         }
 
+        await journeysService.ingestRazorpayPaymentAndSync(paymentEntity).catch((e: any) =>
+          console.warn('[Razorpay Webhook] Journey auto-merge warning:', e?.message)
+        );
+
         // Mark webhook as PROCESSED
         await db
           .update(rawWebhookEvents)
@@ -342,9 +347,33 @@ export class RazorpayService {
         };
       }
 
+      if (eventType === 'payment.failed') {
+        const paymentEntity = parsedPayload.payload?.payment?.entity;
+        if (paymentEntity) {
+          await journeysService.ingestRazorpayPaymentAndSync(paymentEntity).catch((e: any) =>
+            console.warn('[Razorpay Webhook] Failed attempt merge warning:', e?.message)
+          );
+        }
+        await db
+          .update(rawWebhookEvents)
+          .set({ status: 'PROCESSED', processedAt: new Date() })
+          .where(eq(rawWebhookEvents.id, recordedEvent.id));
+
+        return {
+          status: 'PROCESSED',
+          message: `Recorded failed payment attempt ${paymentEntity?.id || ''} and merged into customer journey`,
+          paymentId: paymentEntity?.id,
+          orderId: paymentEntity?.order_id,
+          amountPaise: paymentEntity?.amount,
+        };
+      }
+
       if (eventType === 'refund.created' || eventType === 'refund.processed') {
         const refundEntity = parsedPayload.payload?.refund?.entity;
         if (refundEntity) {
+          await journeysService.ingestRazorpayRefundAndSync(refundEntity).catch((e: any) =>
+            console.warn('[Razorpay Webhook] Refund merge warning:', e?.message)
+          );
           const rzpPaymentId = refundEntity.payment_id;
           const [capture] = await db
             .select()
@@ -528,6 +557,8 @@ export class RazorpayService {
       totalFetched += items.length;
 
       for (const p of items) {
+        await journeysService.upsertRawRazorpayPayment(p).catch(() => {});
+
         // Resolve or create Customer
         let customerId: string | null = null;
         const phone = p.contact ? p.contact.replace(/\s+/g, '') : null;
@@ -822,6 +853,10 @@ export class RazorpayService {
     } catch (refErr: any) {
       console.warn('[Razorpay Import] Failed to backfill refunds:', refErr.message);
     }
+
+    await journeysService.rebuildJourneys().catch((e: any) =>
+      console.warn('[Razorpay Import] Auto-rebuild customer journeys warning:', e?.message)
+    );
 
     return {
       success: true,

@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useApp, resolveActiveDateRange } from '../../../context/AppContext';
 import { themeLabApi } from '../../../lib/api';
+import { buildPathForModule, parseRouteUrl, syncBrowserUrl } from '../../../lib/routeSync';
 import {
   CustomerJourneyItem,
   JourneySummary,
@@ -72,8 +73,51 @@ export const LeadManagementView: React.FC = () => {
   const [filterOptions, setFilterOptions] = useState<any>({});
   const [visibleColumns, setVisibleColumns] = useState<Record<string, boolean>>(DEFAULT_VISIBLE_COLUMNS);
   const [selectedJourney, setSelectedJourney] = useState<CustomerJourneyItem | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [sortBy, setSortBy] = useState<string>('last_attempt_at');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [isLoading, setIsLoading] = useState(true);
   const [isRebuilding, setIsRebuilding] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const initialUrlSyncDoneRef = useRef(false);
+
+  // Restore ?journey= query parameter ONLY once when journeys first load (never after user closes drawer)
+  useEffect(() => {
+    if (typeof window === 'undefined' || initialUrlSyncDoneRef.current || journeys.length === 0) return;
+    initialUrlSyncDoneRef.current = true;
+    const jid = parseRouteUrl(window.location.pathname, window.location.search).journeyId;
+    if (jid) {
+      const match = journeys.find((j) => j.unique_customer_id === jid || j.journey_key === jid);
+      if (match) setSelectedJourney(match);
+    }
+  }, [journeys]);
+
+  const handleSelectJourney = useCallback((j: CustomerJourneyItem) => {
+    initialUrlSyncDoneRef.current = true;
+    setSelectedJourney(j);
+    if (typeof window !== 'undefined') {
+      syncBrowserUrl(buildPathForModule('leads'), {
+        replace: true,
+        title: `LeadPulse · Lead (${j.customer_name || j.unique_customer_id || j.journey_key})`,
+        query: { journey: j.unique_customer_id || j.journey_key || null },
+      });
+    }
+  }, []);
+
+  const handleCloseJourney = useCallback(() => {
+    initialUrlSyncDoneRef.current = true;
+    setSelectedJourney(null);
+    if (typeof window !== 'undefined') {
+      syncBrowserUrl(buildPathForModule('leads'), {
+        replace: true,
+        title: 'LeadPulse · Lead Management',
+        query: { journey: null },
+      });
+    }
+  }, []);
 
   const effectiveSearch = filters.search || globalSearch || '';
 
@@ -82,12 +126,19 @@ export const LeadManagementView: React.FC = () => {
     return () => clearTimeout(t);
   }, [effectiveSearch]);
 
-  const fetchJourneys = useCallback(async () => {
-    setIsLoading(true);
-    try {
+  // Reset to page 1 whenever filters, search, or date range changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [dateRange, customDateRange, debouncedSearch, filters]);
+
+  const buildApiParams = useCallback(
+    (pageOverride?: number, limitOverride?: number) => {
       const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
-      const res = await themeLabApi.getJourneys({
-        limit: 500,
+      return {
+        page: pageOverride ?? currentPage,
+        limit: limitOverride ?? pageSize,
+        sortBy,
+        sortDir,
         search: debouncedSearch || undefined,
         finalStatus: filters.finalStatus !== 'ALL' ? filters.finalStatus : undefined,
         recoveredOnly: filters.recoveredOnly || undefined,
@@ -108,18 +159,40 @@ export const LeadManagementView: React.FC = () => {
         excludeTests: filters.excludeTests,
         startDate,
         endDate,
-      });
+      };
+    },
+    [dateRange, customDateRange, currentPage, pageSize, sortBy, sortDir, debouncedSearch, filters]
+  );
+
+  const fetchJourneys = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await themeLabApi.getJourneys(buildApiParams());
 
       setJourneys(Array.isArray(res?.data) ? res.data : []);
       setSummary(res?.summary || ZERO_SUMMARY);
       setFilterOptions(res?.filterOptions || {});
+      setTotalCount(Number(res?.pagination?.total ?? res?.summary?.totalJourneys ?? 0));
+      setTotalPages(Math.max(1, Number(res?.pagination?.totalPages || 1)));
     } catch {
       setJourneys([]);
       setSummary(ZERO_SUMMARY);
+      setTotalCount(0);
+      setTotalPages(1);
     } finally {
       setIsLoading(false);
     }
-  }, [dateRange, customDateRange, debouncedSearch, filters]);
+  }, [buildApiParams]);
+
+  const fetchAllFilteredForExport = useCallback(async () => {
+    setIsExporting(true);
+    try {
+      const res = await themeLabApi.getJourneys(buildApiParams(1, 10000));
+      return Array.isArray(res?.data) ? res.data : journeys;
+    } finally {
+      setIsExporting(false);
+    }
+  }, [buildApiParams, journeys]);
 
   useEffect(() => {
     fetchJourneys();
@@ -323,16 +396,38 @@ export const LeadManagementView: React.FC = () => {
         isRebuilding={isRebuilding}
       />
 
-      {/* Full 29-Column Correlated Customer Journey Table */}
+      {/* Full 29-Column Correlated Customer Journey Table (10-Row Server-Side Pagination) */}
       <LeadsTableSection
         journeys={journeys}
         visibleColumns={visibleColumns}
-        onSelectJourney={(j) => setSelectedJourney(j)}
+        onSelectJourney={handleSelectJourney}
         isLoading={isLoading}
+        currentPage={currentPage}
+        totalPages={totalPages}
+        totalCount={totalCount}
+        pageSize={pageSize}
+        onPageChange={setCurrentPage}
+        onPageSizeChange={(sz) => {
+          setPageSize(sz);
+          setCurrentPage(1);
+        }}
+        sortBy={sortBy}
+        sortDir={sortDir}
+        onToggleSort={(field) => {
+          if (sortBy === field) {
+            setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+          } else {
+            setSortBy(field);
+            setSortDir('desc');
+          }
+          setCurrentPage(1);
+        }}
+        onFetchAllForExport={fetchAllFilteredForExport}
+        isExporting={isExporting}
       />
 
       {/* Pro Enterprise Journey 360 Drawer */}
-      <JourneyDetailDrawer journey={selectedJourney} onClose={() => setSelectedJourney(null)} />
+      <JourneyDetailDrawer journey={selectedJourney} onClose={handleCloseJourney} />
     </div>
   );
 };

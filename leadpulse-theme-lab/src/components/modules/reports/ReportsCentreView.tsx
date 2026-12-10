@@ -29,7 +29,7 @@ export const ReportsCentreView: React.FC = () => {
       setIsLoading(true);
       try {
         const [jRes, aRes, rRes] = await Promise.all([
-          themeLabApi.getJourneys({ limit: 500, excludeTests: true }),
+          themeLabApi.getJourneys({ limit: 5000, excludeTests: true }),
           themeLabApi.getJourneyAnalytics({ excludeTests: true }),
           themeLabApi.getRawRazorpayPayments({ excludeTests: true }),
         ]);

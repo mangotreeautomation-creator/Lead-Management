@@ -37,6 +37,8 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# OS metadata
+# OS metadata & local binaries
 .DS_Store
 Thumbs.db
+*.exe
+server/cloudflared.exe

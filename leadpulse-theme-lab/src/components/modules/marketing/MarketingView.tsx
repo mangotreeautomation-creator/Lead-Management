@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useApp, resolveActiveDateRange } from '../../../context/AppContext';
 import { themeLabApi } from '../../../lib/api';
+import { buildPathForModule, parseRouteUrl, syncBrowserUrl } from '../../../lib/routeSync';
 import { exportToXLSX } from '../../../utils/exportUtils';
 import { MiniBarChart, MiniBarDetail } from '../../dashboard/MiniBarChart';
 import { AnimatedNumber } from '../../ui/AnimatedNumber';
@@ -12,6 +13,7 @@ import { MetaPlacementVideoGrid } from './MetaPlacementVideoGrid';
 import { CampaignOverviewModal } from '../../modals/CampaignOverviewModal';
 import { MetaVideoPlayerModal, PlayableAdSummary } from '../../modals/MetaVideoPlayerModal';
 import { MetaCreativeThumb } from '../../ui/MetaCreativeThumb';
+import { TableLoadingOverlay, ServerPaginationFooter } from '../../ui/TableLoadingOverlay';
 import {
   TrendingUp,
   Download,
@@ -69,17 +71,52 @@ function getRoasStyle(roas: number) {
 
 export const MarketingView: React.FC = () => {
   const { globalSearch, dateRange, customDateRange } = useApp();
-  const [viewTab, setViewTab] = useState<'campaigns' | 'ads' | 'daily'>('campaigns');
+  const [viewTab, setViewTab] = useState<'campaigns' | 'ads' | 'daily'>(() => {
+    if (typeof window === 'undefined') return 'campaigns';
+    const seg = (parseRouteUrl(window.location.pathname).subSegment || '').toLowerCase();
+    return seg === 'ads' || seg === 'daily' ? seg : 'campaigns';
+  });
   const [tierFilter, setTierFilter] = useState<'ALL' | 'WINNERS' | 'WATCH' | 'BLEEDERS'>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [rawRows, setRawRows] = useState<any[]>([]);
+  const [rawPage, setRawPage] = useState(1);
+  const [rawPageSize, setRawPageSize] = useState(10);
+  const [rawTotalRows, setRawTotalRows] = useState(0);
+  const [rawTotalPages, setRawTotalPages] = useState(1);
   const [analytics, setAnalytics] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
-  const [selectedCampaign, setSelectedCampaign] = useState<{ campaign_id: string; campaign_name?: string } | null>(null);
+  const [selectedCampaign, setSelectedCampaign] = useState<{ campaign_id: string; campaign_name?: string } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const cid = parseRouteUrl(window.location.pathname, window.location.search).campaignId;
+    return cid ? { campaign_id: cid } : null;
+  });
   const [selectedAd, setSelectedAd] = useState<PlayableAdSummary | null>(null);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sub = viewTab === 'campaigns' ? undefined : viewTab;
+    syncBrowserUrl(buildPathForModule('meta-ads', sub), {
+      replace: window.location.pathname.includes('/meta-video-ads'),
+      title: `LeadPulse · Meta Video Ads (${viewTab})`,
+      query: {
+        campaign: selectedCampaign?.campaign_id || null,
+        video: selectedAd?.ad_id || null,
+      },
+    });
+  }, [viewTab, selectedCampaign, selectedAd]);
+
   const effectiveSearch = searchTerm || globalSearch || '';
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(effectiveSearch), 220);
+    return () => clearTimeout(t);
+  }, [effectiveSearch]);
+
+  useEffect(() => {
+    setRawPage(1);
+  }, [debouncedSearch, dateRange, customDateRange]);
 
   const loadMeta = useCallback(async () => {
     setIsLoading(true);
@@ -87,7 +124,13 @@ export const MarketingView: React.FC = () => {
     try {
       const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
       const [rawRes, aRes] = await Promise.all([
-        themeLabApi.getRawMetaInsights({ search: effectiveSearch || undefined }),
+        themeLabApi.getRawMetaInsights({
+          search: debouncedSearch || undefined,
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+          page: rawPage,
+          limit: rawPageSize,
+        }),
         themeLabApi.getJourneyAnalytics({
           excludeTests: true,
           startDate: startDate || undefined,
@@ -95,15 +138,19 @@ export const MarketingView: React.FC = () => {
         }),
       ]);
       setRawRows(Array.isArray(rawRes?.data) ? rawRes.data : []);
+      setRawTotalRows(Number(rawRes?.pagination?.total ?? rawRes?.summary?.total_rows ?? 0));
+      setRawTotalPages(Math.max(1, Number(rawRes?.pagination?.totalPages || 1)));
       setAnalytics(aRes || null);
     } catch {
       setHasError(true);
       setRawRows([]);
+      setRawTotalRows(0);
+      setRawTotalPages(1);
       setAnalytics(null);
     } finally {
       setIsLoading(false);
     }
-  }, [effectiveSearch, dateRange, customDateRange]);
+  }, [debouncedSearch, dateRange, customDateRange, rawPage, rawPageSize]);
 
   useEffect(() => {
     loadMeta();
@@ -187,14 +234,23 @@ export const MarketingView: React.FC = () => {
     [dailySeries],
   );
 
-  const handleExport = () => {
+  const handleExport = async () => {
     if (viewTab === 'campaigns') {
       exportToXLSX(campaigns, 'Meta_Campaigns_ROAS_Performance');
     } else if (viewTab === 'ads') {
       exportToXLSX(topAds, 'Meta_Ads_Creative_Leaderboard');
     } else {
+      const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
+      const fullRes = await themeLabApi.getRawMetaInsights({
+        search: debouncedSearch || undefined,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        page: 1,
+        limit: 10000,
+      });
+      const source: any[] = Array.isArray(fullRes?.data) ? fullRes.data : rawRows;
       exportToXLSX(
-        rawRows.map((r) => ({
+        source.map((r) => ({
           Date: r.date_start ? String(r.date_start).slice(0, 10) : '',
           Campaign: r.campaign_name,
           'Campaign ID': r.campaign_id,
@@ -208,7 +264,7 @@ export const MarketingView: React.FC = () => {
           CTR: Number(r.ctr || 0),
           CPC: Number(r.cpc || 0),
         })),
-        'Meta_November_Raw_Daily_Insights',
+        'Meta_Raw_Daily_Insights',
       );
     }
   };
@@ -233,7 +289,7 @@ export const MarketingView: React.FC = () => {
               <AnimatedNumber prefix="₹" value={Math.round(totalSpend)} isLoading={isLoading} hasError={hasError} pendingMaxHint={210000} />
             </div>
             <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-50 text-[#6d28d9] text-[11px] font-semibold whitespace-nowrap">
-              <span>{allCampaigns.length} Campaigns · {rawRows.length} Rows</span>
+              <span>{allCampaigns.length} Campaigns · {rawTotalRows.toLocaleString('en-IN')} Rows</span>
             </div>
           </div>
           <MiniBarChart variant="purple" details={spendBars} />
@@ -364,7 +420,7 @@ export const MarketingView: React.FC = () => {
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              <span>Raw Daily Insights ({rawRows.length})</span>
+              <span>Raw Daily Insights ({rawTotalRows.toLocaleString('en-IN')})</span>
             </button>
 
             {viewTab !== 'daily' && (
@@ -562,48 +618,66 @@ export const MarketingView: React.FC = () => {
           )}
 
           {viewTab === 'daily' && (
-            <table className="w-full text-left text-xs">
-              <thead className="sticky top-0 bg-[#f8fafc] text-[#1e1b4b] uppercase text-[10.5px] font-semibold border-b border-[#e2e8f0] z-10">
-                <tr>
-                  <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Campaign</th>
-                  <th className="py-3 px-4">Ad Set</th>
-                  <th className="py-3 px-4">Ad Name</th>
-                  <th className="py-3 px-4 text-right">Spend</th>
-                  <th className="py-3 px-4 text-right">Impressions</th>
-                  <th className="py-3 px-4 text-right">Clicks</th>
-                  <th className="py-3 px-4 text-right">CTR / CPC</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#f1f5f9]">
-                {rawRows.slice(0, 250).map((r) => (
-                  <tr key={r.id} className="hover:bg-[#f5f3ff]/40 transition-colors">
-                    <td className="py-2.5 px-4 whitespace-nowrap tabular-nums font-semibold text-[#1e1b4b]">
-                      {r.date_start ? String(r.date_start).slice(0, 10) : ''}
-                    </td>
-                    <td className="py-2.5 px-4 max-w-[220px] truncate font-medium text-[#0f172a]" title={r.campaign_name}>
-                      {r.campaign_name}
-                    </td>
-                    <td className="py-2.5 px-4 max-w-[180px] truncate text-[#475569]" title={r.adset_name}>
-                      {r.adset_name}
-                    </td>
-                    <td className="py-2.5 px-4 max-w-[220px] truncate font-semibold text-[#6d28d9]" title={r.ad_name}>
-                      {r.ad_name}
-                    </td>
-                    <td className="py-2.5 px-4 text-right tabular-nums font-bold text-[#0f172a]">
-                      ₹{Number(r.spend || 0).toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-2.5 px-4 text-right tabular-nums text-[#334155]">
-                      {Number(r.impressions || 0).toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-2.5 px-4 text-right tabular-nums text-[#334155]">{r.clicks || 0}</td>
-                    <td className="py-2.5 px-4 text-right tabular-nums text-[#334155]">
-                      {Number(r.ctr || 0).toFixed(2)}% · ₹{Number(r.cpc || 0).toFixed(1)}
-                    </td>
+            <div className="relative">
+              <TableLoadingOverlay
+                isLoading={isLoading}
+                hasRows={rawRows.length > 0}
+                page={rawPage}
+                totalPages={rawTotalPages}
+                label={`Fetching ${rawPageSize} Meta insight rows from database...`}
+              />
+              <table className={`w-full text-left text-xs transition-all duration-200 ${isLoading && rawRows.length > 0 ? 'blur-[2.5px] opacity-55 pointer-events-none select-none' : ''}`}>
+                <thead className="sticky top-0 bg-[#f8fafc] text-[#1e1b4b] uppercase text-[10.5px] font-semibold border-b border-[#e2e8f0] z-10">
+                  <tr>
+                    <th className="py-3 px-4">Date</th>
+                    <th className="py-3 px-4">Campaign</th>
+                    <th className="py-3 px-4">Ad Set</th>
+                    <th className="py-3 px-4">Ad Name</th>
+                    <th className="py-3 px-4 text-right">Spend</th>
+                    <th className="py-3 px-4 text-right">Impressions</th>
+                    <th className="py-3 px-4 text-right">Clicks</th>
+                    <th className="py-3 px-4 text-right">CTR / CPC</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-[#f1f5f9]">
+                  {rawRows.map((r) => (
+                    <tr key={r.id} className="hover:bg-[#f5f3ff]/40 transition-colors">
+                      <td className="py-2.5 px-4 whitespace-nowrap tabular-nums font-semibold text-[#1e1b4b]">
+                        {r.date_start ? String(r.date_start).slice(0, 10) : ''}
+                      </td>
+                      <td className="py-2.5 px-4 max-w-[220px] truncate font-medium text-[#0f172a]" title={r.campaign_name}>
+                        {r.campaign_name}
+                      </td>
+                      <td className="py-2.5 px-4 max-w-[180px] truncate text-[#475569]" title={r.adset_name}>
+                        {r.adset_name}
+                      </td>
+                      <td className="py-2.5 px-4 max-w-[220px] truncate font-semibold text-[#6d28d9]" title={r.ad_name}>
+                        {r.ad_name}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums font-bold text-[#0f172a]">
+                        ₹{Number(r.spend || 0).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-[#334155]">
+                        {Number(r.impressions || 0).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-[#334155]">{r.clicks || 0}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-[#334155]">
+                        {Number(r.ctr || 0).toFixed(2)}% · ₹{Number(r.cpc || 0).toFixed(1)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <ServerPaginationFooter
+                page={rawPage}
+                totalPages={rawTotalPages}
+                total={rawTotalRows}
+                pageSize={rawPageSize}
+                noun="Meta daily rows"
+                isLoading={isLoading}
+                onPageChange={setRawPage}
+              />
+            </div>
           )}
         </div>
       </div>

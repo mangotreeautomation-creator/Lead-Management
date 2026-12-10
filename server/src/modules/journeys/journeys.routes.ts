@@ -52,7 +52,7 @@ export async function journeysRoutes(app: FastifyInstance) {
     const q = request.query as any;
     const result = await journeysService.listJourneys({
       page: q.page ? parseInt(q.page, 10) : 1,
-      limit: q.limit ? parseInt(q.limit, 10) : 500,
+      limit: q.limit ? parseInt(q.limit, 10) : 10,
       finalStatus: q.finalStatus,
       recoveredOnly: q.recoveredOnly === 'true',
       upgradeStatus: q.upgradeStatus,
@@ -72,6 +72,8 @@ export async function journeysRoutes(app: FastifyInstance) {
       search: q.search,
       startDate: q.startDate,
       endDate: q.endDate,
+      sortBy: q.sortBy,
+      sortDir: q.sortDir === 'asc' ? 'asc' : 'desc',
     });
     return reply.status(200).send(result);
   });
@@ -122,6 +124,10 @@ export async function journeysRoutes(app: FastifyInstance) {
       method: q.method,
       search: q.search,
       excludeTests: q.excludeTests === 'true',
+      startDate: q.startDate,
+      endDate: q.endDate,
+      page: q.page ? parseInt(q.page, 10) : 1,
+      limit: q.limit ? parseInt(q.limit, 10) : 10,
     });
     return reply.status(200).send(data);
   });
@@ -158,6 +164,10 @@ export async function journeysRoutes(app: FastifyInstance) {
     const q = request.query as any;
     const data = await journeysService.getRawMeta({
       search: q.search,
+      startDate: q.startDate,
+      endDate: q.endDate,
+      page: q.page ? parseInt(q.page, 10) : 1,
+      limit: q.limit ? parseInt(q.limit, 10) : 10,
     });
     return reply.status(200).send(data);
   });

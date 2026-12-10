@@ -73,7 +73,7 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
     if (customDateRange?.startDate) {
       setSelectedStart(new Date(`${customDateRange.startDate}T00:00:00`));
     } else if (dateRange === 'ALL_TIME') {
-      setSelectedStart(new Date(2026, 10, 1));
+      setSelectedStart(new Date(2026, 1, 1));
     }
     if (customDateRange?.endDate) {
       setSelectedEnd(new Date(`${customDateRange.endDate}T00:00:00`));
@@ -130,7 +130,7 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
     {
       id: 'ALL_TIME',
       label: 'All Time',
-      getRange: () => ({ start: new Date(2026, 10, 1), end: new Date(2026, 10, 30) })
+      getRange: () => ({ start: new Date(2026, 1, 1), end: new Date(2026, 10, 30) })
     }
   ];
 

@@ -168,8 +168,8 @@ export const FloatingGroqCopilot: React.FC = () => {
   const getDockBounds = useCallback(() => {
     const rect = dockRef.current?.getBoundingClientRect();
     return {
-      w: rect?.width || 205,
-      h: rect?.height || 104,
+      w: rect?.width || 116,
+      h: rect?.height || 148,
     };
   }, []);
 
@@ -206,8 +206,8 @@ export const FloatingGroqCopilot: React.FC = () => {
 
     if (!initial) {
       initial = {
-        x: Math.max(EDGE_PAD, vw - 224),
-        y: Math.max(SAFE_TOP, vh - 118),
+        x: Math.max(EDGE_PAD, vw - 134),
+        y: Math.max(SAFE_TOP, vh - 166),
       };
     }
     setDockPos(initial);
@@ -709,7 +709,7 @@ export const FloatingGroqCopilot: React.FC = () => {
         </div>
       )}
 
-      {/* UNIFIED DRAGGABLE DOCK: 3D ROBOT + HELP AI PILL MOVE & TRIGGER TOGETHER */}
+      {/* UNIFIED DRAGGABLE DOCK: STUDIO CERAMIC "AI Help ✨" CAPSULE ABOVE 3D MASCOT */}
       <div
         ref={dockRef}
         onPointerDown={handleDockPointerDown}
@@ -720,47 +720,54 @@ export const FloatingGroqCopilot: React.FC = () => {
           touchAction: 'none',
         }}
         title="Drag anywhere to reposition • Click to open/close AI Copilot"
-        className={`z-50 group flex items-center gap-1 select-none ${
-          isDraggingDock ? 'cursor-grabbing scale-[1.03]' : 'cursor-grab'
+        className={`z-50 group flex flex-col items-center select-none ${
+          isDraggingDock ? 'cursor-grabbing scale-[1.04]' : 'cursor-grab'
         } transition-transform duration-150`}
       >
-        <div className="-mb-2 pointer-events-none">
+        {/* Clean ceramic-white floating capsule + single pearl thought dot above robot antenna */}
+        <div
+          style={{ animation: isDraggingDock ? 'none' : 'floatBalloon 3.2s ease-in-out infinite' }}
+          className="relative z-20 flex flex-col items-center transition-transform duration-200 group-hover:-translate-y-0.5"
+        >
+          <div
+            className={`flex items-center gap-2 whitespace-nowrap rounded-full px-3.5 py-1.5 border backdrop-blur-xl transition-all duration-200 ${
+              isOpen
+                ? 'bg-[#0f172a] border-violet-400/50 text-white shadow-[0_12px_28px_-6px_rgba(15,23,42,0.45)]'
+                : 'bg-white/95 border-violet-200/80 text-[#0f172a] shadow-[0_10px_26px_-6px_rgba(15,23,42,0.16),0_4px_12px_-2px_rgba(124,58,237,0.18)] group-hover:border-violet-400/80 group-hover:shadow-[0_14px_30px_-6px_rgba(124,58,237,0.3)]'
+            }`}
+          >
+            <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.75)] animate-pulse shrink-0" />
+            <span className="text-[13px] font-bold tracking-tight leading-none">
+              {isOpen ? 'Close' : 'AI Help'}
+            </span>
+            <span className="w-5 h-5 rounded-full bg-gradient-to-tr from-[#6d28d9] via-[#7c3aed] to-[#8b5cf6] text-white flex items-center justify-center shadow-xs shrink-0">
+              <Sparkles className="w-3 h-3" />
+            </span>
+          </div>
+
+          {/* Crisp minimalist thought dot bridging capsule and robot antenna */}
+          <span
+            className={`mt-1 mb-0.5 w-2 h-2 rounded-full border shadow-xs transition-colors ${
+              isOpen
+                ? 'bg-[#1e1b4b] border-violet-400/60'
+                : 'bg-white border-violet-200/90'
+            }`}
+          />
+        </div>
+
+        <div
+          style={{ animation: isDraggingDock ? 'none' : 'floatBalloon 3.2s ease-in-out infinite 0.18s' }}
+          className="relative z-10 pointer-events-none drop-shadow-[0_12px_20px_rgba(15,23,42,0.15)]"
+        >
           <ThreeDRobotCanvas
-            size={100}
+            size={92}
             isChatOpen={isOpen}
             isThinking={isSending}
           />
         </div>
 
-        <div
-          style={{ animation: isDraggingDock ? 'none' : 'floatBalloon 3.4s ease-in-out infinite' }}
-          className={`flex items-center gap-2 rounded-full border backdrop-blur-md pl-2 pr-3.5 py-1.5 shadow-[0_10px_28px_-4px_rgba(15,23,42,0.16),0_4px_12px_-2px_rgba(109,40,217,0.18)] ring-1 transition-all ${
-            isOpen
-              ? 'bg-gradient-to-r from-[#0f172a] to-[#1e1b4b] border-violet-400/40 ring-white/10 text-white'
-              : 'bg-white/95 border-violet-200/90 ring-white text-[#0f172a] group-hover:border-[#6d28d9]/60'
-          }`}
-        >
-          <span className="relative flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-tr from-[#5b21b6] via-[#6d28d9] to-[#7c3aed] text-white shadow-sm">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span
-              className={`absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ${
-                isOpen ? 'ring-[#0f172a]' : 'ring-white'
-              }`}
-            />
-          </span>
-          <span className="text-[12.5px] font-bold tracking-tight whitespace-nowrap">
-            {isOpen ? 'Close' : 'Help'}
-          </span>
-          <span
-            className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-              isOpen
-                ? 'bg-violet-500/30 text-violet-200'
-                : 'bg-violet-100/90 text-[#6d28d9]'
-            }`}
-          >
-            AI
-          </span>
-        </div>
+        {/* Soft floor contact shadow beneath hovering feet */}
+        <div className="-mt-3.5 h-2 w-11 rounded-full bg-slate-900/15 blur-[4px] pointer-events-none transition-all duration-300 group-hover:w-12 group-hover:bg-violet-900/20" />
       </div>
 
       <style jsx>{`

@@ -6,6 +6,7 @@ import { themeLabApi } from '../../../lib/api';
 import { exportToXLSX } from '../../../utils/exportUtils';
 import { MiniBarChart, MiniBarDetail } from '../../dashboard/MiniBarChart';
 import { AnimatedNumber } from '../../ui/AnimatedNumber';
+import { TableLoadingOverlay, ServerPaginationFooter } from '../../ui/TableLoadingOverlay';
 import { RazorpaySettlementTrendCard } from './RazorpaySettlementTrendCard';
 import { RazorpayFeeWaterfallCard } from './RazorpayFeeWaterfallCard';
 import { RazorpayMethodFailureGrid } from './RazorpayMethodFailureGrid';
@@ -61,9 +62,21 @@ export const RazorpayPaymentsView: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hasError, setHasError] = useState<boolean>(false);
   const [page, setPage] = useState(1);
-  const pageSize = 25;
+  const [pageSize, setPageSize] = useState(10);
+  const [totalRows, setTotalRows] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
 
   const effectiveSearch = searchTerm || globalSearch || '';
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(effectiveSearch), 220);
+    return () => clearTimeout(t);
+  }, [effectiveSearch]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [statusTab, methodFilter, debouncedSearch, excludeTests, dateRange, customDateRange]);
 
   const loadPayments = useCallback(async () => {
     setIsLoading(true);
@@ -74,8 +87,12 @@ export const RazorpayPaymentsView: React.FC = () => {
         themeLabApi.getRawRazorpayPayments({
           status: statusTab,
           method: methodFilter,
-          search: effectiveSearch || undefined,
+          search: debouncedSearch || undefined,
           excludeTests,
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+          page,
+          limit: pageSize,
         }),
         themeLabApi.getJourneyAnalytics({
           excludeTests,
@@ -85,16 +102,20 @@ export const RazorpayPaymentsView: React.FC = () => {
       ]);
       setRows(Array.isArray(rawRes?.data) ? rawRes.data : []);
       setSummary(rawRes?.summary || {});
+      setTotalRows(Number(rawRes?.pagination?.total ?? rawRes?.summary?.total_payments ?? 0));
+      setTotalPages(Math.max(1, Number(rawRes?.pagination?.totalPages || 1)));
       setAnalytics(aRes || null);
     } catch {
       setHasError(true);
       setRows([]);
       setSummary({});
+      setTotalRows(0);
+      setTotalPages(1);
       setAnalytics(null);
     } finally {
       setIsLoading(false);
     }
-  }, [statusTab, methodFilter, effectiveSearch, excludeTests, dateRange, customDateRange]);
+  }, [statusTab, methodFilter, debouncedSearch, excludeTests, dateRange, customDateRange, page, pageSize]);
 
   useEffect(() => {
     loadPayments();
@@ -155,17 +176,28 @@ export const RazorpayPaymentsView: React.FC = () => {
     [dailySeries],
   );
 
-  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
   const safePage = Math.min(page, totalPages);
-  const visibleRows = rows.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const visibleRows = rows;
 
   const handleMethodSelect = (m: string) => {
     setMethodFilter(m);
     setPage(1);
   };
 
-  const handleExport = () => {
-    const out = rows.map((r) => ({
+  const handleExport = async () => {
+    const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
+    const fullRes = await themeLabApi.getRawRazorpayPayments({
+      status: statusTab,
+      method: methodFilter,
+      search: debouncedSearch || undefined,
+      excludeTests,
+      startDate: startDate || undefined,
+      endDate: endDate || undefined,
+      page: 1,
+      limit: 10000,
+    });
+    const exportSource: any[] = Array.isArray(fullRes?.data) ? fullRes.data : rows;
+    const out = exportSource.map((r) => ({
       'Payment ID': r.razorpay_payment_id,
       'Order ID': r.order_id,
       Status: (r.status || '').toUpperCase(),
@@ -356,6 +388,21 @@ export const RazorpayPaymentsView: React.FC = () => {
               />
             </div>
 
+            <select
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setPage(1);
+              }}
+              className="px-2.5 py-1.5 rounded-xl bg-[#f8fafc] border border-[#cbd5e1] text-xs font-semibold text-[#1e1b4b]"
+              aria-label="Rows per page"
+            >
+              <option value={10}>Show: 10</option>
+              <option value={15}>Show: 15</option>
+              <option value={25}>Show: 25</option>
+              <option value={50}>Show: 50</option>
+            </select>
+
             <button
               type="button"
               onClick={loadPayments}
@@ -376,8 +423,15 @@ export const RazorpayPaymentsView: React.FC = () => {
           </div>
         </div>
 
-        <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
-          <table className="w-full text-left text-xs">
+        <div className="relative overflow-x-auto max-h-[560px] overflow-y-auto">
+          <TableLoadingOverlay
+            isLoading={isLoading}
+            hasRows={visibleRows.length > 0}
+            page={safePage}
+            totalPages={totalPages}
+            label={`Fetching ${pageSize} Razorpay records from database...`}
+          />
+          <table className={`w-full text-left text-xs transition-all duration-200 ${isLoading && visibleRows.length > 0 ? 'blur-[2.5px] opacity-55 pointer-events-none select-none' : ''}`}>
             <thead className="sticky top-0 bg-[#f8fafc] text-[#1e1b4b] uppercase text-[10.5px] font-semibold border-b border-[#e2e8f0] z-10">
               <tr>
                 <th className="py-3 px-4">Payment &amp; Order ID</th>
@@ -393,7 +447,7 @@ export const RazorpayPaymentsView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#f1f5f9]">
-              {isLoading ? (
+              {isLoading && visibleRows.length === 0 ? (
                 <tr>
                   <td colSpan={10} className="py-12 text-center font-semibold text-[#334155]">
                     Loading live Razorpay transactions...
@@ -491,31 +545,15 @@ export const RazorpayPaymentsView: React.FC = () => {
           </table>
         </div>
 
-        <div className="p-3.5 border-t border-slate-100 bg-[#f8fafc] flex items-center justify-between text-xs font-semibold text-[#1e1b4b]">
-          <span>
-            Showing {rows.length > 0 ? (safePage - 1) * pageSize + 1 : 0}–
-            {Math.min(safePage * pageSize, rows.length)} of {rows.length} raw transactions
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              disabled={safePage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="px-3 py-1 rounded-lg border border-[#cbd5e1] bg-white disabled:opacity-40 hover:bg-slate-50"
-            >
-              Prev
-            </button>
-            <span className="tabular-nums">
-              {safePage} / {totalPages}
-            </span>
-            <button
-              disabled={safePage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="px-3 py-1 rounded-lg border border-[#cbd5e1] bg-white disabled:opacity-40 hover:bg-slate-50"
-            >
-              Next
-            </button>
-          </div>
-        </div>
+        <ServerPaginationFooter
+          page={safePage}
+          totalPages={totalPages}
+          total={totalRows}
+          pageSize={pageSize}
+          noun="raw transactions"
+          isLoading={isLoading}
+          onPageChange={setPage}
+        />
       </div>
     </div>
   );

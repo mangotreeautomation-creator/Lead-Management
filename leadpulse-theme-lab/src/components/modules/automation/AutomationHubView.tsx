@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { themeLabApi } from '../../../lib/api';
 import { useApp } from '../../../context/AppContext';
+import { buildPathForModule, parseRouteUrl, scrollMainCanvasToTop, syncBrowserUrl } from '../../../lib/routeSync';
 import {
   Activity,
   AlertOctagon,
@@ -448,9 +449,28 @@ function extractStudioFromWorkflow(wf: any, defaultRecipients: StudioRecipient[]
 
 export const AutomationHubView: React.FC = () => {
   const { setActiveModule } = useApp();
-  const [pageMode, setPageMode] = useState<PageMode>('HUB');
-  const [hubTab, setHubTab] = useState<HubTab>('PIPELINES');
+  const [pageMode, setPageMode] = useState<PageMode>(() => {
+    if (typeof window === 'undefined') return 'HUB';
+    const p = parseRouteUrl(window.location.pathname, window.location.search);
+    return p.subSegment === 'builder' ? 'STUDIO' : 'HUB';
+  });
+  const [hubTab, setHubTab] = useState<HubTab>(() => {
+    if (typeof window === 'undefined') return 'PIPELINES';
+    const seg = (parseRouteUrl(window.location.pathname).subSegment || '').toUpperCase();
+    return seg === 'TEMPLATES' || seg === 'EXECUTIONS' || seg === 'GATEWAYS' ? (seg as HubTab) : 'PIPELINES';
+  });
+
   const [studioStep, setStudioStep] = useState<1 | 2>(1);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sub = pageMode === 'STUDIO' ? 'builder' : hubTab === 'PIPELINES' ? undefined : hubTab.toLowerCase();
+    syncBrowserUrl(buildPathForModule('automation', sub), {
+      replace: true,
+      title: `LeadPulse · Automation Hub${sub ? ` (${sub})` : ''}`,
+    });
+    scrollMainCanvasToTop();
+  }, [pageMode, hubTab, studioStep]);
   const [studioPreviewChannel, setStudioPreviewChannel] = useState<PreviewChannel>('SPLIT');
   const [dossierChannel, setDossierChannel] = useState<PreviewChannel>('SPLIT');
   const [showTemplateEditor, setShowTemplateEditor] = useState(false);
@@ -646,6 +666,11 @@ export const AutomationHubView: React.FC = () => {
         startBound = minusDt(59);
         endBound = todayStr;
         scopeDesc = `Last 60 Days (${startBound} – ${todayStr})`;
+      } else if (cfg.dataScope === 'CUSTOM_DAYS') {
+        const daysCount = Math.max(1, Number(cfg.customDays || cfg.customSchedules?.[0]?.days || 1));
+        startBound = minusDt(daysCount - 1);
+        endBound = todayStr;
+        scopeDesc = daysCount === 1 ? `Today (${todayStr})` : `Last ${daysCount} Days (${startBound} – ${todayStr})`;
       } else if (cfg.dataScope === 'CUSTOM_RANGE' && cfg.customStart && cfg.customEnd) {
         startBound = cfg.customStart;
         endBound = cfg.customEnd;
@@ -663,10 +688,11 @@ export const AutomationHubView: React.FC = () => {
 
       const gross = Math.round(slice.reduce((s, d) => s + Number(d.revenue || 0), 0));
       const spend = Math.round(slice.reduce((s, d) => s + Number(d.spend || 0), 0));
+      const gatewayCost = slice.reduce((s, d) => s + Number(d.gateway_cost || 0), 0);
       const buyers = slice.reduce((s, d) => s + Number(d.captured || 0), 0);
       const failed = slice.reduce((s, d) => s + Number(d.failed_only || 0), 0);
       const ratio = liveMetrics.grossRevenue > 0 ? gross / liveMetrics.grossRevenue : 0;
-      const netSet = Math.round(liveMetrics.netSettlement * ratio);
+      const netSet = gatewayCost > 0 || gross > 0 ? Math.round(gross - gatewayCost) : Math.round(liveMetrics.netSettlement * ratio);
       const netProfit = Math.round(gross - spend);
       const roas = spend > 0 ? Number((gross / spend).toFixed(2)) : 0;
       const aiCalled = gross === 0 && failed === 0 ? 0 : Math.round(liveMetrics.aiCalled * ratio);
@@ -1994,6 +2020,23 @@ export const AutomationHubView: React.FC = () => {
                       )}
                       <option value="ALL_TIME">All Time (Full Dataset)</option>
                     </select>
+                    {studioConfig.dataScope === 'CUSTOM_DAYS' && (
+                      <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[#6d28d9] font-semibold">
+                        <span>Days (From Today Backward):</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={studioConfig.customDays}
+                          onChange={(e) => {
+                            const n = Math.max(1, Math.min(365, parseInt(e.target.value || '1', 10) || 1));
+                            setStudioConfig((prev) => ({ ...prev, customDays: n, dataScope: 'CUSTOM_DAYS' }));
+                          }}
+                          className="w-16 rounded-lg border border-violet-200 bg-violet-50/60 px-2 py-0.5 text-xs font-bold text-[#1e1b4b]"
+                        />
+                        <span>days</span>
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -2107,17 +2150,28 @@ export const AutomationHubView: React.FC = () => {
 
                 {studioConfig.channels.emailHtml && !smtpInfo.verified && (
                   <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div className="text-[11px] text-amber-900">
+                    <div className="text-[11px] text-amber-900 space-y-1">
                       <span className="font-bold block">Gmail SMTP App Password Required ({smtpInfo.user || 'Alfaz@mangotreetech.com'})</span>
-                      Google rejects normal login passwords for SMTP. Paste your 16-char Google App Password to verify live email sending:
+                      <span>
+                        Aapka normal Gmail password SMTP par Google reject karta hai. Pehle 2-Step Verification ON karein, phir{' '}
+                        <a
+                          href="https://myaccount.google.com/apppasswords"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="underline font-bold text-amber-950"
+                        >
+                          Google App Passwords →
+                        </a>{' '}
+                        se 16-letter App Password banakar yahan paste karein.
+                      </span>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <input
                         type="password"
                         value={smtpAppPass}
                         onChange={(e) => setSmtpAppPass(e.target.value)}
-                        placeholder="16-char App Password"
-                        className="w-40 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-[#0f172a]"
+                        placeholder="16-letter App Password"
+                        className="w-44 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-[#0f172a]"
                       />
                       <button
                         type="button"

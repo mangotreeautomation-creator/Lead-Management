@@ -15,20 +15,130 @@ function normPhone(raw: any): string | null {
 }
 
 function parseNotesUtm(notes: any) {
-  const n = notes && typeof notes === 'object' ? notes : {};
-  let utm: any = {};
+  let n: any = {};
+  if (notes && typeof notes === 'object' && !Array.isArray(notes)) {
+    n = notes;
+  } else if (typeof notes === 'string') {
+    try {
+      const parsed = JSON.parse(notes);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) n = parsed;
+    } catch {
+      n = {};
+    }
+  }
+
+  let parsedDetails: any = {};
   if (n.utm_details) {
     if (typeof n.utm_details === 'string') {
       try {
-        utm = JSON.parse(n.utm_details);
+        const p = JSON.parse(n.utm_details);
+        if (p && typeof p === 'object') parsedDetails = p;
       } catch {
-        utm = {};
+        parsedDetails = {};
       }
     } else if (typeof n.utm_details === 'object') {
-      utm = n.utm_details;
+      parsedDetails = n.utm_details;
     }
   }
-  return { n, utm };
+
+  // Merge top-level legacy UTM keys (used in Feb–Sep pre-November rows) with utm_details (Sep–Nov+)
+  const topLevelUtm: Record<string, any> = {};
+  for (const key of [
+    'utm_source',
+    'utm_medium',
+    'utm_campaign',
+    'utm_term',
+    'utm_content',
+    'utm_id',
+    'utm_platform',
+    'ad_id',
+  ]) {
+    if (n[key] && String(n[key]).trim() && String(n[key]).trim().toLowerCase() !== 'organic / none') {
+      topLevelUtm[key] = n[key];
+    }
+  }
+
+  return { n, utm: { ...topLevelUtm, ...parsedDetails } };
+}
+
+function resolveIdentityFromPaymentRow(r: any) {
+  const { n, utm } = parseNotesUtm(r.notes);
+  const ph = normPhone(n.phone_number || n.customer_phone || n.phone || r.contact);
+  const rawEmail = String(n.email_id || n.customer_email || n.email || r.email || '').trim().toLowerCase();
+  const email = rawEmail && rawEmail !== 'n/a' && rawEmail !== 'na' && rawEmail.includes('@') ? rawEmail : null;
+  const custId = n.unique_customer_id ? String(n.unique_customer_id).trim() : null;
+  const journeyKey = ph
+    ? `ph:${ph}`
+    : custId
+      ? `cid:${custId}`
+      : email
+        ? `em:${email}`
+        : `pay:${r.razorpay_payment_id}`;
+  return { n, utm, ph, email, custId, journeyKey };
+}
+
+function isUpgradePaymentRow(r: any, n: any): boolean {
+  const prod = String(n.product || '').toLowerCase();
+  const ptype = String(n.payment_type || '').toLowerCase();
+  const desc = String(r.description || '').toLowerCase();
+  return (
+    prod === 'upgrade' ||
+    ptype.includes('upgrade') ||
+    Boolean(n.upgrade_type) ||
+    Boolean(n.base_payment_id) ||
+    Boolean(n.base_order_id) ||
+    desc.includes('consultation upgrade')
+  );
+}
+
+function isInternalTestRow(r: any, n: any, ph: string | null, email: string | null): boolean {
+  const amt = Number(r.amount_inr != null ? r.amount_inr : Number(r.amount || 0) / 100);
+  if (amt <= 1) return true;
+  if (email && (email.includes('@mangotreetech.com') || email === 'test@gmail.com' || email === 'imwork4u@gmail.com')) {
+    return true;
+  }
+  if (ph && ['6666666666', '4656565757'].includes(ph)) return true;
+  const nm = String(n.full_name || n.customer_name || n.name || '').trim().toLowerCase();
+  if (nm === 'test') return true;
+  return false;
+}
+
+interface MetaIndexMaps {
+  metaByAdName: Map<string, any[]>;
+  metaByAdsetId: Map<string, any[]>;
+  metaByAdId: Map<string, any[]>;
+  metaByCampaignName: Map<string, any[]>;
+}
+
+function indexMetaRows(rows: any[]): MetaIndexMaps {
+  const metaByAdName = new Map<string, any[]>();
+  const metaByAdsetId = new Map<string, any[]>();
+  const metaByAdId = new Map<string, any[]>();
+  const metaByCampaignName = new Map<string, any[]>();
+
+  for (const m of rows) {
+    if (m.ad_name) {
+      const k = String(m.ad_name).trim().toLowerCase();
+      if (!metaByAdName.has(k)) metaByAdName.set(k, []);
+      metaByAdName.get(k)!.push(m);
+    }
+    if (m.adset_id) {
+      const k = String(m.adset_id).trim();
+      if (!metaByAdsetId.has(k)) metaByAdsetId.set(k, []);
+      metaByAdsetId.get(k)!.push(m);
+    }
+    if (m.ad_id) {
+      const k = String(m.ad_id).trim();
+      if (!metaByAdId.has(k)) metaByAdId.set(k, []);
+      metaByAdId.get(k)!.push(m);
+    }
+    if (m.campaign_name) {
+      const k = String(m.campaign_name).trim().toLowerCase();
+      if (!metaByCampaignName.has(k)) metaByCampaignName.set(k, []);
+      metaByCampaignName.get(k)!.push(m);
+    }
+  }
+  return { metaByAdName, metaByAdsetId, metaByAdId, metaByCampaignName };
 }
 
 export interface JourneyFilterParams {
@@ -53,6 +163,8 @@ export interface JourneyFilterParams {
   search?: string;
   startDate?: string;
   endDate?: string;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
 }
 
 export class JourneysService {
@@ -137,8 +249,15 @@ export class JourneysService {
       ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS ai_last_called_at TIMESTAMPTZ;
       ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS ai_recovery_link_sent BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS ai_recovered_revenue_inr NUMERIC(12, 2) NOT NULL DEFAULT 0;
+      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS coupon_applied VARCHAR(120);
+      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS customer_location VARCHAR(150);
+      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS primary_challenge TEXT;
+      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS date_of_birth VARCHAR(60);
+      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS gender VARCHAR(40);
+      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS base_reference_id VARCHAR(120);
       CREATE INDEX IF NOT EXISTS cj_final_status_idx ON customer_journeys (final_status);
       CREATE INDEX IF NOT EXISTS cj_last_attempt_idx ON customer_journeys (last_attempt_at DESC);
+      CREATE INDEX IF NOT EXISTS cj_captured_at_idx ON customer_journeys (captured_at DESC);
       CREATE INDEX IF NOT EXISTS cj_funnel_idx ON customer_journeys (landing_funnel);
       CREATE INDEX IF NOT EXISTS cj_campaign_idx ON customer_journeys (meta_campaign_id);
       CREATE INDEX IF NOT EXISTS cj_adset_idx ON customer_journeys (meta_adset_id);
@@ -148,6 +267,719 @@ export class JourneysService {
     `);
   }
 
+  private buildJourneyRecord(
+    journeyKey: string,
+    attempts: any[],
+    metaMaps: MetaIndexMaps,
+    existingAi?: any
+  ) {
+    attempts.sort((a, b) => new Date(a.razorpay_created_at).getTime() - new Date(b.razorpay_created_at).getTime());
+    const first = attempts[0];
+    const latest = attempts[attempts.length - 1];
+
+    const capturedRows = attempts.filter((a) => a.status === 'captured');
+    const refundedRows = attempts.filter((a) => a.status === 'refunded');
+    const failedRows = attempts.filter((a) => a.status === 'failed');
+
+    let uniqueCustomerId: string | null = null;
+    let customerName = 'Direct QR / Unknown';
+    let phoneNumber: string | null = null;
+    let emailId: string | null = null;
+    let landingFunnel: string | null = null;
+    let reportLanguage: string | null = null;
+    let propertyType: string | null = null;
+    let entranceDirection: string | null = null;
+    let addonName: string | null = null;
+    let couponApplied: string | null = null;
+    let customerLocation: string | null = null;
+    let primaryChallenge: string | null = null;
+    let dateOfBirth: string | null = null;
+    let gender: string | null = null;
+    let baseReferenceId: string | null = null;
+    let isInternalTest = false;
+
+    let bestUtm: any = null;
+    let utmFromLatest = false;
+
+    for (let i = 0; i < attempts.length; i++) {
+      const row = attempts[i];
+      const { n, utm, ph, email, custId } = resolveIdentityFromPaymentRow(row);
+      if (custId) uniqueCustomerId = custId;
+      if (n.full_name || n.customer_name || n.name) {
+        customerName = String(n.full_name || n.customer_name || n.name).trim();
+      }
+      if (ph) phoneNumber = `+91${ph}`;
+      if (email) emailId = email;
+
+      const rowFunnel =
+        n.route ||
+        n.campaign ||
+        n.origin_funnel ||
+        n.url_code ||
+        (String(n.payment_type || '').includes('sales_team')
+          ? 'sales_team'
+          : String(n.payment_type || '').includes('form_checkout')
+            ? 'form_checkout'
+            : null);
+      if (rowFunnel) landingFunnel = String(rowFunnel).trim().toLowerCase();
+
+      if (n.report_language) reportLanguage = String(n.report_language).trim();
+      if (n.property_type) propertyType = String(n.property_type).trim();
+      if (n.entrance_direction) entranceDirection = String(n.entrance_direction).trim();
+      if (n.addon && n.addon !== 'None') addonName = String(n.addon).trim();
+      if (n.upgrade_type && !addonName) addonName = String(n.upgrade_type).trim();
+      if (n.coupon_applied && String(n.coupon_applied).trim() !== 'None') {
+        couponApplied = String(n.coupon_applied).trim();
+      }
+      if (n.current_location) customerLocation = String(n.current_location).trim();
+      if (n.primary_challenge) primaryChallenge = String(n.primary_challenge).trim();
+      if (n.date_of_birth) dateOfBirth = String(n.date_of_birth).trim();
+      if (n.gender && n.gender !== 'N/A') gender = String(n.gender).trim();
+      if (n.original_payment_id || n.base_payment_id || n.base_order_id) {
+        baseReferenceId = String(n.original_payment_id || n.base_payment_id || n.base_order_id).trim();
+      }
+
+      if (isInternalTestRow(row, n, ph, email)) {
+        isInternalTest = true;
+      }
+
+      if (utm && (utm.utm_content || utm.utm_term || utm.utm_campaign || utm.utm_medium || utm.utm_source)) {
+        bestUtm = { ...utm, _attemptDate: row.razorpay_created_at };
+        utmFromLatest = i === attempts.length - 1;
+      }
+    }
+
+    if (!landingFunnel && first.description === 'QRv2 Payment') landingFunnel = 'qr_direct';
+    else if (!landingFunnel && first.description === 'Wallet Top-up') landingFunnel = 'wallet_topup';
+
+    const baseCaptured = capturedRows.filter((r) => !isUpgradePaymentRow(r, parseNotesUtm(r.notes).n));
+    const baseFailed = failedRows.filter((r) => !isUpgradePaymentRow(r, parseNotesUtm(r.notes).n));
+    const upgCaptured = capturedRows.filter((r) => isUpgradePaymentRow(r, parseNotesUtm(r.notes).n));
+    const upgFailed = failedRows.filter((r) => isUpgradePaymentRow(r, parseNotesUtm(r.notes).n));
+    const bumpCaptured = capturedRows.some((r) => {
+      const { n } = parseNotesUtm(r.notes);
+      return n.bump === 'true' || (n.addon && n.addon !== 'None');
+    });
+
+    const baseReportAmount = baseCaptured.reduce((s, r) => s + Number(r.amount_inr || 0), 0);
+    const upgradeAmount = upgCaptured.reduce((s, r) => s + Number(r.amount_inr || 0), 0);
+
+    const baseReportStatus = baseCaptured.length > 0 ? 'CAPTURED' : baseFailed.length > 0 ? 'FAILED' : 'SKIPPED';
+    const upgradeStatus =
+      upgCaptured.length > 0
+        ? 'CAPTURED'
+        : bumpCaptured
+          ? 'BUMP_CAPTURED'
+          : upgFailed.length > 0
+            ? 'FAILED'
+            : 'NOT_TAKEN';
+
+    let productPlan = 'Vastu Report (₹1,499)';
+    if (isInternalTest) productPlan = 'Internal Test (₹1)';
+    else if (first.description === 'QRv2 Payment') productPlan = 'QRv2 Direct Payment';
+    else if (first.description === 'Wallet Top-up') productPlan = 'Wallet Top-up';
+    else if (baseCaptured.length > 0 && upgCaptured.length > 0) productPlan = 'Report + Upgrade';
+    else if (baseCaptured.length > 0 && bumpCaptured) productPlan = 'Report + Consultation Bump';
+    else if (upgCaptured.length > 0 && baseCaptured.length === 0) productPlan = 'Direct Upgrade Only';
+    else if (baseCaptured.length === 0 && upgFailed.length > 0) productPlan = 'Upgrade Attempt (Failed)';
+    else if (capturedRows.length > 0 && capturedRows[0].amount_inr) {
+      const firstAmt = Math.round(Number(capturedRows[0].amount_inr));
+      if (firstAmt !== 1499) productPlan = `${capturedRows[0].description || 'Vastu Report'} (₹${firstAmt})`;
+    }
+
+    const finalStatus =
+      capturedRows.length > 0 ? 'CAPTURED' : refundedRows.length > 0 ? 'REFUNDED' : 'FAILED';
+    const lastAttemptStatus =
+      latest.status === 'captured' ? 'CAPTURED' : latest.status === 'refunded' ? 'REFUNDED' : 'FAILED';
+    const recoveredAfterFailure = finalStatus === 'CAPTURED' && failedRows.length > 0;
+
+    const totalCapturedRevenue = capturedRows.reduce((s, r) => s + Number(r.amount_inr || 0), 0);
+    const totalFee = capturedRows.reduce((s, r) => s + Number(r.fee || 0) / 100, 0);
+    const totalTax = capturedRows.reduce((s, r) => s + Number(r.tax || 0) / 100, 0);
+    const totalNet = Math.max(0, totalCapturedRevenue - totalFee - totalTax);
+    const refundAmt = attempts.reduce((s, r) => s + Number(r.amount_refunded || 0) / 100, 0);
+    const refundStatus = attempts.find((r) => r.refund_status)?.refund_status || null;
+
+    const primaryPayRow = capturedRows.length > 0 ? capturedRows[capturedRows.length - 1] : latest;
+    const lastFailRow = failedRows.length > 0 ? failedRows[failedRows.length - 1] : null;
+    const lastFailureReason = lastFailRow
+      ? [lastFailRow.error_code, lastFailRow.error_reason, lastFailRow.error_description].filter(Boolean).join(' — ') ||
+        'Payment Failed'
+      : null;
+
+    let attributionStatus = isInternalTest ? 'INTERNAL_TEST' : 'NO_UTM';
+    let utmSource: string | null = null;
+    let placement: string | null = null;
+    let metaCampaignId: string | null = null;
+    let metaCampaignName: string | null = null;
+    let metaAdsetId: string | null = null;
+    let metaAdsetName: string | null = null;
+    let metaAdId: string | null = null;
+    let metaAdName: string | null = null;
+    let metaCreativeId: string | null = null;
+    let metaCreativeName: string | null = null;
+    let metaThumbnailUrl: string | null = null;
+    let adDaySpend = 0;
+    let adDayImpressions = 0;
+    let adDayClicks = 0;
+    let rawUtmCampaign: string | null = null;
+
+    if (bestUtm) {
+      utmSource = bestUtm.utm_source || 'FB';
+      placement = bestUtm.utm_medium || null;
+      rawUtmCampaign = bestUtm.utm_campaign || null;
+
+      const utmContent = String(bestUtm.utm_content || '').trim();
+      const utmTerm = String(bestUtm.utm_term || '').trim();
+      const utmAdId = String(bestUtm.ad_id || '').trim();
+      const utmCamp = String(rawUtmCampaign || '').trim();
+
+      if (utmContent.includes('{{') || (utmCamp && utmCamp.includes('{{'))) {
+        if (!isInternalTest) attributionStatus = 'MACRO_UNEXPANDED';
+      } else {
+        const matchedByAdName = utmContent ? metaMaps.metaByAdName.get(utmContent.toLowerCase()) : undefined;
+        const matchedByAdId = utmAdId ? metaMaps.metaByAdId.get(utmAdId) : undefined;
+        const matchedByAdsetId = utmTerm ? metaMaps.metaByAdsetId.get(utmTerm) : undefined;
+        const matchedByCampaignName = utmCamp ? metaMaps.metaByCampaignName.get(utmCamp.toLowerCase()) : undefined;
+        const candidates = matchedByAdName || matchedByAdId || matchedByAdsetId || matchedByCampaignName || null;
+
+        if (candidates && candidates.length > 0) {
+          const targetDate = new Date(bestUtm._attemptDate).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+          const sameDay = candidates.find((m) => new Date(m.date_start).toISOString().slice(0, 10) === targetDate);
+          const ref = sameDay || candidates[candidates.length - 1];
+
+          metaCampaignId = ref.campaign_id;
+          metaCampaignName = ref.campaign_name;
+          metaAdsetId = ref.adset_id;
+          metaAdsetName = ref.adset_name;
+          if (matchedByAdName || matchedByAdId) {
+            metaAdId = ref.ad_id;
+            metaAdName = ref.ad_name;
+            metaCreativeId = ref.creative_id;
+            metaCreativeName = ref.creative_name;
+            metaThumbnailUrl = ref.thumbnail_url;
+          }
+          adDaySpend = Number(ref.spend || 0);
+          adDayImpressions = Number(ref.impressions || 0);
+          adDayClicks = Number(ref.clicks || 0);
+
+          if (!isInternalTest) {
+            attributionStatus = utmFromLatest || attempts.length === 1 ? 'DIRECT_META_MATCH' : 'INHERITED_JOURNEY_MATCH';
+          }
+        } else if (!isInternalTest) {
+          attributionStatus = 'LEGACY_CAMPAIGN';
+        }
+      }
+    }
+
+    const timeline = attempts.map((a) => {
+      const parsed = parseNotesUtm(a.notes).n;
+      return {
+        paymentId: a.razorpay_payment_id,
+        orderId: a.order_id,
+        status: a.status,
+        amountInr: Number(a.amount_inr || 0),
+        product: isUpgradePaymentRow(a, parsed) ? 'upgrade' : parsed.product || 'report',
+        paymentType: parsed.payment_type || null,
+        method: a.method,
+        vpaOrBank: a.vpa || a.bank || a.wallet || null,
+        feeInr: Number(a.fee || 0) / 100,
+        taxInr: Number(a.tax || 0) / 100,
+        errorCode: a.error_code,
+        errorDescription: a.error_description || a.error_reason,
+        createdAt: a.razorpay_created_at,
+        notes: parsed,
+      };
+    });
+
+    const defaultAiStatus = failedRows.length > 0 && finalStatus === 'FAILED' ? 'NOT_CALLED' : 'NOT_REQUIRED';
+
+    return {
+      finalStatus,
+      values: [
+        journeyKey,
+        uniqueCustomerId,
+        customerName,
+        phoneNumber,
+        emailId,
+        isInternalTest,
+        landingFunnel,
+        reportLanguage,
+        propertyType,
+        entranceDirection,
+        productPlan,
+        baseReportStatus,
+        baseReportAmount.toFixed(2),
+        upgradeStatus,
+        upgradeAmount.toFixed(2),
+        addonName,
+        attempts.length,
+        capturedRows.length,
+        failedRows.length,
+        finalStatus,
+        lastAttemptStatus,
+        recoveredAfterFailure,
+        lastFailureReason,
+        totalCapturedRevenue.toFixed(2),
+        totalFee.toFixed(2),
+        totalTax.toFixed(2),
+        totalNet.toFixed(2),
+        refundAmt.toFixed(2),
+        refundStatus,
+        primaryPayRow.method || null,
+        primaryPayRow.vpa || primaryPayRow.bank || primaryPayRow.wallet || null,
+        primaryPayRow.order_id || latest.order_id || null,
+        primaryPayRow.razorpay_payment_id || latest.razorpay_payment_id,
+        JSON.stringify(attempts.map((a) => a.razorpay_payment_id)),
+        attributionStatus,
+        utmSource,
+        placement,
+        metaCampaignId,
+        metaCampaignName,
+        metaAdsetId,
+        metaAdsetName,
+        metaAdId,
+        metaAdName,
+        metaCreativeId,
+        metaCreativeName,
+        metaThumbnailUrl,
+        adDaySpend.toFixed(2),
+        adDayImpressions,
+        adDayClicks,
+        rawUtmCampaign,
+        first.razorpay_created_at,
+        latest.razorpay_created_at,
+        capturedRows.length > 0 ? capturedRows[0].razorpay_created_at : null,
+        JSON.stringify(timeline),
+        existingAi?.ai_call_status || defaultAiStatus,
+        existingAi?.ai_call_attempts ?? 0,
+        existingAi?.ai_call_duration_sec ?? 0,
+        existingAi?.ai_call_outcome || null,
+        existingAi?.ai_call_summary || null,
+        existingAi?.ai_call_recording_url || null,
+        existingAi?.ai_last_called_at || null,
+        existingAi?.ai_recovery_link_sent ?? false,
+        existingAi?.ai_recovered_revenue_inr ?? 0,
+        couponApplied,
+        customerLocation,
+        primaryChallenge,
+        dateOfBirth,
+        gender,
+        baseReferenceId,
+      ],
+    };
+  }
+
+  private async upsertCustomerJourneyRecord(client: any, values: any[]) {
+    await client.query(
+      `INSERT INTO customer_journeys (
+        journey_key, unique_customer_id, customer_name, phone_number, email_id, is_internal_test,
+        landing_funnel, report_language, property_type, entrance_direction,
+        product_plan, base_report_status, base_report_amount_inr, upgrade_status, upgrade_amount_inr, addon_name,
+        total_attempts_count, captured_attempts_count, failed_attempts_count, final_status, last_attempt_status, recovered_after_failure, last_failure_reason,
+        total_captured_revenue_inr, total_fee_inr, total_tax_inr, total_net_revenue_inr, refund_amount_inr, refund_status,
+        payment_method, payment_vpa_or_bank, latest_razorpay_order_id, latest_razorpay_payment_id, all_payment_ids,
+        attribution_status, utm_source, placement, meta_campaign_id, meta_campaign_name, meta_adset_id, meta_adset_name,
+        meta_ad_id, meta_ad_name, meta_creative_id, meta_creative_name, meta_thumbnail_url,
+        ad_day_spend_inr, ad_day_impressions, ad_day_clicks, raw_utm_campaign,
+        first_attempt_at, last_attempt_at, captured_at, attempts_timeline,
+        ai_call_status, ai_call_attempts, ai_call_duration_sec, ai_call_outcome,
+        ai_call_summary, ai_call_recording_url, ai_last_called_at,
+        ai_recovery_link_sent, ai_recovered_revenue_inr,
+        coupon_applied, customer_location, primary_challenge, date_of_birth, gender, base_reference_id
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,
+        $7,$8,$9,$10,
+        $11,$12,$13,$14,$15,$16,
+        $17,$18,$19,$20,$21,$22,$23,
+        $24,$25,$26,$27,$28,$29,
+        $30,$31,$32,$33,$34,
+        $35,$36,$37,$38,$39,$40,$41,
+        $42,$43,$44,$45,$46,
+        $47,$48,$49,$50,
+        $51,$52,$53,$54,
+        $55,$56,$57,$58,$59,$60,$61,$62,$63,
+        $64,$65,$66,$67,$68,$69
+      )
+      ON CONFLICT (journey_key) DO UPDATE SET
+        unique_customer_id = EXCLUDED.unique_customer_id,
+        customer_name = EXCLUDED.customer_name,
+        phone_number = EXCLUDED.phone_number,
+        email_id = EXCLUDED.email_id,
+        is_internal_test = EXCLUDED.is_internal_test,
+        landing_funnel = EXCLUDED.landing_funnel,
+        report_language = EXCLUDED.report_language,
+        property_type = EXCLUDED.property_type,
+        entrance_direction = EXCLUDED.entrance_direction,
+        product_plan = EXCLUDED.product_plan,
+        base_report_status = EXCLUDED.base_report_status,
+        base_report_amount_inr = EXCLUDED.base_report_amount_inr,
+        upgrade_status = EXCLUDED.upgrade_status,
+        upgrade_amount_inr = EXCLUDED.upgrade_amount_inr,
+        addon_name = EXCLUDED.addon_name,
+        total_attempts_count = EXCLUDED.total_attempts_count,
+        captured_attempts_count = EXCLUDED.captured_attempts_count,
+        failed_attempts_count = EXCLUDED.failed_attempts_count,
+        final_status = EXCLUDED.final_status,
+        last_attempt_status = EXCLUDED.last_attempt_status,
+        recovered_after_failure = EXCLUDED.recovered_after_failure,
+        last_failure_reason = EXCLUDED.last_failure_reason,
+        total_captured_revenue_inr = EXCLUDED.total_captured_revenue_inr,
+        total_fee_inr = EXCLUDED.total_fee_inr,
+        total_tax_inr = EXCLUDED.total_tax_inr,
+        total_net_revenue_inr = EXCLUDED.total_net_revenue_inr,
+        refund_amount_inr = EXCLUDED.refund_amount_inr,
+        refund_status = EXCLUDED.refund_status,
+        payment_method = EXCLUDED.payment_method,
+        payment_vpa_or_bank = EXCLUDED.payment_vpa_or_bank,
+        latest_razorpay_order_id = EXCLUDED.latest_razorpay_order_id,
+        latest_razorpay_payment_id = EXCLUDED.latest_razorpay_payment_id,
+        all_payment_ids = EXCLUDED.all_payment_ids,
+        attribution_status = EXCLUDED.attribution_status,
+        utm_source = EXCLUDED.utm_source,
+        placement = EXCLUDED.placement,
+        meta_campaign_id = EXCLUDED.meta_campaign_id,
+        meta_campaign_name = EXCLUDED.meta_campaign_name,
+        meta_adset_id = EXCLUDED.meta_adset_id,
+        meta_adset_name = EXCLUDED.meta_adset_name,
+        meta_ad_id = EXCLUDED.meta_ad_id,
+        meta_ad_name = EXCLUDED.meta_ad_name,
+        meta_creative_id = EXCLUDED.meta_creative_id,
+        meta_creative_name = EXCLUDED.meta_creative_name,
+        meta_thumbnail_url = EXCLUDED.meta_thumbnail_url,
+        ad_day_spend_inr = EXCLUDED.ad_day_spend_inr,
+        ad_day_impressions = EXCLUDED.ad_day_impressions,
+        ad_day_clicks = EXCLUDED.ad_day_clicks,
+        raw_utm_campaign = EXCLUDED.raw_utm_campaign,
+        first_attempt_at = EXCLUDED.first_attempt_at,
+        last_attempt_at = EXCLUDED.last_attempt_at,
+        captured_at = EXCLUDED.captured_at,
+        attempts_timeline = EXCLUDED.attempts_timeline,
+        ai_call_status = EXCLUDED.ai_call_status,
+        ai_call_attempts = EXCLUDED.ai_call_attempts,
+        ai_call_duration_sec = EXCLUDED.ai_call_duration_sec,
+        ai_call_outcome = EXCLUDED.ai_call_outcome,
+        ai_call_summary = EXCLUDED.ai_call_summary,
+        ai_call_recording_url = EXCLUDED.ai_call_recording_url,
+        ai_last_called_at = EXCLUDED.ai_last_called_at,
+        ai_recovery_link_sent = EXCLUDED.ai_recovery_link_sent,
+        ai_recovered_revenue_inr = EXCLUDED.ai_recovered_revenue_inr,
+        coupon_applied = EXCLUDED.coupon_applied,
+        customer_location = EXCLUDED.customer_location,
+        primary_challenge = EXCLUDED.primary_challenge,
+        date_of_birth = EXCLUDED.date_of_birth,
+        gender = EXCLUDED.gender,
+        base_reference_id = EXCLUDED.base_reference_id,
+        updated_at = NOW()`,
+      values
+    );
+  }
+
+  /**
+   * Upsert a raw Razorpay payment entity (from webhook or live API) into razorpay_november_raw_payments
+   * and immediately auto-merge that customer's row in customer_journeys so failed/captured retries stay 1 unified row.
+   */
+  async upsertRawRazorpayPayment(p: any): Promise<any> {
+    const createdUnix = Number(p.created_at || Math.floor(Date.now() / 1000));
+    const amountPaise = Number(p.amount || 0);
+    const res = await pool.query(
+      `INSERT INTO razorpay_november_raw_payments (
+        razorpay_payment_id, entity, amount, amount_inr, currency, status,
+        order_id, invoice_id, international, method, amount_refunded, refund_status,
+        captured, description, card_id, card_details, bank, wallet, vpa,
+        email, contact, fee, tax, error_code, error_description, error_source,
+        error_step, error_reason, acquirer_data, upi, notes,
+        razorpay_created_at_unix, razorpay_created_at, raw_payload
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
+        $13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,
+        $27,$28,$29,$30,$31,$32,$33,$34
+      )
+      ON CONFLICT (razorpay_payment_id) DO UPDATE SET
+        status = EXCLUDED.status,
+        amount_refunded = EXCLUDED.amount_refunded,
+        refund_status = EXCLUDED.refund_status,
+        captured = EXCLUDED.captured,
+        fee = COALESCE(EXCLUDED.fee, razorpay_november_raw_payments.fee),
+        tax = COALESCE(EXCLUDED.tax, razorpay_november_raw_payments.tax),
+        error_code = COALESCE(EXCLUDED.error_code, razorpay_november_raw_payments.error_code),
+        error_description = COALESCE(EXCLUDED.error_description, razorpay_november_raw_payments.error_description),
+        error_reason = COALESCE(EXCLUDED.error_reason, razorpay_november_raw_payments.error_reason),
+        card_details = COALESCE(EXCLUDED.card_details, razorpay_november_raw_payments.card_details),
+        acquirer_data = COALESCE(EXCLUDED.acquirer_data, razorpay_november_raw_payments.acquirer_data),
+        upi = COALESCE(EXCLUDED.upi, razorpay_november_raw_payments.upi),
+        notes = CASE WHEN EXCLUDED.notes::text <> '{}' THEN EXCLUDED.notes ELSE razorpay_november_raw_payments.notes END,
+        raw_payload = EXCLUDED.raw_payload,
+        fetched_at = NOW()
+      RETURNING *`,
+      [
+        p.id,
+        p.entity || 'payment',
+        amountPaise,
+        amountPaise / 100,
+        p.currency || 'INR',
+        p.status,
+        p.order_id || null,
+        p.invoice_id || null,
+        Boolean(p.international),
+        p.method || null,
+        Number(p.amount_refunded || 0),
+        p.refund_status || null,
+        Boolean(p.captured),
+        p.description || null,
+        p.card_id || null,
+        p.card ? JSON.stringify(p.card) : null,
+        p.bank || null,
+        p.wallet || null,
+        p.vpa || null,
+        p.email || null,
+        p.contact || null,
+        p.fee != null ? Number(p.fee) : null,
+        p.tax != null ? Number(p.tax) : null,
+        p.error_code || null,
+        p.error_description || null,
+        p.error_source || null,
+        p.error_step || null,
+        p.error_reason || null,
+        p.acquirer_data ? JSON.stringify(p.acquirer_data) : null,
+        p.upi ? JSON.stringify(p.upi) : null,
+        p.notes ? JSON.stringify(p.notes) : '{}',
+        createdUnix,
+        new Date(createdUnix * 1000),
+        JSON.stringify(p),
+      ]
+    );
+    return res.rows[0];
+  }
+
+  async ingestRazorpayPaymentAndSync(paymentEntity: any): Promise<void> {
+    if (!paymentEntity?.id) return;
+    await this.ensureSchema();
+    const savedRow = await this.upsertRawRazorpayPayment(paymentEntity);
+    await this.syncJourneyForPaymentRow(savedRow);
+  }
+
+  async ingestRazorpayRefundAndSync(refundEntity: any): Promise<void> {
+    const rzpPaymentId = refundEntity?.payment_id;
+    if (!rzpPaymentId) return;
+    await this.ensureSchema();
+    const res = await pool.query(
+      `UPDATE razorpay_november_raw_payments
+       SET amount_refunded = GREATEST(coalesce(amount_refunded, 0), $2),
+           refund_status = CASE
+             WHEN GREATEST(coalesce(amount_refunded, 0), $2) >= amount THEN 'full'
+             ELSE coalesce($3, refund_status, 'partial')
+           END,
+           status = CASE
+             WHEN GREATEST(coalesce(amount_refunded, 0), $2) >= amount THEN 'refunded'
+             ELSE status
+           END,
+           fetched_at = NOW()
+       WHERE razorpay_payment_id = $1
+       RETURNING *`,
+      [rzpPaymentId, Number(refundEntity.amount || 0), refundEntity.status || null]
+    );
+    if (res.rows[0]) {
+      await this.syncJourneyForPaymentRow(res.rows[0]);
+    }
+  }
+
+  private async syncJourneyForPaymentRow(savedRow: any): Promise<void> {
+    const { ph, email, custId, journeyKey } = resolveIdentityFromPaymentRow(savedRow);
+    const conds: string[] = [`razorpay_payment_id = $1`];
+    const vals: any[] = [savedRow.razorpay_payment_id];
+    const pushV = (v: any) => {
+      vals.push(v);
+      return `$${vals.length}`;
+    };
+    if (ph) {
+      const p = pushV(`%${ph}%`);
+      conds.push(`contact ILIKE ${p}`, `notes->>'phone_number' ILIKE ${p}`, `notes->>'customer_phone' ILIKE ${p}`, `notes->>'phone' ILIKE ${p}`);
+    }
+    if (custId) {
+      conds.push(`notes->>'unique_customer_id' = ${pushV(custId)}`);
+    }
+    if (email) {
+      const em = pushV(email);
+      conds.push(`lower(email) = ${em}`, `lower(notes->>'email_id') = ${em}`, `lower(notes->>'customer_email') = ${em}`, `lower(notes->>'email') = ${em}`);
+    }
+
+    const [attemptsRes, metaRes, existingAiRes] = await Promise.all([
+      pool.query(`SELECT * FROM razorpay_november_raw_payments WHERE ${conds.join(' OR ')} ORDER BY razorpay_created_at ASC`, vals),
+      pool.query(`SELECT * FROM meta_november_raw_insights`),
+      pool.query(
+        `SELECT journey_key, ai_call_status, ai_call_attempts, ai_call_duration_sec, ai_call_outcome,
+                ai_call_summary, ai_call_recording_url, ai_last_called_at,
+                ai_recovery_link_sent, ai_recovered_revenue_inr
+         FROM customer_journeys
+         WHERE journey_key = ANY($1::text[])`,
+        [[journeyKey, ...(custId ? [`cid:${custId}`] : []), ...(email ? [`em:${email}`] : [])]]
+      ),
+    ]);
+
+    const attempts = attemptsRes.rows;
+    if (attempts.length === 0) return;
+
+    const metaMaps = indexMetaRows(metaRes.rows);
+    const aiRow = existingAiRes.rows.find((r) => r.journey_key === journeyKey) || existingAiRes.rows[0] || undefined;
+    const record = this.buildJourneyRecord(journeyKey, attempts, metaMaps, aiRow);
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await this.upsertCustomerJourneyRecord(client, record.values);
+      // Merge away older weaker keys (e.g. email-only or cid-only) once unified into primary key
+      const staleKeys = [
+        ...(custId ? [`cid:${custId}`] : []),
+        ...(email ? [`em:${email}`] : []),
+        ...attempts.map((a) => `pay:${a.razorpay_payment_id}`),
+      ].filter((k) => k !== journeyKey);
+      if (staleKeys.length > 0) {
+        await client.query(`DELETE FROM customer_journeys WHERE journey_key = ANY($1::text[]) AND journey_key <> $2`, [staleKeys, journeyKey]);
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    invalidateJourneysCache();
+  }
+
+  /**
+   * Upsert Meta ad-level insight rows (from Meta Graph API sync) into meta_november_raw_insights
+   */
+  async upsertMetaRawInsights(rows: any[], accInfo?: { accountId?: string; name?: string; currency?: string; adMetaMap?: Map<string, any> }, triggerRebuild = false): Promise<number> {
+    if (!rows || rows.length === 0) return 0;
+    const accountId = accInfo?.accountId || process.env.META_AD_ACCOUNT_ID || 'act_845822215217013';
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const row of rows) {
+        if (!row.ad_id || !row.date_start || !row.date_stop) continue;
+        const adMeta = accInfo?.adMetaMap?.get(row.ad_id) || {};
+        await client.query(
+          `INSERT INTO meta_november_raw_insights (
+            ad_account_id, account_name, account_currency,
+            campaign_id, campaign_name, objective, buying_type,
+            adset_id, adset_name, optimization_goal,
+            ad_id, ad_name, effective_status, creative_id, creative_name, thumbnail_url,
+            date_start, date_stop, spend, impressions, reach, frequency,
+            clicks, unique_clicks, ctr, unique_ctr, cpc, cpm, cpp, cost_per_unique_click,
+            inline_link_clicks, inline_link_click_ctr, cost_per_inline_link_click,
+            inline_post_engagement, cost_per_inline_post_engagement, social_spend,
+            outbound_clicks, outbound_clicks_ctr, cost_per_outbound_click,
+            actions, unique_actions, action_values, cost_per_action_type, cost_per_unique_action_type,
+            conversions, conversion_values, cost_per_conversion,
+            purchase_roas, website_purchase_roas, website_ctr,
+            video_play_actions, video_p25_watched_actions, video_p50_watched_actions,
+            video_p75_watched_actions, video_p95_watched_actions, video_p100_watched_actions,
+            video_thruplay_watched_actions, video_30_sec_watched_actions, video_avg_time_watched_actions,
+            quality_ranking, engagement_rate_ranking, conversion_rate_ranking, raw_payload
+          ) VALUES (
+            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
+            $11,$12,$13,$14,$15,$16,$17,$18,$19,$20,
+            $21,$22,$23,$24,$25,$26,$27,$28,$29,$30,
+            $31,$32,$33,$34,$35,$36,$37,$38,$39,$40,
+            $41,$42,$43,$44,$45,$46,$47,$48,$49,$50,
+            $51,$52,$53,$54,$55,$56,$57,$58,$59,$60,
+            $61,$62,$63
+          )
+          ON CONFLICT (ad_account_id, ad_id, date_start, date_stop) DO UPDATE SET
+            spend = EXCLUDED.spend,
+            impressions = EXCLUDED.impressions,
+            reach = EXCLUDED.reach,
+            clicks = EXCLUDED.clicks,
+            actions = EXCLUDED.actions,
+            action_values = EXCLUDED.action_values,
+            purchase_roas = EXCLUDED.purchase_roas,
+            thumbnail_url = COALESCE(EXCLUDED.thumbnail_url, meta_november_raw_insights.thumbnail_url),
+            raw_payload = EXCLUDED.raw_payload,
+            fetched_at = NOW()`,
+          [
+            accountId,
+            row.account_name || accInfo?.name || null,
+            row.account_currency || accInfo?.currency || 'INR',
+            row.campaign_id,
+            row.campaign_name,
+            row.objective || null,
+            row.buying_type || null,
+            row.adset_id,
+            row.adset_name,
+            row.optimization_goal || null,
+            row.ad_id,
+            row.ad_name,
+            adMeta.effective_status || row.effective_status || null,
+            adMeta.creative_id || null,
+            adMeta.creative_name || null,
+            adMeta.thumbnail_url || null,
+            row.date_start,
+            row.date_stop,
+            row.spend ? Number(row.spend) : 0,
+            row.impressions ? parseInt(row.impressions, 10) : 0,
+            row.reach ? parseInt(row.reach, 10) : 0,
+            row.frequency ? Number(row.frequency) : 0,
+            row.clicks ? parseInt(row.clicks, 10) : 0,
+            row.unique_clicks ? parseInt(row.unique_clicks, 10) : 0,
+            row.ctr ? Number(row.ctr) : 0,
+            row.unique_ctr ? Number(row.unique_ctr) : 0,
+            row.cpc ? Number(row.cpc) : 0,
+            row.cpm ? Number(row.cpm) : 0,
+            row.cpp ? Number(row.cpp) : 0,
+            row.cost_per_unique_click ? Number(row.cost_per_unique_click) : 0,
+            row.inline_link_clicks ? parseInt(row.inline_link_clicks, 10) : 0,
+            row.inline_link_click_ctr ? Number(row.inline_link_click_ctr) : 0,
+            row.cost_per_inline_link_click ? Number(row.cost_per_inline_link_click) : 0,
+            row.inline_post_engagement ? parseInt(row.inline_post_engagement, 10) : 0,
+            row.cost_per_inline_post_engagement ? Number(row.cost_per_inline_post_engagement) : 0,
+            row.social_spend ? Number(row.social_spend) : 0,
+            row.outbound_clicks ? JSON.stringify(row.outbound_clicks) : null,
+            row.outbound_clicks_ctr ? JSON.stringify(row.outbound_clicks_ctr) : null,
+            row.cost_per_outbound_click ? JSON.stringify(row.cost_per_outbound_click) : null,
+            row.actions ? JSON.stringify(row.actions) : null,
+            row.unique_actions ? JSON.stringify(row.unique_actions) : null,
+            row.action_values ? JSON.stringify(row.action_values) : null,
+            row.cost_per_action_type ? JSON.stringify(row.cost_per_action_type) : null,
+            row.cost_per_unique_action_type ? JSON.stringify(row.cost_per_unique_action_type) : null,
+            row.conversions ? JSON.stringify(row.conversions) : null,
+            row.conversion_values ? JSON.stringify(row.conversion_values) : null,
+            row.cost_per_conversion ? JSON.stringify(row.cost_per_conversion) : null,
+            row.purchase_roas ? JSON.stringify(row.purchase_roas) : null,
+            row.website_purchase_roas ? JSON.stringify(row.website_purchase_roas) : null,
+            row.website_ctr ? JSON.stringify(row.website_ctr) : null,
+            row.video_play_actions ? JSON.stringify(row.video_play_actions) : null,
+            row.video_p25_watched_actions ? JSON.stringify(row.video_p25_watched_actions) : null,
+            row.video_p50_watched_actions ? JSON.stringify(row.video_p50_watched_actions) : null,
+            row.video_p75_watched_actions ? JSON.stringify(row.video_p75_watched_actions) : null,
+            row.video_p95_watched_actions ? JSON.stringify(row.video_p95_watched_actions) : null,
+            row.video_p100_watched_actions ? JSON.stringify(row.video_p100_watched_actions) : null,
+            row.video_thruplay_watched_actions ? JSON.stringify(row.video_thruplay_watched_actions) : null,
+            row.video_30_sec_watched_actions ? JSON.stringify(row.video_30_sec_watched_actions) : null,
+            row.video_avg_time_watched_actions ? JSON.stringify(row.video_avg_time_watched_actions) : null,
+            row.quality_ranking || null,
+            row.engagement_rate_ranking || null,
+            row.conversion_rate_ranking || null,
+            JSON.stringify(row),
+          ]
+        );
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    invalidateJourneysCache();
+    if (triggerRebuild) {
+      await this.rebuildJourneys();
+    }
+    return rows.length;
+  }
+
   /**
    * Rebuild all unified customer journeys by correlating razorpay_november_raw_payments + meta_november_raw_insights
    */
@@ -155,42 +987,28 @@ export class JourneysService {
     invalidateJourneysCache();
     await this.ensureSchema();
 
-    const rzpRes = await pool.query('SELECT * FROM razorpay_november_raw_payments ORDER BY razorpay_created_at ASC');
-    const metaRes = await pool.query('SELECT * FROM meta_november_raw_insights');
+    const [rzpRes, metaRes, existingAiRes] = await Promise.all([
+      pool.query('SELECT * FROM razorpay_november_raw_payments ORDER BY razorpay_created_at ASC'),
+      pool.query('SELECT * FROM meta_november_raw_insights'),
+      pool.query(
+        `SELECT journey_key, ai_call_status, ai_call_attempts, ai_call_duration_sec, ai_call_outcome,
+                ai_call_summary, ai_call_recording_url, ai_last_called_at,
+                ai_recovery_link_sent, ai_recovered_revenue_inr
+         FROM customer_journeys
+         WHERE ai_call_attempts > 0 OR ai_call_status NOT IN ('NOT_CALLED', 'NOT_REQUIRED')`
+      ),
+    ]);
 
-    // Index Meta rows for fast lookup
-    const metaByAdName = new Map<string, any[]>();
-    const metaByAdsetId = new Map<string, any[]>();
-    const metaByAdId = new Map<string, any[]>();
+    const existingAiMap = new Map<string, any>();
+    for (const row of existingAiRes.rows) existingAiMap.set(row.journey_key, row);
 
-    for (const m of metaRes.rows) {
-      if (m.ad_name) {
-        const k = String(m.ad_name).trim().toLowerCase();
-        if (!metaByAdName.has(k)) metaByAdName.set(k, []);
-        metaByAdName.get(k)!.push(m);
-      }
-      if (m.adset_id) {
-        const k = String(m.adset_id).trim();
-        if (!metaByAdsetId.has(k)) metaByAdsetId.set(k, []);
-        metaByAdsetId.get(k)!.push(m);
-      }
-      if (m.ad_id) {
-        const k = String(m.ad_id).trim();
-        if (!metaByAdId.has(k)) metaByAdId.set(k, []);
-        metaByAdId.get(k)!.push(m);
-      }
-    }
+    const metaMaps = indexMetaRows(metaRes.rows);
 
-    // Group Razorpay payments into 1 customer journey per customer
     const groups = new Map<string, any[]>();
     for (const r of rzpRes.rows) {
-      const { n } = parseNotesUtm(r.notes);
-      const ph = normPhone(n.phone_number || r.contact);
-      const email = (n.email_id || r.email || '').trim().toLowerCase() || null;
-      const custId = n.unique_customer_id || null;
-      const key = ph ? `ph:${ph}` : custId ? `cid:${custId}` : email ? `em:${email}` : `pay:${r.razorpay_payment_id}`;
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key)!.push(r);
+      const { journeyKey } = resolveIdentityFromPaymentRow(r);
+      if (!groups.has(journeyKey)) groups.set(journeyKey, []);
+      groups.get(journeyKey)!.push(r);
     }
 
     const client = await pool.connect();
@@ -202,288 +1020,10 @@ export class JourneysService {
       await client.query('TRUNCATE TABLE customer_journeys');
 
       for (const [journeyKey, attempts] of groups.entries()) {
-        attempts.sort((a, b) => new Date(a.razorpay_created_at).getTime() - new Date(b.razorpay_created_at).getTime());
-        const first = attempts[0];
-        const latest = attempts[attempts.length - 1];
-
-        const capturedRows = attempts.filter((a) => a.status === 'captured');
-        const failedRows = attempts.filter((a) => a.status === 'failed');
-
-        // Merge notes across all attempts (prefer non-empty values, latest for profile)
-        let uniqueCustomerId: string | null = null;
-        let customerName = 'Direct QR / Unknown';
-        let phoneNumber: string | null = null;
-        let emailId: string | null = null;
-        let landingFunnel: string | null = null;
-        let reportLanguage: string | null = null;
-        let propertyType: string | null = null;
-        let entranceDirection: string | null = null;
-        let addonName: string | null = null;
-        let isInternalTest = false;
-
-        // Pick best UTM candidate across customer's attempts (direct attribution or inherited!)
-        let bestUtm: any = null;
-        let utmFromLatest = false;
-
-        for (let i = 0; i < attempts.length; i++) {
-          const row = attempts[i];
-          const { n, utm } = parseNotesUtm(row.notes);
-          if (n.unique_customer_id) uniqueCustomerId = n.unique_customer_id;
-          if (n.full_name || n.name) customerName = String(n.full_name || n.name).trim();
-          const ph = normPhone(n.phone_number || row.contact);
-          if (ph) phoneNumber = `+91${ph}`;
-          const em = (n.email_id || row.email || '').trim().toLowerCase();
-          if (em) emailId = em;
-          if (n.route || n.campaign) landingFunnel = String(n.route || n.campaign).trim().toLowerCase();
-          if (n.report_language) reportLanguage = String(n.report_language).trim();
-          if (n.property_type) propertyType = String(n.property_type).trim();
-          if (n.entrance_direction) entranceDirection = String(n.entrance_direction).trim();
-          if (n.addon && n.addon !== 'None') addonName = String(n.addon).trim();
-
-          if (Number(row.amount_inr) <= 1 || (em && em.includes('@mangotreetech.com'))) {
-            isInternalTest = true;
-          }
-
-          if (utm && (utm.utm_content || utm.utm_term || utm.utm_campaign || utm.utm_medium || utm.utm_source)) {
-            bestUtm = { ...utm, _attemptDate: row.razorpay_created_at };
-            utmFromLatest = i === attempts.length - 1;
-          }
-        }
-
-        if (!landingFunnel && first.description === 'QRv2 Payment') {
-          landingFunnel = 'qr_direct';
-        }
-
-        // Base Report vs Upgrade vs Consultation Bump Classification
-        const baseCaptured = capturedRows.filter((r) => (r.notes?.product || 'report') === 'report');
-        const baseFailed = failedRows.filter((r) => (r.notes?.product || 'report') === 'report');
-        const upgCaptured = capturedRows.filter((r) => r.notes?.product === 'upgrade' || r.notes?.payment_type?.includes('upgrade'));
-        const upgFailed = failedRows.filter((r) => r.notes?.product === 'upgrade' || r.notes?.payment_type?.includes('upgrade'));
-        const bumpCaptured = capturedRows.some((r) => r.notes?.bump === 'true' || (r.notes?.addon && r.notes?.addon !== 'None'));
-
-        const baseReportAmount = baseCaptured.reduce((s, r) => s + Number(r.amount_inr || 0), 0);
-        const upgradeAmount = upgCaptured.reduce((s, r) => s + Number(r.amount_inr || 0), 0);
-
-        const baseReportStatus = baseCaptured.length > 0 ? 'CAPTURED' : baseFailed.length > 0 ? 'FAILED' : 'SKIPPED';
-        const upgradeStatus =
-          upgCaptured.length > 0
-            ? 'CAPTURED'
-            : bumpCaptured
-              ? 'BUMP_CAPTURED'
-              : upgFailed.length > 0
-                ? 'FAILED'
-                : 'NOT_TAKEN';
-
-        let productPlan = 'Vastu Report (₹1,499)';
-        if (isInternalTest) productPlan = 'Internal Test (₹1)';
-        else if (first.description === 'QRv2 Payment') productPlan = 'QRv2 Direct Payment';
-        else if (baseCaptured.length > 0 && upgCaptured.length > 0) productPlan = 'Report + Upgrade';
-        else if (baseCaptured.length > 0 && bumpCaptured) productPlan = 'Report + Consultation Bump';
-        else if (upgCaptured.length > 0 && baseCaptured.length === 0) productPlan = 'Direct Upgrade Only';
-        else if (baseCaptured.length === 0 && upgFailed.length > 0) productPlan = 'Upgrade Attempt (Failed)';
-
-        // Strict "Last End" Outcome Rule:
-        // If customer captured ANY payment (e.g. failed 4 times and succeeded on 5th), final_status = 'CAPTURED'.
-        // Customer appears in FAILED filter ONLY when final_status = 'FAILED' (never converted).
-        const finalStatus = capturedRows.length > 0 ? 'CAPTURED' : 'FAILED';
-        const lastAttemptStatus = latest.status === 'captured' ? 'CAPTURED' : 'FAILED';
-        const recoveredAfterFailure = finalStatus === 'CAPTURED' && failedRows.length > 0;
-
-        if (finalStatus === 'CAPTURED') capturedJourneys++;
-        else failedOnlyJourneys++;
-
-        const totalCapturedRevenue = capturedRows.reduce((s, r) => s + Number(r.amount_inr || 0), 0);
-        const totalFee = capturedRows.reduce((s, r) => s + Number(r.fee || 0) / 100, 0);
-        const totalTax = capturedRows.reduce((s, r) => s + Number(r.tax || 0) / 100, 0);
-        const totalNet = Math.max(0, totalCapturedRevenue - totalFee - totalTax);
-        const refundAmt = attempts.reduce((s, r) => s + Number(r.amount_refunded || 0) / 100, 0);
-        const refundStatus = attempts.find((r) => r.refund_status)?.refund_status || null;
-
-        const primaryPayRow = capturedRows.length > 0 ? capturedRows[capturedRows.length - 1] : latest;
-        const lastFailRow = failedRows.length > 0 ? failedRows[failedRows.length - 1] : null;
-        const lastFailureReason = lastFailRow
-          ? [lastFailRow.error_code, lastFailRow.error_reason, lastFailRow.error_description].filter(Boolean).join(' — ') || 'Payment Failed'
-          : null;
-
-        // Meta Attribution Matching (Direct or Inherited across customer's attempts)
-        let attributionStatus = 'NO_UTM';
-        let utmSource: string | null = null;
-        let placement: string | null = null;
-        let metaCampaignId: string | null = null;
-        let metaCampaignName: string | null = null;
-        let metaAdsetId: string | null = null;
-        let metaAdsetName: string | null = null;
-        let metaAdId: string | null = null;
-        let metaAdName: string | null = null;
-        let metaCreativeId: string | null = null;
-        let metaCreativeName: string | null = null;
-        let metaThumbnailUrl: string | null = null;
-        let adDaySpend = 0;
-        let adDayImpressions = 0;
-        let adDayClicks = 0;
-        let rawUtmCampaign: string | null = null;
-
-        if (isInternalTest) {
-          attributionStatus = 'INTERNAL_TEST';
-        }
-
-        if (bestUtm) {
-          utmSource = bestUtm.utm_source || 'FB';
-          placement = bestUtm.utm_medium || null;
-          rawUtmCampaign = bestUtm.utm_campaign || null;
-
-          const utmContent = String(bestUtm.utm_content || '').trim();
-          const utmTerm = String(bestUtm.utm_term || '').trim();
-          const utmAdId = String(bestUtm.ad_id || '').trim();
-
-          if (utmContent.includes('{{') || (rawUtmCampaign && rawUtmCampaign.includes('{{'))) {
-            if (!isInternalTest) attributionStatus = 'MACRO_UNEXPANDED';
-          } else {
-            const matchedByAdName = utmContent ? metaByAdName.get(utmContent.toLowerCase()) : undefined;
-            const matchedByAdId = utmAdId ? metaByAdId.get(utmAdId) : undefined;
-            const matchedByAdsetId = utmTerm ? metaByAdsetId.get(utmTerm) : undefined;
-            const candidates = matchedByAdName || matchedByAdId || matchedByAdsetId || null;
-
-            if (candidates && candidates.length > 0) {
-              const targetDate = new Date(bestUtm._attemptDate).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-              const sameDay = candidates.find((m) => new Date(m.date_start).toISOString().slice(0, 10) === targetDate);
-              const ref = sameDay || candidates[candidates.length - 1];
-
-              metaCampaignId = ref.campaign_id;
-              metaCampaignName = ref.campaign_name;
-              metaAdsetId = ref.adset_id;
-              metaAdsetName = ref.adset_name;
-              if (matchedByAdName || matchedByAdId) {
-                metaAdId = ref.ad_id;
-                metaAdName = ref.ad_name;
-                metaCreativeId = ref.creative_id;
-                metaCreativeName = ref.creative_name;
-                metaThumbnailUrl = ref.thumbnail_url;
-              }
-              adDaySpend = Number(ref.spend || 0);
-              adDayImpressions = Number(ref.impressions || 0);
-              adDayClicks = Number(ref.clicks || 0);
-
-              if (!isInternalTest) {
-                attributionStatus = utmFromLatest || attempts.length === 1 ? 'DIRECT_META_MATCH' : 'INHERITED_JOURNEY_MATCH';
-              }
-            } else if (!isInternalTest) {
-              attributionStatus = 'LEGACY_CAMPAIGN';
-            }
-          }
-        }
-
-        const timeline = attempts.map((a) => ({
-          paymentId: a.razorpay_payment_id,
-          orderId: a.order_id,
-          status: a.status,
-          amountInr: Number(a.amount_inr || 0),
-          product: a.notes?.product || 'report',
-          paymentType: a.notes?.payment_type || null,
-          method: a.method,
-          vpaOrBank: a.vpa || a.bank || a.wallet || null,
-          feeInr: Number(a.fee || 0) / 100,
-          taxInr: Number(a.tax || 0) / 100,
-          errorCode: a.error_code,
-          errorDescription: a.error_description || a.error_reason,
-          createdAt: a.razorpay_created_at,
-          notes: a.notes,
-        }));
-
-        await client.query(
-          `INSERT INTO customer_journeys (
-            journey_key, unique_customer_id, customer_name, phone_number, email_id, is_internal_test,
-            landing_funnel, report_language, property_type, entrance_direction,
-            product_plan, base_report_status, base_report_amount_inr, upgrade_status, upgrade_amount_inr, addon_name,
-            total_attempts_count, captured_attempts_count, failed_attempts_count, final_status, last_attempt_status, recovered_after_failure, last_failure_reason,
-            total_captured_revenue_inr, total_fee_inr, total_tax_inr, total_net_revenue_inr, refund_amount_inr, refund_status,
-            payment_method, payment_vpa_or_bank, latest_razorpay_order_id, latest_razorpay_payment_id, all_payment_ids,
-            attribution_status, utm_source, placement, meta_campaign_id, meta_campaign_name, meta_adset_id, meta_adset_name,
-            meta_ad_id, meta_ad_name, meta_creative_id, meta_creative_name, meta_thumbnail_url,
-            ad_day_spend_inr, ad_day_impressions, ad_day_clicks, raw_utm_campaign,
-            first_attempt_at, last_attempt_at, captured_at, attempts_timeline,
-            ai_call_status, ai_call_attempts, ai_call_duration_sec, ai_call_outcome,
-            ai_call_summary, ai_call_recording_url, ai_last_called_at,
-            ai_recovery_link_sent, ai_recovered_revenue_inr
-          ) VALUES (
-            $1,$2,$3,$4,$5,$6,
-            $7,$8,$9,$10,
-            $11,$12,$13,$14,$15,$16,
-            $17,$18,$19,$20,$21,$22,$23,
-            $24,$25,$26,$27,$28,$29,
-            $30,$31,$32,$33,$34,
-            $35,$36,$37,$38,$39,$40,$41,
-            $42,$43,$44,$45,$46,
-            $47,$48,$49,$50,
-            $51,$52,$53,$54,
-            $55,$56,$57,$58,$59,$60,$61,$62,$63
-          )`,
-          [
-            journeyKey,
-            uniqueCustomerId,
-            customerName,
-            phoneNumber,
-            emailId,
-            isInternalTest,
-            landingFunnel,
-            reportLanguage,
-            propertyType,
-            entranceDirection,
-            productPlan,
-            baseReportStatus,
-            baseReportAmount.toFixed(2),
-            upgradeStatus,
-            upgradeAmount.toFixed(2),
-            addonName,
-            attempts.length,
-            capturedRows.length,
-            failedRows.length,
-            finalStatus,
-            lastAttemptStatus,
-            recoveredAfterFailure,
-            lastFailureReason,
-            totalCapturedRevenue.toFixed(2),
-            totalFee.toFixed(2),
-            totalTax.toFixed(2),
-            totalNet.toFixed(2),
-            refundAmt.toFixed(2),
-            refundStatus,
-            primaryPayRow.method || null,
-            primaryPayRow.vpa || primaryPayRow.bank || primaryPayRow.wallet || null,
-            primaryPayRow.order_id || latest.order_id || null,
-            primaryPayRow.razorpay_payment_id || latest.razorpay_payment_id,
-            JSON.stringify(attempts.map((a) => a.razorpay_payment_id)),
-            attributionStatus,
-            utmSource,
-            placement,
-            metaCampaignId,
-            metaCampaignName,
-            metaAdsetId,
-            metaAdsetName,
-            metaAdId,
-            metaAdName,
-            metaCreativeId,
-            metaCreativeName,
-            metaThumbnailUrl,
-            adDaySpend.toFixed(2),
-            adDayImpressions,
-            adDayClicks,
-            rawUtmCampaign,
-            first.razorpay_created_at,
-            latest.razorpay_created_at,
-            capturedRows.length > 0 ? capturedRows[0].razorpay_created_at : null,
-            JSON.stringify(timeline),
-            failedRows.length > 0 ? 'NOT_CALLED' : 'NOT_REQUIRED',
-            0,
-            0,
-            null,
-            null,
-            null,
-            null,
-            false,
-            0,
-          ]
-        );
+        const record = this.buildJourneyRecord(journeyKey, attempts, metaMaps, existingAiMap.get(journeyKey));
+        if (record.finalStatus === 'CAPTURED') capturedJourneys++;
+        else if (record.finalStatus === 'FAILED') failedOnlyJourneys++;
+        await this.upsertCustomerJourneyRecord(client, record.values);
       }
 
       await client.query('COMMIT');
@@ -626,7 +1166,9 @@ export class JourneysService {
   async listJourneys(filters: JourneyFilterParams) {
     const normalized = {
       page: Math.max(1, filters.page || 1),
-      limit: Math.min(1000, filters.limit || 500),
+      limit: Math.min(10000, Math.max(1, filters.limit || 10)),
+      sortBy: filters.sortBy || 'last_attempt_at',
+      sortDir: (filters.sortDir === 'asc' ? 'asc' : 'desc') as 'asc' | 'desc',
       finalStatus: filters.finalStatus || undefined,
       recoveredOnly: Boolean(filters.recoveredOnly),
       upgradeStatus: filters.upgradeStatus || undefined,
@@ -703,8 +1245,20 @@ export class JourneysService {
   private async computeListJourneys(filters: JourneyFilterParams) {
 
     const page = Math.max(1, filters.page || 1);
-    const limit = Math.min(1000, filters.limit || 500);
+    const limit = Math.min(10000, Math.max(1, filters.limit || 10));
     const offset = (page - 1) * limit;
+
+    const SORT_ALLOWLIST: Record<string, string> = {
+      customer_name: 'customer_name',
+      total_captured_revenue_inr: 'total_captured_revenue_inr',
+      total_net_revenue_inr: 'total_net_revenue_inr',
+      failed_attempts_count: 'failed_attempts_count',
+      ad_day_spend_inr: 'ad_day_spend_inr',
+      total_attempts_count: 'total_attempts_count',
+      last_attempt_at: 'last_attempt_at',
+    };
+    const sortCol = SORT_ALLOWLIST[String(filters.sortBy || '')] || 'last_attempt_at';
+    const sortDir = String(filters.sortDir || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
     const { whereSql, values } = this.buildWhereClause(filters);
 
@@ -735,7 +1289,7 @@ export class JourneysService {
       staticFilterOptions,
     ] = await Promise.all([
       pool.query(
-        `SELECT * FROM customer_journeys ${whereSql} ORDER BY last_attempt_at DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+        `SELECT * FROM customer_journeys ${whereSql} ORDER BY ${sortCol} ${sortDir} NULLS LAST LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
         [...values, limit, offset]
       ),
       pool.query(
@@ -753,7 +1307,8 @@ export class JourneysService {
           coalesce(sum(refund_amount_inr), 0)::numeric(12,2) AS refund_inr,
           coalesce(sum(failed_attempts_count), 0)::int AS total_failed_attempts,
           count(*) FILTER (WHERE ai_call_attempts > 0)::int AS ai_called_journeys,
-          count(*) FILTER (WHERE ai_call_status = 'RECOVERED_BY_AI')::int AS ai_recovered_journeys
+          count(*) FILTER (WHERE ai_call_status = 'RECOVERED_BY_AI')::int AS ai_recovered_journeys,
+          count(*) FILTER (WHERE refund_amount_inr > 0)::int AS refunded_journeys
         FROM customer_journeys ${whereSql}`,
         values
       ),
@@ -802,6 +1357,31 @@ export class JourneysService {
     ]);
 
     const agg = aggRes.rows[0];
+    const hasOnlyDateScope =
+      !filters.search?.trim() &&
+      !filters.recoveredOnly &&
+      !(filters.minFailedCount && filters.minFailedCount > 0) &&
+      ![
+        filters.finalStatus,
+        filters.upgradeStatus,
+        filters.landingFunnel,
+        filters.reportLanguage,
+        filters.metaCampaignId,
+        filters.metaAdsetId,
+        filters.metaAdId,
+        filters.placement,
+        filters.attributionStatus,
+        filters.paymentMethod,
+        filters.propertyType,
+        filters.aiCallStatus,
+        filters.aiCallOutcome,
+      ].some((v) => v && v !== 'ALL');
+
+    // Align date-only revenue totals with actual Razorpay payment creation dates (matches Automation Hub & settlements)
+    const usePaymentDateCash = hasOnlyDateScope && Boolean(filters.startDate || filters.endDate);
+    const rzpDateGross = dailyRes.rows.reduce((s: number, d: any) => s + Number(d.captured_revenue || 0), 0);
+    const rzpDateNet = dailyRes.rows.reduce((s: number, d: any) => s + Number(d.net_revenue || 0), 0);
+
     const responsePayload = {
       data: rowsRes.rows,
       summary: {
@@ -811,14 +1391,15 @@ export class JourneysService {
         recoveredJourneys: agg.recovered_journeys,
         upgradedJourneys: agg.upgraded_journeys,
         testJourneys: agg.test_journeys,
-        grossRevenueInr: Number(agg.gross_revenue_inr || 0),
+        grossRevenueInr: usePaymentDateCash ? Math.round(rzpDateGross * 100) / 100 : Number(agg.gross_revenue_inr || 0),
         totalFeeInr: Number(agg.total_fee_inr || 0),
         totalTaxInr: Number(agg.total_tax_inr || 0),
-        netRevenueInr: Number(agg.net_revenue_inr || 0),
+        netRevenueInr: usePaymentDateCash ? Math.round(rzpDateNet * 100) / 100 : Number(agg.net_revenue_inr || 0),
         refundInr: Number(agg.refund_inr || 0),
         totalFailedAttempts: agg.total_failed_attempts,
         aiCalledJourneys: agg.ai_called_journeys || 0,
         aiRecoveredJourneys: agg.ai_recovered_journeys || 0,
+        refundedJourneys: agg.refunded_journeys || 0,
         totalMetaSpendInr: Number(totalMetaSpendRes.rows[0]?.spend || 0),
       },
       dailyTrend: dailyRes.rows,
@@ -1303,7 +1884,13 @@ export class JourneysService {
       };
     });
     const spend = Number(mTot.spend || 0);
-    const gross = Number(kpi.gross_revenue || 0);
+    const isDateFiltered = Boolean(filters.startDate || filters.endDate);
+    const rzpDailyGross = dailyRes.rows.reduce((s: number, d: any) => s + Number(d.revenue || 0), 0);
+    const rzpDailyGatewayCost = dailyRes.rows.reduce((s: number, d: any) => s + Number(d.gateway_cost || 0), 0);
+    const gross = isDateFiltered ? Math.round(rzpDailyGross * 100) / 100 : Number(kpi.gross_revenue || 0);
+    const exactNetRev = isDateFiltered
+      ? Math.round((rzpDailyGross - rzpDailyGatewayCost) * 100) / 100
+      : Number(kpi.net_revenue || 0);
     const captured = Number(kpi.captured_journeys || 0);
     const totalJ = Number(kpi.total_journeys || 0);
     const everFailed = Number(kpi.ever_failed_journeys || 0);
@@ -1320,7 +1907,7 @@ export class JourneysService {
         recoveredJourneys: recovered,
         upgradedJourneys: upgraded,
         grossRevenueInr: gross,
-        netRevenueInr: Number(kpi.net_revenue || 0),
+        netRevenueInr: exactNetRev,
         totalFeeInr: Number(kpi.total_fee || 0),
         totalTaxInr: Number(kpi.total_tax || 0),
         upgradeRevenueInr: Number(kpi.upgrade_revenue || 0),
@@ -1371,10 +1958,22 @@ export class JourneysService {
   }
 
   /**
-   * Raw Razorpay Payments from razorpay_november_raw_payments (All 384 records, excluding heavy raw_payload JSONB)
+   * Raw Razorpay Payments from razorpay_november_raw_payments (paginated server-side)
    */
-  async getRawRazorpay(params: { status?: string; method?: string; search?: string; excludeTests?: boolean }) {
-    const cacheKey = `journeys:raw-razorpay:${JSON.stringify(params)}`;
+  async getRawRazorpay(params: {
+    status?: string;
+    method?: string;
+    search?: string;
+    excludeTests?: boolean;
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(1, params.page || 1);
+    const limit = Math.min(10000, Math.max(1, params.limit || 10));
+    const offset = (page - 1) * limit;
+    const cacheKey = `journeys:raw-razorpay:${JSON.stringify({ ...params, page, limit })}`;
     return swrCache.getOrRevalidate(
       cacheKey,
       async () => {
@@ -1393,6 +1992,13 @@ export class JourneysService {
         if (params.method && params.method !== 'ALL') {
           conds.push(`lower(method) = ${pushV(params.method.toLowerCase())}`);
         }
+        if (params.startDate) {
+          conds.push(`razorpay_created_at >= ${pushV(new Date(`${params.startDate}T00:00:00+05:30`))}`);
+        }
+        if (params.endDate) {
+          const endStr = params.endDate.length === 10 ? `${params.endDate}T23:59:59+05:30` : params.endDate;
+          conds.push(`razorpay_created_at <= ${pushV(new Date(endStr))}`);
+        }
         if (params.search && params.search.trim()) {
           const q = pushV(`%${params.search.trim()}%`);
           conds.push(`(
@@ -1400,7 +2006,7 @@ export class JourneysService {
             OR order_id ILIKE ${q}
             OR contact ILIKE ${q}
             OR email ILIKE ${q}
-            OR coalesce(notes->>'name', '') ILIKE ${q}
+            OR coalesce(notes->>'name', notes->>'full_name', '') ILIKE ${q}
             OR coalesce(vpa, '') ILIKE ${q}
           )`);
         }
@@ -1412,8 +2018,10 @@ export class JourneysService {
                     card_details, bank, wallet, vpa, email, contact, fee, tax, error_code, error_description,
                     error_source, error_step, error_reason, acquirer_data, upi, notes,
                     razorpay_created_at_unix, razorpay_created_at, fetched_at
-             FROM razorpay_november_raw_payments ${whereSql} ORDER BY razorpay_created_at DESC`,
-            vals
+             FROM razorpay_november_raw_payments ${whereSql}
+             ORDER BY razorpay_created_at DESC
+             LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
+            [...vals, limit, offset]
           ),
           pool.query(
             `SELECT
@@ -1429,9 +2037,11 @@ export class JourneysService {
             vals
           ),
         ]);
+        const total = Number(sumRes.rows[0]?.total_payments || 0);
         return {
           data: rowsRes.rows,
           summary: sumRes.rows[0],
+          pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
         };
       },
       JOURNEY_SWR_OPTIONS
@@ -1439,18 +2049,27 @@ export class JourneysService {
   }
 
   /**
-   * Raw Meta Insights from meta_november_raw_insights + Attributed Revenue (excluding heavy raw_payload JSONB)
+   * Raw Meta Insights from meta_november_raw_insights (paginated server-side)
    */
-  async getRawMeta(params: { search?: string }) {
-    const cacheKey = `journeys:raw-meta:${JSON.stringify(params)}`;
+  async getRawMeta(params: { search?: string; startDate?: string; endDate?: string; page?: number; limit?: number }) {
+    const page = Math.max(1, params.page || 1);
+    const limit = Math.min(10000, Math.max(1, params.limit || 10));
+    const offset = (page - 1) * limit;
+    const cacheKey = `journeys:raw-meta:${JSON.stringify({ ...params, page, limit })}`;
     return swrCache.getOrRevalidate(
       cacheKey,
       async () => {
         const conds: string[] = [];
         const vals: any[] = [];
+        const pushV = (v: any) => {
+          vals.push(v);
+          return `$${vals.length}`;
+        };
+        if (params.startDate) conds.push(`date_start >= ${pushV(params.startDate)}`);
+        if (params.endDate) conds.push(`date_start <= ${pushV(params.endDate)}`);
         if (params.search && params.search.trim()) {
-          vals.push(`%${params.search.trim()}%`);
-          conds.push(`(campaign_name ILIKE $1 OR adset_name ILIKE $1 OR ad_name ILIKE $1 OR campaign_id ILIKE $1 OR adset_id ILIKE $1 OR ad_id ILIKE $1)`);
+          const q = pushV(`%${params.search.trim()}%`);
+          conds.push(`(campaign_name ILIKE ${q} OR adset_name ILIKE ${q} OR ad_name ILIKE ${q} OR campaign_id ILIKE ${q} OR adset_id ILIKE ${q} OR ad_id ILIKE ${q})`);
         }
         const whereSql = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
 
@@ -1471,8 +2090,10 @@ export class JourneysService {
                     video_thruplay_watched_actions, video_30_sec_watched_actions,
                     video_avg_time_watched_actions, quality_ranking, engagement_rate_ranking,
                     conversion_rate_ranking, fetched_at
-             FROM meta_november_raw_insights ${whereSql} ORDER BY date_start DESC, spend DESC LIMIT 1000`,
-            vals
+             FROM meta_november_raw_insights ${whereSql}
+             ORDER BY date_start DESC, spend DESC
+             LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
+            [...vals, limit, offset]
           ),
           pool.query(
             `SELECT
@@ -1488,10 +2109,11 @@ export class JourneysService {
             vals
           ),
         ]);
-
+        const total = Number(sumRes.rows[0]?.total_rows || 0);
         return {
           data: rowsRes.rows,
           summary: sumRes.rows[0],
+          pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
         };
       },
       JOURNEY_SWR_OPTIONS

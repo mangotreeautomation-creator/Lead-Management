@@ -27,6 +27,7 @@ const SEARCH_SHORTCUT_PAGES = [
   { id: 'razorpay', label: 'Razorpay Gateway', hint: 'Settlements & Refunds' },
   { id: 'meta-ads', label: 'Meta Video Ads', hint: 'Creatives & ROAS' },
   { id: 'ai-voice', label: 'AI Telemate', hint: 'Voice Recovery Calls' },
+  { id: 'testing-ai', label: 'Testing AI', hint: '3-Scenario AI Telemate & WhatsApp QR Sandbox' },
   { id: 'wati', label: 'WhatsApp QR & Groq', hint: 'Baileys QR & AI Assistant' },
 ];
 
