@@ -51,6 +51,8 @@ export interface RevenueDailyPoint {
   netRevenue: number;
   failedAmount?: number;
   metaSpend?: number;
+  tooltipLabel?: string;
+  isHourly?: boolean;
 }
 
 export interface PlanRevenueItem {

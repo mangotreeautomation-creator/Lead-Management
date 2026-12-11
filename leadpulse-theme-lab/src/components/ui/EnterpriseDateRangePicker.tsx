@@ -43,13 +43,13 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
 
   const initialStart = useMemo(() => {
     if (customDateRange?.startDate) return new Date(`${customDateRange.startDate}T00:00:00`);
-    return new Date(2026, 10, 1);
-  }, [customDateRange]);
+    return new Date(cYear, cMonth, cDate);
+  }, [customDateRange, cYear, cMonth, cDate]);
 
   const initialEnd = useMemo(() => {
     if (customDateRange?.endDate) return new Date(`${customDateRange.endDate}T00:00:00`);
-    return new Date(2026, 10, 30);
-  }, [customDateRange]);
+    return new Date(cYear, cMonth, cDate);
+  }, [customDateRange, cYear, cMonth, cDate]);
 
   const [selectedStart, setSelectedStart] = useState<Date | null>(initialStart);
   const [selectedEnd, setSelectedEnd] = useState<Date | null>(initialEnd);
@@ -70,24 +70,33 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
 
   useEffect(() => {
     setActivePreset(dateRange);
+    const today = new Date(cYear, cMonth, cDate);
     if (customDateRange?.startDate) {
       setSelectedStart(new Date(`${customDateRange.startDate}T00:00:00`));
+    } else if (dateRange === 'TODAY') {
+      setSelectedStart(today);
+    } else if (dateRange === 'YESTERDAY') {
+      setSelectedStart(new Date(cYear, cMonth, cDate - 1));
     } else if (dateRange === 'ALL_TIME') {
       setSelectedStart(new Date(2026, 1, 1));
     }
     if (customDateRange?.endDate) {
       setSelectedEnd(new Date(`${customDateRange.endDate}T00:00:00`));
+    } else if (dateRange === 'TODAY') {
+      setSelectedEnd(today);
+    } else if (dateRange === 'YESTERDAY') {
+      setSelectedEnd(new Date(cYear, cMonth, cDate - 1));
     } else if (dateRange === 'ALL_TIME') {
-      setSelectedEnd(new Date(2026, 10, 30));
+      setSelectedEnd(today);
     }
-  }, [dateRange, customDateRange]);
+  }, [dateRange, customDateRange, cYear, cMonth, cDate]);
 
   const presets: { id: DateRangeOption; label: string; getRange: () => { start: Date; end: Date } }[] = [
     {
       id: 'TODAY',
       label: 'Today',
       getRange: () => {
-        const today = new Date(2026, 10, 24);
+        const today = new Date(cYear, cMonth, cDate);
         return { start: today, end: today };
       }
     },
@@ -95,7 +104,7 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
       id: 'YESTERDAY',
       label: 'Yesterday',
       getRange: () => {
-        const y = new Date(2026, 10, 23);
+        const y = new Date(cYear, cMonth, cDate - 1);
         return { start: y, end: y };
       }
     },
@@ -103,8 +112,8 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
       id: 'LAST_7_DAYS',
       label: 'Last 7d',
       getRange: () => {
-        const s = new Date(2026, 10, 18);
-        const e = new Date(2026, 10, 24);
+        const s = new Date(cYear, cMonth, cDate - 6);
+        const e = new Date(cYear, cMonth, cDate);
         return { start: s, end: e };
       }
     },
@@ -112,8 +121,8 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
       id: 'LAST_30_DAYS',
       label: 'Last 30d',
       getRange: () => {
-        const s = new Date(2026, 9, 25);
-        const e = new Date(2026, 10, 24);
+        const s = new Date(cYear, cMonth, cDate - 29);
+        const e = new Date(cYear, cMonth, cDate);
         return { start: s, end: e };
       }
     },
@@ -130,7 +139,7 @@ export const EnterpriseDateRangePicker: React.FC<EnterpriseDateRangePickerProps>
     {
       id: 'ALL_TIME',
       label: 'All Time',
-      getRange: () => ({ start: new Date(2026, 1, 1), end: new Date(2026, 10, 30) })
+      getRange: () => ({ start: new Date(2026, 1, 1), end: new Date(cYear, cMonth, cDate) })
     }
   ];
 

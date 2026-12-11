@@ -172,6 +172,11 @@ export class RazorpayService {
         const customerPhone = paymentEntity.contact;
         const method = paymentEntity.method;
 
+        // Always upsert live payment into razorpay_november_raw_payments & auto-merge customer_journeys first
+        await journeysService.ingestRazorpayPaymentAndSync(paymentEntity).catch((e: any) =>
+          console.warn('[Razorpay Webhook] Journey auto-merge warning:', e?.message)
+        );
+
         // Idempotency Step 2: Check if payment already exists in captured_payments
         const [existingCapture] = await db
           .select()
@@ -300,20 +305,22 @@ export class RazorpayService {
           });
 
           // Insert Captured Payment
-          await db.insert(capturedPayments).values({
-            paymentOrderId: order.id,
-            gatewayAccountId: gateway.id,
-            razorpayPaymentId: rzpPaymentId,
-            amountPaise,
-            currency: paymentEntity.currency || 'INR',
-            status: 'captured',
-            method,
-            feePaise,
-            taxPaise,
-            netPaise,
-            capturedAt: new Date(paymentEntity.created_at ? paymentEntity.created_at * 1000 : Date.now()),
-            rzpCreatedAt: new Date(paymentEntity.created_at ? paymentEntity.created_at * 1000 : Date.now()),
-          });
+          if (gateway) {
+            await db.insert(capturedPayments).values({
+              paymentOrderId: order.id,
+              gatewayAccountId: gateway.id,
+              razorpayPaymentId: rzpPaymentId,
+              amountPaise,
+              currency: paymentEntity.currency || 'INR',
+              status: 'captured',
+              method,
+              feePaise,
+              taxPaise,
+              netPaise,
+              capturedAt: new Date(paymentEntity.created_at ? paymentEntity.created_at * 1000 : Date.now()),
+              rzpCreatedAt: new Date(paymentEntity.created_at ? paymentEntity.created_at * 1000 : Date.now()),
+            });
+          }
 
           // Record Touchpoint if lead exists
           if (leadId) {
@@ -327,10 +334,6 @@ export class RazorpayService {
             });
           }
         }
-
-        await journeysService.ingestRazorpayPaymentAndSync(paymentEntity).catch((e: any) =>
-          console.warn('[Razorpay Webhook] Journey auto-merge warning:', e?.message)
-        );
 
         // Mark webhook as PROCESSED
         await db

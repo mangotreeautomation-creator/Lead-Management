@@ -31,7 +31,9 @@ import { useAnnotation } from '../../context/AnnotationContext';
 import { apiClient, themeLabApi } from '../../lib/api';
 import {
   buildPathForModule,
+  buildPathForStage,
   getPageTitleForModule,
+  getPageTitleForStage,
   parseRouteUrl,
   scrollMainCanvasToTop,
   syncBrowserUrl,
@@ -81,6 +83,8 @@ export default function ThemeLabDashboardPage() {
   const {
     appStage,
     setAppStage,
+    authUser,
+    isSessionRestoring,
     selectedCompany,
     selectedVertical,
     selectedCategories,
@@ -116,6 +120,17 @@ export default function ThemeLabDashboardPage() {
       clicks: number;
     }>
   >([]);
+  const [hourlyTrend, setHourlyTrend] = useState<
+    Array<{
+      date: string;
+      hour: number;
+      captured_revenue: number;
+      net_revenue?: number;
+      failed_amount?: number;
+      refund_amount?: number;
+      meta_spend?: number;
+    }>
+  >([]);
   const [analyticsSnapshot, setAnalyticsSnapshot] = useState<any>(null);
   const [selectedJourney, setSelectedJourney] = useState<CustomerJourneyItem | null>(null);
   const [cohortModalStage, setCohortModalStage] = useState<CohortStageKey | null>(null);
@@ -133,11 +148,26 @@ export default function ThemeLabDashboardPage() {
     return buildPathForModule(mod);
   }, []);
 
-  // Restore exact module & perspective from browser URL on mount + support Browser Back/Forward (popstate)
+  // Restore exact module & stage from browser URL on mount + support Browser Back/Forward (popstate)
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const applyFromLocation = () => {
+    const applyFromLocation = (isPopState = false) => {
       const parsed = parseRouteUrl(window.location.pathname, window.location.search);
+      if (isPopState && authUser) {
+        if (parsed.stage === 'COMPANY_SELECT') {
+          setAppStage('COMPANY_SELECT');
+          document.title = getPageTitleForStage('COMPANY_SELECT');
+          return;
+        }
+        if (parsed.stage === 'CATEGORY_SELECT') {
+          setAppStage('CATEGORY_SELECT');
+          document.title = getPageTitleForStage('CATEGORY_SELECT');
+          return;
+        }
+        if (parsed.stage === 'PORTAL') {
+          setAppStage('PORTAL');
+        }
+      }
       setActiveModuleState(parsed.module);
       if (contextSetActiveModule) {
         contextSetActiveModule(parsed.module as any);
@@ -147,25 +177,55 @@ export default function ThemeLabDashboardPage() {
       } else if (parsed.module === 'dashboard') {
         setPerspectiveTab('ALL');
       }
-      document.title = getPageTitleForModule(parsed.module, parsed.subSegment);
+      if (parsed.stage === 'PORTAL') {
+        document.title = getPageTitleForModule(parsed.module, parsed.subSegment);
+      }
     };
 
-    applyFromLocation();
+    applyFromLocation(false);
     const onPop = () => {
-      applyFromLocation();
+      applyFromLocation(true);
       scrollMainCanvasToTop();
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, [authUser, setAppStage]);
 
-  // Sync browser URL when entering PORTAL, switching module, or switching Dashboard perspective tab
+  // Sync browser URL cleanly across LOGIN (/login), COMPANY_SELECT (/select-company), CATEGORY_SELECT (/select-category), and PORTAL (/dashboard/...)
   useEffect(() => {
-    if (appStage !== 'PORTAL') return;
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isSessionRestoring) return;
+
+    if (appStage === 'LOGIN') {
+      syncBrowserUrl(buildPathForStage('LOGIN'), {
+        replace: true,
+        title: getPageTitleForStage('LOGIN'),
+      });
+      return;
+    }
+
+    if (appStage === 'COMPANY_SELECT') {
+      syncBrowserUrl(buildPathForStage('COMPANY_SELECT'), {
+        replace: window.location.pathname === '/login' || window.location.pathname === '/',
+        title: getPageTitleForStage('COMPANY_SELECT'),
+      });
+      return;
+    }
+
+    if (appStage === 'CATEGORY_SELECT') {
+      syncBrowserUrl(buildPathForStage('CATEGORY_SELECT'), {
+        title: getPageTitleForStage('CATEGORY_SELECT'),
+        query: {
+          company: selectedCompany && selectedCompany !== 'ALL' ? selectedCompany.toLowerCase() : null,
+        },
+      });
+      return;
+    }
+
     const currentParsed = parseRouteUrl(window.location.pathname, window.location.search);
     const keepSub =
-      currentParsed.module === activeModule && currentParsed.subSegment ? currentParsed.subSegment : undefined;
+      currentParsed.stage === 'PORTAL' && currentParsed.module === activeModule && currentParsed.subSegment
+        ? currentParsed.subSegment
+        : undefined;
     const targetPath =
       activeModule === 'dashboard'
         ? computeDashboardPath('dashboard', perspectiveTab)
@@ -180,19 +240,21 @@ export default function ThemeLabDashboardPage() {
           }
         : undefined;
 
-    if (activeModule !== 'dashboard' && currentParsed.module === activeModule) {
+    if (currentParsed.stage === 'PORTAL' && activeModule !== 'dashboard' && currentParsed.module === activeModule) {
       document.title = getPageTitleForModule(activeModule, keepSub);
       return;
     }
 
-    const shouldReplace = window.location.pathname === '/';
+    const shouldReplace = window.location.pathname === '/' || currentParsed.stage === 'LOGIN';
     syncBrowserUrl(targetPath, {
       replace: shouldReplace,
       title: getPageTitleForModule(activeModule, keepSub),
       query,
     });
   }, [
+    isSessionRestoring,
     appStage,
+    selectedCompany,
     activeModule,
     perspectiveTab,
     selectedMetaCampaign,
@@ -250,6 +312,7 @@ export default function ThemeLabDashboardPage() {
       setJourneys(Array.isArray(jRes?.data) ? jRes.data : []);
       setSummary(jRes?.summary || ZERO_SUMMARY);
       setDailyTrend(Array.isArray(jRes?.dailyTrend) ? jRes.dailyTrend : []);
+      setHourlyTrend(Array.isArray(jRes?.hourlyTrend) ? jRes.hourlyTrend : []);
       setAnalyticsSnapshot(aRes || null);
       themeLabApi.prefetchCoreModules();
     } catch {
@@ -257,6 +320,7 @@ export default function ThemeLabDashboardPage() {
       setJourneys([]);
       setSummary(ZERO_SUMMARY);
       setDailyTrend([]);
+      setHourlyTrend([]);
     } finally {
       setIsLoading(false);
     }
@@ -299,6 +363,37 @@ export default function ThemeLabDashboardPage() {
   }, [summary, journeys]);
 
   const revenuePoints: RevenueDailyPoint[] = useMemo(() => {
+    const { startDate, endDate } = resolveActiveDateRange(dateRange, customDateRange);
+    const isSingleDay = Boolean(startDate && endDate && startDate === endDate);
+    if (isSingleDay && hourlyTrend.length > 1) {
+      const fmtHr = (hr: number) => {
+        if (hr === 0) return '12 AM';
+        if (hr < 12) return `${hr} AM`;
+        if (hr === 12) return '12 PM';
+        return `${hr - 12} PM`;
+      };
+      const baseDateLabel = new Date(`${startDate}T00:00:00`).toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      });
+      return hourlyTrend.map((h) => {
+        const hr = Number(h.hour || 0);
+        const startSlot = fmtHr(hr);
+        const endSlot = fmtHr((hr + 1) % 24);
+        return {
+          date: h.date || startDate || '',
+          dayLabel: startSlot,
+          tooltipLabel: `${baseDateLabel} • ${startSlot} – ${endSlot}`,
+          isHourly: true,
+          capturedRevenue: Number(h.captured_revenue || 0),
+          refundAmount: Number(h.refund_amount || 0),
+          netRevenue: Number(h.net_revenue || 0),
+          failedAmount: Number(h.failed_amount || 0),
+          metaSpend: Number(h.meta_spend || 0),
+        };
+      });
+    }
     return dailyTrend.map((d) => ({
       date: d.date,
       dayLabel: new Date(`${d.date}T00:00:00`).toLocaleDateString('en-IN', {
@@ -314,7 +409,7 @@ export default function ThemeLabDashboardPage() {
       failedAmount: Number(d.failed_amount || 0),
       metaSpend: Number(d.meta_spend || 0),
     }));
-  }, [dailyTrend]);
+  }, [dailyTrend, hourlyTrend, dateRange, customDateRange]);
 
   const buildMiniSeries = (
     rawVals: Array<{ label: string; value: number }>,
@@ -380,8 +475,8 @@ export default function ThemeLabDashboardPage() {
   );
 
   const derivedChartPreset: 'MTD' | 'YTD' | '6M' | 'Custom' = useMemo(() => {
-    if (dateRange === 'THIS_MONTH' || dateRange === 'ALL_TIME') return 'MTD';
-    if (dateRange === 'CUSTOM' && customDateRange?.label === 'YTD 2026') return 'YTD';
+    if (dateRange === 'THIS_MONTH' || customDateRange?.label === 'Nov 2026') return 'MTD';
+    if (dateRange === 'ALL_TIME' || (dateRange === 'CUSTOM' && customDateRange?.label === 'YTD 2026')) return 'YTD';
     if (dateRange === 'CUSTOM' && customDateRange?.label === 'Last 6M') return '6M';
     return 'Custom';
   }, [dateRange, customDateRange]);

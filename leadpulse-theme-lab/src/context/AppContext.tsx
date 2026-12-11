@@ -343,7 +343,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     landingPageSlug: 'ALL',
     videoCreativeId: 'ALL',
     telephonyStatus: 'ALL',
-    dateRange: 'ALL_TIME',
+    dateRange: 'TODAY',
     searchQuery: '',
     visibleColumns: {
       customerName: true,
@@ -485,6 +485,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const logout = async () => {
     await apiClient.logout();
     setAuthUser(null);
+    setDateRange('TODAY');
+    setCustomDateRange(null);
     setAppStage('LOGIN');
     if (typeof window !== 'undefined') {
       try {
@@ -535,13 +537,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (savedToken && savedUserRaw) {
         const parsedUser = JSON.parse(savedUserRaw) as AuthenticatedUserClient;
         applyAuthSession(parsedUser);
-        if (savedCompany) setSelectedCompany(savedCompany);
+        const currentPath = window.location.pathname.replace(/\/+$/, '').toLowerCase() || '/';
+        const urlParams = new URLSearchParams(window.location.search || '');
+        const urlCompany = urlParams.get('company')?.toUpperCase() as CompanyCode | undefined;
+
+        let effectiveCompany = savedCompany;
+        if (currentPath === '/select-category' && urlCompany && ['GLOBALINCH', 'MANGO_TREE', 'VASTU_SHIKHAR'].includes(urlCompany)) {
+          effectiveCompany = urlCompany;
+          setSelectedCompany(urlCompany);
+        } else if (savedCompany) {
+          setSelectedCompany(savedCompany);
+        }
+
         if (savedVertical) setSelectedVertical(savedVertical);
         if (savedCatsRaw) {
           const parsedCats = JSON.parse(savedCatsRaw);
           if (Array.isArray(parsedCats)) setSelectedCategories(parsedCats);
         }
-        const restoredStage = savedStage && savedStage !== 'LOGIN' ? savedStage : 'COMPANY_SELECT';
+
+        let restoredStage: AppStage = savedStage && savedStage !== 'LOGIN' ? savedStage : 'COMPANY_SELECT';
+        if (currentPath === '/select-company') {
+          restoredStage = 'COMPANY_SELECT';
+        } else if (currentPath === '/select-category' && effectiveCompany && effectiveCompany !== 'ALL') {
+          restoredStage = 'CATEGORY_SELECT';
+        } else if (currentPath.startsWith('/dashboard')) {
+          restoredStage = 'PORTAL';
+        }
         setAppStage(restoredStage);
 
         // Silently verify token & pull latest roles/scopes from Supabase in background
@@ -660,7 +681,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedVertical, setSelectedVertical] = useState<'ALL' | BusinessUnitCode>('ALL');
   const [selectedCategories, setSelectedCategories] = useState<BusinessUnitCode[]>(['VASTU_REPORT']);
   const [selectedAccount, setSelectedAccount] = useState<'ALL' | RazorpayAccountCode>('ALL');
-  const [dateRange, setDateRange] = useState<DateRangeOption>('ALL_TIME');
+  const [dateRange, setDateRange] = useState<DateRangeOption>('TODAY');
   const [customDateRange, setCustomDateRange] = useState<CustomDateRange | null>(null);
   const [globalSearch, setGlobalSearch] = useState('');
 

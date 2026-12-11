@@ -75,20 +75,20 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
       ),
     0,
   );
-  const stepUnit = rawPeak > 100000 ? 50000 : rawPeak > 40000 ? 10000 : 5000;
+  const stepUnit = rawPeak > 100000 ? 50000 : rawPeak > 40000 ? 10000 : rawPeak > 15000 ? 5000 : rawPeak > 4000 ? 2000 : 1000;
   const maxVal =
     rawPeak > 0
-      ? Math.max(20000, Math.ceil((rawPeak * 1.06) / stepUnit) * stepUnit)
-      : 25000;
+      ? Math.max(rawPeak > 15000 ? 20000 : 4000, Math.ceil((rawPeak * 1.12) / stepUnit) * stepUnit)
+      : 20000;
   const tickStep = Math.round(maxVal / 4);
   const yTicks = [maxVal, tickStep * 3, tickStep * 2, tickStep, 0];
 
   const width = 760;
-  const height = 290;
+  const height = 244;
   const padLeft = 52;
   const padRight = 16;
-  const padTop = 18;
-  const padBottom = 30;
+  const padTop = 14;
+  const padBottom = 26;
 
   const chartW = width - padLeft - padRight;
   const chartH = height - padTop - padBottom;
@@ -135,9 +135,9 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
   };
 
   return (
-    <div className="bg-white rounded-2xl p-6 border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 h-full flex flex-col justify-between">
+    <div className="bg-white rounded-2xl p-4 sm:p-5 border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 h-full flex flex-col justify-between">
       {/* Header and Preset Buttons */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 gap-2">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="text-[17px] font-bold text-[#1e1b4b] tracking-tight">
@@ -151,7 +151,7 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
             )}
           </div>
           <p className="text-[12.5px] font-medium text-[#334155] mt-0.5">
-            Captured vs Net Revenue vs Meta Spend vs Failed vs Refund • Daily Trend
+            Captured vs Net Revenue vs Meta Spend vs Failed vs Refund • {points.some((p) => p.isHourly) ? 'Hourly Trend (IST)' : 'Daily Trend'}
           </p>
         </div>
 
@@ -196,7 +196,7 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
       </div>
 
       {/* Interactive 5-Line Legend Pills */}
-      <div className="flex flex-wrap items-center gap-2 pb-3">
+      <div className="flex flex-wrap items-center gap-2 pb-1.5">
         {SERIES_META.map((s) => {
           const active = visibleLines[s.key];
           return (
@@ -218,7 +218,7 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
       </div>
 
       {/* Elevated Graph Stage with Hover-Only Top Floating Bar Tooltip */}
-      <div className="relative w-full h-[310px] select-none mt-1">
+      <div className="relative w-full h-[244px] select-none mt-0.5">
         {/* Frosted Compact Horizontal Tooltip — Appears ONLY on Hover, positioned ABOVE lines so background graph stays visible */}
         {isHovering && (
           <div
@@ -226,11 +226,12 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
           >
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs tabular-nums">
               <span className="font-bold text-[#1e1b4b]">
-                {new Date(`${activePoint.date}T00:00:00`).toLocaleDateString('en-IN', {
-                  day: '2-digit',
-                  month: 'short',
-                  year: 'numeric',
-                })}
+                {activePoint.tooltipLabel ||
+                  new Date(`${String(activePoint.date).slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
               </span>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <span className="inline-flex items-center gap-1 font-semibold text-[#1e1b4b]">
@@ -264,7 +265,11 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
           onMouseMove={handleMouseMove}
           onMouseEnter={() => setIsHovering(true)}
           onMouseLeave={() => setIsHovering(false)}
-          onClick={() => onSelectDate?.(activePoint.date)}
+          onClick={() => {
+            if (!activePoint.isHourly) {
+              onSelectDate?.(String(activePoint.date).slice(0, 10));
+            }
+          }}
         >
           <defs>
             <linearGradient id="purpleGradRich" x1="0" y1="0" x2="0" y2="1">
@@ -363,23 +368,65 @@ export const RevenuePerformanceCard: React.FC<RevenuePerformanceCardProps> = ({
             )}
           </g>
 
-          {/* X-Axis Labels */}
-          {points.map((p, idx) => {
-            const isLast = idx === points.length - 1;
-            const tooCloseToLast = points.length > 10 && !isLast && idx >= points.length - 3;
-            if (points.length > 10 && !isLast && (idx % 4 !== 0 || tooCloseToLast)) return null;
-            return (
+          {/* Smart Production X-Axis Labels (Day ticks for <=45d, clean Month 'YY ticks for multi-month/YTD/All-Time) */}
+          {(() => {
+            const ticksToRender: Array<{ idx: number; label: string }> = [];
+            const minGapPx = points.length > 45 ? 62 : 56;
+            let lastAcceptedX = -Infinity;
+
+            if (points.length <= 10) {
+              points.forEach((p, idx) => ticksToRender.push({ idx, label: p.dayLabel }));
+            } else if (points.length <= 45) {
+              const step = Math.max(1, Math.ceil((points.length - 1) / 7));
+              for (let idx = 0; idx < points.length; idx++) {
+                const isLast = idx === points.length - 1;
+                if (!isLast && idx % step !== 0) continue;
+                const xPos = getX(idx);
+                if (xPos - lastAcceptedX >= minGapPx || (isLast && ticksToRender.length === 0)) {
+                  ticksToRender.push({ idx, label: points[idx].dayLabel });
+                  lastAcceptedX = xPos;
+                } else if (isLast && ticksToRender.length > 0) {
+                  // Replace last intermediate tick if very close so end boundary always anchors cleanly
+                  const prev = ticksToRender[ticksToRender.length - 1];
+                  if (xPos - getX(prev.idx) < minGapPx) ticksToRender.pop();
+                  ticksToRender.push({ idx, label: points[idx].dayLabel });
+                }
+              }
+            } else {
+              // Multi-month / YTD / All-Time: anchor at each month boundary cleanly
+              const fmtMonth = (iso: string) => {
+                const d = new Date(`${iso}T00:00:00`);
+                return d.toLocaleDateString('en-GB', { month: 'short', year: '2-digit' });
+              };
+              let prevMonthKey = '';
+              for (let idx = 0; idx < points.length; idx++) {
+                const ym = String(points[idx].date || '').slice(0, 7);
+                if (!ym || ym === prevMonthKey) continue;
+                prevMonthKey = ym;
+                const xPos = getX(idx);
+                if (xPos - lastAcceptedX >= minGapPx) {
+                  ticksToRender.push({ idx, label: fmtMonth(points[idx].date) });
+                  lastAcceptedX = xPos;
+                }
+              }
+              const lastIdx = points.length - 1;
+              if (lastIdx > 0 && getX(lastIdx) - lastAcceptedX >= minGapPx) {
+                ticksToRender.push({ idx: lastIdx, label: points[lastIdx].dayLabel });
+              }
+            }
+
+            return ticksToRender.map(({ idx, label }) => (
               <text
-                key={p.date}
+                key={`${points[idx]?.date || idx}-${idx}`}
                 x={getX(idx)}
                 y={height - 4}
                 textAnchor="middle"
-                className="text-[11px] font-semibold fill-[#334155]"
+                className="text-[11px] font-semibold fill-[#334155] tabular-nums"
               >
-                {p.dayLabel}
+                {label}
               </text>
-            );
-          })}
+            ));
+          })()}
 
           {/* Single-point Day Markers (Visible when filtered to 1 day so curves don't collapse) */}
           {points.length === 1 && (

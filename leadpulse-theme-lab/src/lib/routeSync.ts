@@ -1,6 +1,10 @@
 import { NavigationModule } from './types';
 
+export type RouteStage = 'LOGIN' | 'COMPANY_SELECT' | 'CATEGORY_SELECT' | 'PORTAL';
+
 export interface ParsedRoute {
+  stage: RouteStage;
+  companyCode?: string;
   module: NavigationModule;
   perspectiveTab?: 'ALL' | 'META' | 'RAZORPAY';
   subSegment?: string;
@@ -66,6 +70,18 @@ export function buildPathForModule(module: NavigationModule, subSegment?: string
   return base;
 }
 
+export function buildPathForStage(stage: 'LOGIN' | 'COMPANY_SELECT' | 'CATEGORY_SELECT'): string {
+  if (stage === 'LOGIN') return '/login';
+  if (stage === 'COMPANY_SELECT') return '/select-company';
+  return '/select-category';
+}
+
+export function getPageTitleForStage(stage: 'LOGIN' | 'COMPANY_SELECT' | 'CATEGORY_SELECT'): string {
+  if (stage === 'LOGIN') return 'LeadPulse · Sign In';
+  if (stage === 'COMPANY_SELECT') return 'LeadPulse · Select Company';
+  return 'LeadPulse · Select Category';
+}
+
 export function getPageTitleForModule(module: NavigationModule, subSegment?: string): string {
   const label = MODULE_LABELS[module] || 'Dashboard';
   return subSegment ? `LeadPulse · ${label} (${subSegment})` : `LeadPulse · ${label}`;
@@ -77,17 +93,30 @@ export function parseRouteUrl(pathname: string, search: string = ''): ParsedRout
   const campaignId = params.get('campaign') || undefined;
   const videoAdId = params.get('video') || undefined;
   const journeyId = params.get('journey') || undefined;
+  const companyCode = params.get('company')?.toUpperCase() || undefined;
+
+  if (cleanPath === '/login') {
+    return { stage: 'LOGIN', module: 'dashboard' };
+  }
+
+  if (cleanPath === '/select-company') {
+    return { stage: 'COMPANY_SELECT', module: 'dashboard' };
+  }
+
+  if (cleanPath === '/select-category') {
+    return { stage: 'CATEGORY_SELECT', companyCode, module: 'dashboard' };
+  }
 
   if (cleanPath === '/' || cleanPath === '/dashboard') {
-    return { module: 'dashboard', campaignId, videoAdId, journeyId };
+    return { stage: 'PORTAL', module: 'dashboard', campaignId, videoAdId, journeyId };
   }
 
   if (cleanPath === '/dashboard/meta-intelligence') {
-    return { module: 'dashboard', perspectiveTab: 'META', campaignId, videoAdId, journeyId };
+    return { stage: 'PORTAL', module: 'dashboard', perspectiveTab: 'META', campaignId, videoAdId, journeyId };
   }
 
   if (cleanPath === '/dashboard/razorpay-settlements') {
-    return { module: 'dashboard', perspectiveTab: 'RAZORPAY', campaignId, videoAdId, journeyId };
+    return { stage: 'PORTAL', module: 'dashboard', perspectiveTab: 'RAZORPAY', campaignId, videoAdId, journeyId };
   }
 
   for (const item of PATH_TO_MODULE) {
@@ -95,6 +124,7 @@ export function parseRouteUrl(pathname: string, search: string = ''): ParsedRout
     if (cleanPath === item.prefix || cleanPath.startsWith(`${item.prefix}/`)) {
       const remainder = cleanPath.slice(item.prefix.length).replace(/^\/+/, '');
       return {
+        stage: 'PORTAL',
         module: item.module,
         subSegment: remainder || undefined,
         campaignId,
@@ -104,7 +134,7 @@ export function parseRouteUrl(pathname: string, search: string = ''): ParsedRout
     }
   }
 
-  return { module: 'dashboard', campaignId, videoAdId, journeyId };
+  return { stage: 'PORTAL', module: 'dashboard', campaignId, videoAdId, journeyId };
 }
 
 export function scrollMainCanvasToTop() {

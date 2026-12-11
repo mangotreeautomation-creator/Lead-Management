@@ -42,6 +42,8 @@ export const MasterGatewayPortal: React.FC = () => {
     canAccessCategory,
     applyAuthSession,
     logout,
+    setDateRange,
+    setCustomDateRange,
   } = useApp();
 
   // Page 1 Login State (Strictly empty until authenticated)
@@ -113,6 +115,8 @@ export const MasterGatewayPortal: React.FC = () => {
         return;
       }
       applyAuthSession(res.user);
+      setDateRange('TODAY');
+      setCustomDateRange(null);
       setIsLifting(true);
       setTimeout(() => {
         setAppStage('COMPANY_SELECT');

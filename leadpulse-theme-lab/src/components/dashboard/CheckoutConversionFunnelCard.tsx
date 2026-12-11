@@ -100,9 +100,9 @@ export const CheckoutConversionFunnelCard: React.FC<CheckoutConversionFunnelCard
   const activeStage = hoveredIdx !== null ? stages[hoveredIdx] : stages[1];
 
   return (
-    <div className="bg-white rounded-2xl p-6 border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 flex flex-col justify-between h-full">
+    <div className="bg-white rounded-2xl p-4 sm:p-5 border border-[#eef0f6] shadow-theme-card hover:shadow-theme-card-hover transition-all duration-200 flex flex-col justify-between h-full">
       {/* Header + Single-Line Subtitle & Mode Switch */}
-      <div className="pb-3 space-y-1.5">
+      <div className="pb-2 space-y-1">
         <h3 className="text-[16.5px] font-bold text-[#1e1b4b] tracking-tight flex items-center gap-2 whitespace-nowrap">
           <Layers className="w-4 h-4 text-[#7c3aed] shrink-0" />
           <span>Checkout Conversion Funnel</span>
@@ -141,7 +141,7 @@ export const CheckoutConversionFunnelCard: React.FC<CheckoutConversionFunnelCard
       </div>
 
       {/* Dimensional Funnel Bars */}
-      <div className="space-y-3.5 my-1 flex-1 flex flex-col justify-center">
+      <div className="space-y-2.5 my-0.5 flex-1 flex flex-col justify-center">
         {stages.map((st, idx) => {
           const widthPct = mode === 'customers' ? st.pct : st.revPct;
           const isDimmed = hoveredIdx !== null && hoveredIdx !== idx;
@@ -154,7 +154,7 @@ export const CheckoutConversionFunnelCard: React.FC<CheckoutConversionFunnelCard
               onMouseLeave={() => setHoveredIdx(null)}
               onClick={() => onSelectStage?.(st.key)}
               title={`Click to analyze & export ${st.label} cohort (${st.count})`}
-              className={`cursor-pointer rounded-xl px-1.5 py-1 -mx-1.5 transition-all duration-200 ${
+              className={`cursor-pointer rounded-xl px-1.5 py-0.5 -mx-1.5 transition-all duration-200 ${
                 isHovered ? 'bg-violet-50/70' : ''
               } ${isDimmed ? 'opacity-55' : 'opacity-100'}`}
             >
@@ -196,7 +196,7 @@ export const CheckoutConversionFunnelCard: React.FC<CheckoutConversionFunnelCard
       </div>
 
       {/* Live Highlighted Stage Insight Footer */}
-      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+      <div className="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-1.5 font-semibold text-[#1e1b4b] truncate">
           {activeStage.key === 'UPGRADED' ? (
             <Sparkles className="w-3.5 h-3.5 text-[#7c3aed] shrink-0" />

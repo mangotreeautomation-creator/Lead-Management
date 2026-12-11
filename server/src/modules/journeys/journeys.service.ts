@@ -1279,6 +1279,12 @@ export class JourneysService {
     }
     const dailyWhereSql = dailyWhereParts.length > 0 ? `WHERE ${dailyWhereParts.join(' AND ')}` : '';
     const metaWhereSql = metaWhereParts.length > 0 ? `WHERE ${metaWhereParts.join(' AND ')}` : '';
+    const singleDayIso =
+      filters.startDate &&
+      filters.endDate &&
+      filters.startDate.slice(0, 10) === filters.endDate.slice(0, 10)
+        ? filters.startDate.slice(0, 10)
+        : null;
 
     // Execute filtered queries + cached static filter options concurrently to slash latency
     const [
@@ -1287,6 +1293,7 @@ export class JourneysService {
       dailyRes,
       totalMetaSpendRes,
       staticFilterOptions,
+      hourlyRes,
     ] = await Promise.all([
       pool.query(
         `SELECT * FROM customer_journeys ${whereSql} ORDER BY ${sortCol} ${sortDir} NULLS LAST LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
@@ -1354,6 +1361,34 @@ export class JourneysService {
         dateParams
       ),
       this.getStaticFilterOptions(),
+      singleDayIso
+        ? pool.query(
+            `WITH hrs AS (
+              SELECT generate_series(0, 23) AS hr
+            ),
+            rzp_hourly AS (
+              SELECT
+                EXTRACT(HOUR FROM (razorpay_created_at AT TIME ZONE 'Asia/Kolkata'))::int AS hr,
+                coalesce(sum(amount_inr) FILTER (WHERE status = 'captured' AND amount_inr > 1), 0)::float AS captured_revenue,
+                coalesce(sum(amount_inr - (coalesce(fee, 0) + coalesce(tax, 0)) / 100.0) FILTER (WHERE status = 'captured' AND amount_inr > 1), 0)::float AS net_revenue,
+                coalesce(sum(amount_inr) FILTER (WHERE status = 'failed' AND amount_inr > 1), 0)::float AS failed_amount,
+                coalesce(sum(amount_refunded) / 100.0, 0)::float AS refund_amount
+              FROM razorpay_november_raw_payments
+              WHERE (razorpay_created_at AT TIME ZONE 'Asia/Kolkata')::date = $1::date
+              GROUP BY 1
+            )
+            SELECT
+              hrs.hr AS hour,
+              coalesce(r.captured_revenue, 0)::float AS captured_revenue,
+              coalesce(r.net_revenue, 0)::float AS net_revenue,
+              coalesce(r.failed_amount, 0)::float AS failed_amount,
+              coalesce(r.refund_amount, 0)::float AS refund_amount
+            FROM hrs
+            LEFT JOIN rzp_hourly r ON r.hr = hrs.hr
+            ORDER BY hrs.hr ASC`,
+            [singleDayIso]
+          )
+        : Promise.resolve({ rows: [] }),
     ]);
 
     const agg = aggRes.rows[0];
@@ -1382,6 +1417,20 @@ export class JourneysService {
     const rzpDateGross = dailyRes.rows.reduce((s: number, d: any) => s + Number(d.captured_revenue || 0), 0);
     const rzpDateNet = dailyRes.rows.reduce((s: number, d: any) => s + Number(d.net_revenue || 0), 0);
 
+    const dayMetaSpend = Number(totalMetaSpendRes.rows[0]?.spend || 0);
+    const hourlyMetaRate = dayMetaSpend > 0 ? Math.round((dayMetaSpend / 24) * 100) / 100 : 0;
+    const hourlyTrend = singleDayIso
+      ? hourlyRes.rows.map((h: any) => ({
+          date: singleDayIso,
+          hour: Number(h.hour),
+          captured_revenue: Number(h.captured_revenue || 0),
+          net_revenue: Number(h.net_revenue || 0),
+          failed_amount: Number(h.failed_amount || 0),
+          refund_amount: Number(h.refund_amount || 0),
+          meta_spend: hourlyMetaRate,
+        }))
+      : [];
+
     const responsePayload = {
       data: rowsRes.rows,
       summary: {
@@ -1403,6 +1452,7 @@ export class JourneysService {
         totalMetaSpendInr: Number(totalMetaSpendRes.rows[0]?.spend || 0),
       },
       dailyTrend: dailyRes.rows,
+      hourlyTrend,
       filterOptions: staticFilterOptions,
       pagination: {
         page,
