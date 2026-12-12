@@ -56,8 +56,21 @@ export const MasterGatewayPortal: React.FC = () => {
   const [activeCompanyHover, setActiveCompanyHover] = useState<CompanyCode>('GLOBALINCH');
   const [activeCategoryHover, setActiveCategoryHover] = useState<string>('VASTU_REPORT');
 
-  // Live PostgreSQL GlobalInch Stats for Gateway Cards (strictly hydrated from backend DB)
+  // Live PostgreSQL Stats for Gateway Cards (strictly hydrated from backend DB)
   const [globalInchStats, setGlobalInchStats] = useState<{
+    journeys: number;
+    captured: number;
+    revenue: number;
+    spend: number;
+    roas: number;
+  }>({
+    journeys: 0,
+    captured: 0,
+    revenue: 0,
+    spend: 0,
+    roas: 0,
+  });
+  const [vastuShikharStats, setVastuShikharStats] = useState<{
     journeys: number;
     captured: number;
     revenue: number;
@@ -72,30 +85,38 @@ export const MasterGatewayPortal: React.FC = () => {
   });
 
   useEffect(() => {
-    if (
-      authUser &&
-      (appStage === 'COMPANY_SELECT' || appStage === 'CATEGORY_SELECT') &&
-      canAccessCategory('GLOBALINCH', 'VASTU_REPORT')
-    ) {
+    if (authUser && (appStage === 'COMPANY_SELECT' || appStage === 'CATEGORY_SELECT')) {
       themeLabApi
         .getGatewayPreviewStats()
         .then((res) => {
-          const k = res?.kpis;
-          if (k) {
+          const gi = res?.GLOBALINCH?.VASTU_REPORT;
+          const vs = res?.VASTU_SHIKHAR?.VASTU;
+          if (gi) {
             setGlobalInchStats({
-              journeys: Number(k.totalJourneys || 0),
-              captured: Number(k.capturedJourneys || 0),
-              revenue: Math.round(Number(k.grossRevenueInr || 0)),
-              spend: Math.round(Number(k.metaSpendInr || 0)),
-              roas: Number(k.blendedRoas || 0),
+              journeys: Number(gi.journeys || 0),
+              captured: Number(gi.captured || 0),
+              revenue: Math.round(Number(gi.revenue || 0)),
+              spend: Math.round(Number(gi.spend || 0)),
+              roas: Number(gi.roas || 0),
+            });
+          }
+          if (vs) {
+            setVastuShikharStats({
+              journeys: Number(vs.journeys || 0),
+              captured: Number(vs.captured || 0),
+              revenue: Math.round(Number(vs.revenue || 0)),
+              spend: Math.round(Number(vs.spend || 0)),
+              roas: Number(vs.roas || 0),
             });
           }
         })
         .catch(() => {
           setGlobalInchStats({ journeys: 0, captured: 0, revenue: 0, spend: 0, roas: 0 });
+          setVastuShikharStats({ journeys: 0, captured: 0, revenue: 0, spend: 0, roas: 0 });
         });
     } else {
       setGlobalInchStats({ journeys: 0, captured: 0, revenue: 0, spend: 0, roas: 0 });
+      setVastuShikharStats({ journeys: 0, captured: 0, revenue: 0, spend: 0, roas: 0 });
     }
   }, [appStage, authUser]);
 
@@ -399,6 +420,17 @@ export const MasterGatewayPortal: React.FC = () => {
   // PAGE 2: SELECT OPERATING COMPANY (POST-LOGIN — STEP 1 OF 2)
   // =========================================================================
   if (appStage === 'COMPANY_SELECT') {
+    const combinedJourneys =
+      (canAccessCategory('GLOBALINCH', 'VASTU_REPORT') ? globalInchStats.journeys : 0) +
+      (canAccessCategory('VASTU_SHIKHAR', 'VASTU') ? vastuShikharStats.journeys : 0);
+    const combinedRevenue =
+      (canAccessCategory('GLOBALINCH', 'VASTU_REPORT') ? globalInchStats.revenue : 0) +
+      (canAccessCategory('VASTU_SHIKHAR', 'VASTU') ? vastuShikharStats.revenue : 0);
+    const combinedSpend =
+      (canAccessCategory('GLOBALINCH', 'VASTU_REPORT') ? globalInchStats.spend : 0) +
+      (canAccessCategory('VASTU_SHIKHAR', 'VASTU') ? vastuShikharStats.spend : 0);
+    const combinedRoas = combinedSpend > 0 ? Number((combinedRevenue / combinedSpend).toFixed(2)) : 0;
+
     const companies: Array<{
       code: CompanyCode;
       name: string;
@@ -409,6 +441,7 @@ export const MasterGatewayPortal: React.FC = () => {
       hasLiveTelemetry: boolean;
       leadsCount: number;
       revAmount: number;
+      roas: number;
       statusLabel: string;
       accentTop: string;
     }> = [
@@ -418,15 +451,24 @@ export const MasterGatewayPortal: React.FC = () => {
         tagline: 'Vedic Astrology, Vastu Architecture & Private Bespoke Consultations',
         categoriesContained: [
           canAccessCategory('VASTU_SHIKHAR', 'ASTROLOGY') ? 'Astrology (0)' : '',
-          canAccessCategory('VASTU_SHIKHAR', 'VASTU') ? 'Vastu (0)' : '',
+          canAccessCategory('VASTU_SHIKHAR', 'VASTU')
+            ? `Vastu (${vastuShikharStats.journeys > 0 ? 'Live Telemetry' : '0'})`
+            : '',
           canAccessCategory('VASTU_SHIKHAR', 'CONSULTANCY') ? 'Consultancy (0)' : '',
         ].filter(Boolean),
         icon: Building2,
-        hasLiveTelemetry: false,
-        leadsCount: 0,
-        revAmount: 0,
-        statusLabel: '0 RECORDS · AWAITING SYNC',
-        accentTop: 'border-t-slate-300',
+        hasLiveTelemetry: canAccessCategory('VASTU_SHIKHAR', 'VASTU') && vastuShikharStats.journeys > 0,
+        leadsCount: canAccessCategory('VASTU_SHIKHAR', 'VASTU') ? vastuShikharStats.journeys : 0,
+        revAmount: canAccessCategory('VASTU_SHIKHAR', 'VASTU') ? vastuShikharStats.revenue : 0,
+        roas: canAccessCategory('VASTU_SHIKHAR', 'VASTU') ? vastuShikharStats.roas : 0,
+        statusLabel:
+          canAccessCategory('VASTU_SHIKHAR', 'VASTU') && vastuShikharStats.journeys > 0
+            ? 'PRODUCTION LIVE'
+            : '0 RECORDS · AWAITING SYNC',
+        accentTop:
+          canAccessCategory('VASTU_SHIKHAR', 'VASTU') && vastuShikharStats.journeys > 0
+            ? 'border-t-emerald-500'
+            : 'border-t-slate-300',
       },
       {
         code: 'GLOBALINCH',
@@ -442,6 +484,7 @@ export const MasterGatewayPortal: React.FC = () => {
         hasLiveTelemetry: canAccessCategory('GLOBALINCH', 'VASTU_REPORT') && globalInchStats.journeys > 0,
         leadsCount: canAccessCategory('GLOBALINCH', 'VASTU_REPORT') ? globalInchStats.journeys : 0,
         revAmount: canAccessCategory('GLOBALINCH', 'VASTU_REPORT') ? globalInchStats.revenue : 0,
+        roas: canAccessCategory('GLOBALINCH', 'VASTU_REPORT') ? globalInchStats.roas : 0,
         statusLabel:
           canAccessCategory('GLOBALINCH', 'VASTU_REPORT') && globalInchStats.journeys > 0
             ? 'PRODUCTION LIVE'
@@ -457,6 +500,7 @@ export const MasterGatewayPortal: React.FC = () => {
         hasLiveTelemetry: false,
         leadsCount: 0,
         revAmount: 0,
+        roas: 0,
         statusLabel: '0 RECORDS · AWAITING SYNC',
         accentTop: 'border-t-slate-300',
       },
@@ -467,9 +511,10 @@ export const MasterGatewayPortal: React.FC = () => {
         categoriesContained: ['All Connected Categories', 'Cross-Company Telemetry'],
         icon: Layers,
         isMasterHub: true,
-        hasLiveTelemetry: globalInchStats.journeys > 0,
-        leadsCount: globalInchStats.journeys,
-        revAmount: globalInchStats.revenue,
+        hasLiveTelemetry: combinedJourneys > 0,
+        leadsCount: combinedJourneys,
+        revAmount: combinedRevenue,
+        roas: combinedRoas,
         statusLabel: 'MASTER HUB',
         accentTop: 'border-t-[#6d28d9]',
       },
@@ -544,7 +589,7 @@ export const MasterGatewayPortal: React.FC = () => {
                   Synced Revenue
                 </div>
                 <div className="text-sm font-bold text-emerald-700 tabular-nums mt-0.5">
-                  ₹{globalInchStats.revenue.toLocaleString('en-IN')}
+                  ₹{combinedRevenue.toLocaleString('en-IN')}
                 </div>
               </div>
               <div>
@@ -552,7 +597,7 @@ export const MasterGatewayPortal: React.FC = () => {
                   Journeys &amp; ROAS
                 </div>
                 <div className="text-sm font-bold text-[#6d28d9] tabular-nums mt-0.5">
-                  {globalInchStats.journeys} Leads · {globalInchStats.roas.toFixed(2)}x
+                  {combinedJourneys} Leads · {combinedRoas.toFixed(2)}x
                 </div>
               </div>
             </div>
@@ -842,7 +887,7 @@ export const MasterGatewayPortal: React.FC = () => {
                             }`}
                           >
                             {comp.hasLiveTelemetry
-                              ? `${globalInchStats.roas.toFixed(2)}x`
+                              ? `${comp.roas.toFixed(2)}x`
                               : 'Standby'}
                           </div>
                         </div>
@@ -915,7 +960,7 @@ export const MasterGatewayPortal: React.FC = () => {
         <footer className="w-full px-6 lg:px-10 py-3 border-t border-slate-200/80 bg-white/80 text-[11.5px] text-[#64748b] flex flex-wrap items-center justify-between gap-2">
           <span>LeadPulse Revenue Intelligence · Multi-Tenant Workspace Isolation Active</span>
           <span className="font-semibold text-[#334155]">
-            Live Telemetry: GlobalInch → Vastu Wheel Report ({globalInchStats.journeys} Journeys)
+            Live Telemetry: GlobalInch ({globalInchStats.journeys}) · Vastu Shikhar Vastu ({vastuShikharStats.journeys})
           </span>
         </footer>
       </div>
@@ -949,12 +994,16 @@ export const MasterGatewayPortal: React.FC = () => {
           id: 'ALL',
           title: 'All Vastu Shikhar Categories',
           subtitle: 'Combined View (Astrology + Vastu + Consultancy)',
-          description: 'Consolidated workspace for Vastu Shikhar verticals once payment & ad accounts are linked.',
+          description: 'Consolidated workspace for Vastu Shikhar verticals (Vastu Live Telemetry synced).',
           icon: Layers,
-          subTracks: ['Astrology', 'Vastu', 'Consultancy'],
-          hasLiveData: false,
-          leadsCount: 0,
-          revAmount: 0,
+          subTracks: [
+            `Vastu (${vastuShikharStats.journeys > 0 ? 'Live' : '0'})`,
+            'Astrology (0)',
+            'Consultancy (0)',
+          ],
+          hasLiveData: vastuShikharStats.journeys > 0,
+          leadsCount: vastuShikharStats.journeys,
+          revAmount: vastuShikharStats.revenue,
         },
         {
           id: 'ASTROLOGY',
@@ -970,13 +1019,13 @@ export const MasterGatewayPortal: React.FC = () => {
         {
           id: 'VASTU',
           title: 'Vastu',
-          subtitle: 'Residential & Commercial Vastu Architecture',
-          description: 'Architect audit funnels and consultation bookings under Vastu Shikhar.',
+          subtitle: 'Vastu Webinar Funnels, Seat Bookings & Courses',
+          description: 'Live November Meta Ads campaigns (13 campaigns, 220 ads), webinar leads (₹97), seat bookings & high-ticket upgrades.',
           icon: Compass,
-          subTracks: ['Residential Vastu', 'Commercial Office', 'Industrial'],
-          hasLiveData: false,
-          leadsCount: 0,
-          revAmount: 0,
+          subTracks: ['Vastu Webinar (₹97)', 'Seat Booking (₹4k)', 'Installments & Courses'],
+          hasLiveData: vastuShikharStats.journeys > 0,
+          leadsCount: vastuShikharStats.journeys,
+          revAmount: vastuShikharStats.revenue,
         },
         {
           id: 'CONSULTANCY',

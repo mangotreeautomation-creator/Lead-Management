@@ -17,6 +17,8 @@ const workflowSchema = z.object({
     })
   ).min(1),
   status: z.enum(['ACTIVE', 'PAUSED', 'DRAFT']).default('ACTIVE'),
+  companyCode: z.string().optional(),
+  categoryCode: z.string().optional(),
 });
 
 export async function automationRoutes(app: FastifyInstance) {
@@ -24,7 +26,12 @@ export async function automationRoutes(app: FastifyInstance) {
    * GET /api/v1/automations
    */
   app.get('/api/v1/automations', { preHandler: [requireAuth] }, async (request, reply) => {
-    const workflows = await automationService.listWorkflows(request.tenantId || PRIMARY_TENANT_ID);
+    const query = (request.query as any) || {};
+    const workflows = await automationService.listWorkflows(
+      request.tenantId || PRIMARY_TENANT_ID,
+      query.companyCode,
+      query.categoryCode
+    );
     return reply.status(200).send({ data: workflows });
   });
 
@@ -36,8 +43,12 @@ export async function automationRoutes(app: FastifyInstance) {
     if (!parse.success) {
       return reply.status(400).send({ error: 'Validation Error', details: parse.error.format() });
     }
-
-    const created = await automationService.createWorkflow(request.tenantId || PRIMARY_TENANT_ID, parse.data as any);
+    const query = (request.query as any) || {};
+    const created = await automationService.createWorkflow(request.tenantId || PRIMARY_TENANT_ID, {
+      ...(parse.data as any),
+      companyCode: parse.data.companyCode || query.companyCode,
+      categoryCode: parse.data.categoryCode || query.categoryCode,
+    });
     return reply.status(201).send({ success: true, data: created });
   });
 
@@ -45,8 +56,13 @@ export async function automationRoutes(app: FastifyInstance) {
    * GET /api/v1/automations/executions
    */
   app.get('/api/v1/automations/executions', { preHandler: [requireAuth] }, async (request, reply) => {
-    const query = request.query as { workflowId?: string };
-    const logs = await automationService.listExecutions(request.tenantId || PRIMARY_TENANT_ID, query.workflowId);
+    const query = request.query as { workflowId?: string; companyCode?: string; categoryCode?: string };
+    const logs = await automationService.listExecutions(
+      request.tenantId || PRIMARY_TENANT_ID,
+      query.workflowId,
+      query.companyCode,
+      query.categoryCode
+    );
     return reply.status(200).send({ data: logs });
   });
 

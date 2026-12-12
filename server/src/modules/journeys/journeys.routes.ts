@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { journeysService } from './journeys.service';
 import { requireAuth } from '../../middleware/auth.middleware';
-import { hasGlobalInchVastuAccess, isSuperAdminUser } from '../../utils/scope-access';
+import { hasWorkspaceDataAccess, isSuperAdminUser } from '../../utils/scope-access';
 import { ForbiddenError } from '../../utils/errors';
 
 const EMPTY_JOURNEYS_RESPONSE = {
@@ -41,16 +41,49 @@ const EMPTY_ANALYTICS_RESPONSE = {
 };
 
 export async function journeysRoutes(app: FastifyInstance) {
+  app.get('/api/v1/journeys/gateway-stats', { preHandler: [requireAuth] }, async (request, reply) => {
+    const canGlobal = hasWorkspaceDataAccess(request.user, 'GLOBALINCH', 'VASTU_REPORT');
+    const canVastuShikhar = hasWorkspaceDataAccess(request.user, 'VASTU_SHIKHAR', 'VASTU');
+    const [globalInch, vastuShikharVastu] = await Promise.all([
+      canGlobal ? journeysService.getGatewayWorkspaceSummary('GLOBALINCH', 'VASTU_REPORT') : Promise.resolve({ journeys: 0, captured: 0, revenue: 0, spend: 0, roas: 0 }),
+      canVastuShikhar ? journeysService.getGatewayWorkspaceSummary('VASTU_SHIKHAR', 'VASTU') : Promise.resolve({ journeys: 0, captured: 0, revenue: 0, spend: 0, roas: 0 }),
+    ]);
+    return reply.status(200).send({
+      GLOBALINCH: { VASTU_REPORT: globalInch },
+      VASTU_SHIKHAR: { VASTU: vastuShikharVastu },
+    });
+  });
+
+  app.get('/api/v1/workspaces/account-config', { preHandler: [requireAuth] }, async (request, reply) => {
+    const q = (request.query as any) || {};
+    const cfg = await journeysService.getWorkspaceAccountConfig(q.companyCode, q.categoryCode);
+    return reply.status(200).send(cfg);
+  });
+
+  app.post('/api/v1/workspaces/account-config', { preHandler: [requireAuth] }, async (request, reply) => {
+    if (!isSuperAdminUser(request.user)) {
+      throw new ForbiddenError('Only administrators can configure workspace Razorpay & Meta accounts.');
+    }
+    const body = (request.body as any) || {};
+    if (!body.companyCode || !body.categoryCode) {
+      return reply.status(400).send({ error: 'companyCode and categoryCode are required' });
+    }
+    const saved = await journeysService.saveWorkspaceAccountConfig(body);
+    return reply.status(200).send({ success: true, data: saved });
+  });
+
   /**
    * GET /api/v1/journeys
    * Unified Customer Journeys combining Razorpay Notes/Payments + Meta Ads Insights
    */
   app.get('/api/v1/journeys', { preHandler: [requireAuth] }, async (request, reply) => {
-    if (!hasGlobalInchVastuAccess(request.user)) {
+    const q = request.query as any;
+    if (!hasWorkspaceDataAccess(request.user, q.companyCode, q.categoryCode)) {
       return reply.status(200).send(EMPTY_JOURNEYS_RESPONSE);
     }
-    const q = request.query as any;
     const result = await journeysService.listJourneys({
+      companyCode: q.companyCode,
+      categoryCode: q.categoryCode,
       page: q.page ? parseInt(q.page, 10) : 1,
       limit: q.limit ? parseInt(q.limit, 10) : 10,
       finalStatus: q.finalStatus,
@@ -86,7 +119,8 @@ export async function journeysRoutes(app: FastifyInstance) {
     if (!isSuperAdminUser(request.user)) {
       throw new ForbiddenError('Only the Super Admin can trigger full journey rebuilds.');
     }
-    const summary = await journeysService.rebuildJourneys();
+    const q = (request.query as any) || {};
+    const summary = await journeysService.rebuildJourneys(q.companyCode, q.categoryCode);
     return reply.status(200).send({ success: true, ...summary });
   });
 
@@ -95,11 +129,13 @@ export async function journeysRoutes(app: FastifyInstance) {
    * Multi-angle ROAS, Campaign, Ad, Funnel, Method, Language, Failure & Hourly analytics
    */
   app.get('/api/v1/journeys/analytics', { preHandler: [requireAuth] }, async (request, reply) => {
-    if (!hasGlobalInchVastuAccess(request.user)) {
+    const q = request.query as any;
+    if (!hasWorkspaceDataAccess(request.user, q.companyCode, q.categoryCode)) {
       return reply.status(200).send(EMPTY_ANALYTICS_RESPONSE);
     }
-    const q = request.query as any;
     const analytics = await journeysService.getAnalytics({
+      companyCode: q.companyCode,
+      categoryCode: q.categoryCode,
       excludeTests: q.excludeTests !== 'false',
       startDate: q.startDate,
       endDate: q.endDate,
@@ -109,17 +145,19 @@ export async function journeysRoutes(app: FastifyInstance) {
 
   /**
    * GET /api/v1/journeys/raw-razorpay
-   * All November raw Razorpay payments for Gateway Reconciliation module
+   * All raw Razorpay payments for Gateway Reconciliation module
    */
   app.get('/api/v1/journeys/raw-razorpay', { preHandler: [requireAuth] }, async (request, reply) => {
-    if (!hasGlobalInchVastuAccess(request.user)) {
+    const q = request.query as any;
+    if (!hasWorkspaceDataAccess(request.user, q.companyCode, q.categoryCode)) {
       return reply.status(200).send({
         data: [],
         summary: { total_payments: 0, captured_count: 0, failed_count: 0, distinct_orders: 0, gross_captured_inr: 0, total_fee_inr: 0, total_tax_inr: 0, refunded_inr: 0 },
       });
     }
-    const q = request.query as any;
     const data = await journeysService.getRawRazorpay({
+      companyCode: q.companyCode,
+      categoryCode: q.categoryCode,
       status: q.status,
       method: q.method,
       search: q.search,
@@ -137,12 +175,14 @@ export async function journeysRoutes(app: FastifyInstance) {
    * Full drilldown for a single Meta campaign (KPIs, daily series, adsets, ads, placements, customer journeys)
    */
   app.get('/api/v1/journeys/campaign-overview/:campaignId', { preHandler: [requireAuth] }, async (request, reply) => {
-    if (!hasGlobalInchVastuAccess(request.user)) {
+    const q = request.query as any;
+    if (!hasWorkspaceDataAccess(request.user, q.companyCode, q.categoryCode)) {
       return reply.status(200).send({ campaign: null, dailySeries: [], adsets: [], ads: [], placements: [], funnels: [], recentJourneys: [] });
     }
     const { campaignId } = request.params as { campaignId: string };
-    const q = request.query as any;
     const overview = await journeysService.getCampaignOverview(campaignId, {
+      companyCode: q.companyCode,
+      categoryCode: q.categoryCode,
       excludeTests: q.excludeTests !== 'false',
       startDate: q.startDate,
       endDate: q.endDate,
@@ -152,17 +192,19 @@ export async function journeysRoutes(app: FastifyInstance) {
 
   /**
    * GET /api/v1/journeys/raw-meta
-   * All November raw Meta Ads insights rows for Meta Ads module
+   * All raw Meta Ads insights rows for Meta Ads module
    */
   app.get('/api/v1/journeys/raw-meta', { preHandler: [requireAuth] }, async (request, reply) => {
-    if (!hasGlobalInchVastuAccess(request.user)) {
+    const q = request.query as any;
+    if (!hasWorkspaceDataAccess(request.user, q.companyCode, q.categoryCode)) {
       return reply.status(200).send({
         data: [],
         summary: { total_rows: 0, distinct_campaigns: 0, distinct_adsets: 0, distinct_ads: 0, total_spend: 0, total_impressions: 0, total_clicks: 0, total_link_clicks: 0 },
       });
     }
-    const q = request.query as any;
     const data = await journeysService.getRawMeta({
+      companyCode: q.companyCode,
+      categoryCode: q.categoryCode,
       search: q.search,
       startDate: q.startDate,
       endDate: q.endDate,

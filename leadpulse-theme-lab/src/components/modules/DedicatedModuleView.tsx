@@ -19,6 +19,7 @@ import { WhatsAppAiView } from './whatsapp-ai/WhatsAppAiView';
 import { TestingAiView } from './testing-ai/TestingAiView';
 import { AnalyticsSuiteView } from './analytics/AnalyticsSuiteView';
 import { EnterpriseDateRangePicker } from '../ui/EnterpriseDateRangePicker';
+import { useApp } from '../../context/AppContext';
 import { ArrowLeft } from 'lucide-react';
 
 const DATE_FILTERED_MODULES = new Set<NavigationModule>([
@@ -38,6 +39,21 @@ export const DedicatedModuleView: React.FC<DedicatedModuleViewProps> = ({
   module,
   onBackToDashboard,
 }) => {
+  const { selectedCompany, selectedVertical } = useApp();
+  const activeWorkspaceLabel =
+    selectedCompany === 'VASTU_SHIKHAR'
+      ? `Vastu Shikhar · ${selectedVertical === 'VASTU' ? 'Vastu Architecture' : selectedVertical}`
+      : selectedCompany === 'MANGO_TREE'
+        ? `Mango Tree Technology · ${selectedVertical}`
+        : selectedCompany === 'ALL'
+          ? 'All Companies Combined'
+          : `GlobalInch · ${selectedVertical === 'VASTU_REPORT' ? 'VastuWheel' : selectedVertical}`;
+  const activeAdAccountLabel =
+    selectedCompany === 'VASTU_SHIKHAR' && (selectedVertical === 'VASTU' || selectedVertical === 'ALL')
+      ? 'act_1562212263863701'
+      : selectedCompany === 'GLOBALINCH'
+        ? 'act_845822215217013'
+        : `${selectedCompany} ad account`;
   const renderModuleContent = () => {
     switch (module) {
       case 'automation':
@@ -104,7 +120,7 @@ export const DedicatedModuleView: React.FC<DedicatedModuleViewProps> = ({
         return {
           section: 'Lead & Customers',
           title: 'Operating Entity & Accounts',
-          desc: 'Single-entity GlobalInch · VastuWheel gateway and ad account connections.',
+          desc: `Isolated ${activeWorkspaceLabel} payment gateway, Meta Ad account, and analytics store configuration.`,
         };
       case 'team':
         return {
@@ -128,7 +144,7 @@ export const DedicatedModuleView: React.FC<DedicatedModuleViewProps> = ({
         return {
           section: 'Business & Growth',
           title: 'Meta Video Ads & Creatives',
-          desc: 'Campaign ROAS, video ad attribution, and daily delivery insights for act_845822215217013.',
+          desc: `Campaign ROAS, video ad attribution, and daily delivery insights for ${activeAdAccountLabel}.`,
         };
       case 'reports':
         return {

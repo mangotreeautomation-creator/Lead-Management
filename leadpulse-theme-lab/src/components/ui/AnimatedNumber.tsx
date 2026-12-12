@@ -8,6 +8,8 @@ interface AnimatedNumberProps {
   decimals?: number;
   prefix?: string;
   suffix?: string;
+  suffixClassName?: string;
+  shrinkLastDigitsThreshold?: number;
   locale?: string;
   className?: string;
   isLoading?: boolean;
@@ -22,6 +24,8 @@ export const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
   decimals = 0,
   prefix = '',
   suffix = '',
+  suffixClassName = '',
+  shrinkLastDigitsThreshold,
   locale = 'en-IN',
   className = '',
   isLoading = false,
@@ -132,11 +136,19 @@ export const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
     maximumFractionDigits: decimals,
   });
 
+  const shouldShrinkTail =
+    shrinkLastDigitsThreshold !== undefined &&
+    Math.abs(rounded) >= shrinkLastDigitsThreshold &&
+    formatted.length > 3;
+  const mainPart = shouldShrinkTail ? formatted.slice(0, -3) : formatted;
+  const tailPart = shouldShrinkTail ? formatted.slice(-3) : '';
+
   return (
     <span className={`tabular-nums ${className}`}>
       {prefix}
-      {formatted}
-      {suffix}
+      {mainPart}
+      {tailPart && <span className="text-[0.68em] font-semibold opacity-90">{tailPart}</span>}
+      {suffix && (suffixClassName ? <span className={suffixClassName}>{suffix}</span> : suffix)}
     </span>
   );
 };

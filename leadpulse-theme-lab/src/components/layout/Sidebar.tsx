@@ -59,9 +59,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const catName =
     selectedVertical === 'VASTU_REPORT'
       ? 'Vastu Wheel Report'
-      : selectedVertical === 'ALL'
-        ? 'All Categories'
-        : selectedVertical;
+      : selectedVertical === 'VASTU'
+        ? 'Vastu Architecture'
+        : selectedVertical === 'ALL'
+          ? 'All Categories'
+          : selectedVertical;
 
   const compInitial = compName.charAt(0).toUpperCase();
 

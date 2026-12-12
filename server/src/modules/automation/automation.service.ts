@@ -10,6 +10,38 @@ import { BadRequestError, NotFoundError } from '../../utils/errors';
 import { baileysService } from '../whatsapp-baileys/baileys.service';
 import { swrCache } from '../../utils/swr-cache';
 import { env } from '../../config/env';
+import { resolveWorkspaceTables } from '../journeys/journeys.service';
+
+function getWorkspaceBrandMeta(companyCode?: string | null, categoryCode?: string | null) {
+  const comp = String(companyCode || 'GLOBALINCH').trim().toUpperCase();
+  const cat = String(categoryCode || '').trim().toUpperCase();
+  const labelMap: Record<string, string> = {
+    GLOBALINCH: 'GlobalInch',
+    VASTU_SHIKHAR: 'Vastu Shikhar',
+    MANGO_TREE: 'Mango Tree',
+    VASTU_REPORT: 'VastuWheel',
+    VASTU: 'Vastu',
+    ASTROLOGY: 'Astrology',
+    CONSULTANCY: 'Consultancy',
+    PALMISTRY: 'Palmistry',
+  };
+  const compName = labelMap[comp] || comp.replace(/_/g, ' ');
+  const catName = labelMap[cat] || (cat ? cat.replace(/_/g, ' ') : comp === 'GLOBALINCH' ? 'VastuWheel' : 'Workspace');
+  const brandLabel = `${compName} · ${catName}`;
+  const pdfTag = `${compName.toUpperCase()} - ${catName.toUpperCase()}`;
+  const filePrefix = `${compName.replace(/\s+/g, '')}_${catName.replace(/\s+/g, '')}`;
+  return {
+    comp,
+    cat,
+    compName,
+    catName,
+    brandLabel,
+    pdfTag,
+    filePrefix,
+    defaultCampaign: comp === 'VASTU_SHIKHAR' ? `${catName} CBO` : 'VW_Report CBO',
+    defaultTicketLink: comp === 'VASTU_SHIKHAR' ? 'https://vastushikhar.com' : 'https://rzp.io/i/vastuwheel-1499',
+  };
+}
 
 export interface WorkflowDefinition {
   name: string;
@@ -21,99 +53,47 @@ export interface WorkflowDefinition {
     parameters: Record<string, any>;
   }>;
   status?: 'ACTIVE' | 'PAUSED' | 'DRAFT';
+  companyCode?: string;
+  categoryCode?: string;
 }
 
 export class AutomationService {
+  private schemaReady = false;
+
+  private async ensureWorkspaceColumns() {
+    if (this.schemaReady) return;
+    await pool.query(`
+      ALTER TABLE automation_workflows ADD COLUMN IF NOT EXISTS company_code VARCHAR(80) NOT NULL DEFAULT 'GLOBALINCH';
+      ALTER TABLE automation_workflows ADD COLUMN IF NOT EXISTS category_code VARCHAR(80) NOT NULL DEFAULT 'VASTU_REPORT';
+      CREATE INDEX IF NOT EXISTS idx_aw_company_cat ON automation_workflows (company_code, category_code);
+    `);
+    this.schemaReady = true;
+  }
+
   /**
-   * List all workflows for a tenant (auto-seeding GlobalInch - VastuWheel defaults if empty)
+   * List all workflows strictly isolated by workspace company & category (returns [] if none created yet)
    */
-  async listWorkflows(tenantId: string) {
+  async listWorkflows(tenantId: string, companyCode?: string, categoryCode?: string) {
+    await this.ensureWorkspaceColumns();
+    const comp = String(companyCode || 'GLOBALINCH').trim().toUpperCase();
+    const cat = String(categoryCode || 'ALL').trim().toUpperCase();
     return swrCache.getOrRevalidate(
-      `automation:wf:${tenantId}`,
+      `automation:wf:${tenantId}:${comp}:${cat}`,
       async () => {
-        let wfs = await db
-          .select()
-          .from(automationWorkflows)
-          .where(eq(automationWorkflows.tenantId, tenantId))
-          .orderBy(desc(automationWorkflows.createdAt));
-
-        if (wfs.length === 0) {
-      const defaults: WorkflowDefinition[] = [
-        {
-          name: 'Failed Checkout → AI Telemate Recovery Queue',
-          description:
-            'Automatically tags unrecovered Razorpay declines and queues leads with ₹1,499 recovery link for AI Telemate voice follow-up.',
-          triggerType: 'PAYMENT_FAILED',
-          triggerConditions: { minAmountInr: 1000, excludeInternalTest: true },
-          actions: [
-            { type: 'TAG_LEAD', parameters: { tags: ['AI_TELEMATE_QUEUE', 'FAILED_RECOVERY'] } },
-            {
-              type: 'SEND_INTERNAL_ALERT',
-              parameters: {
-                channel: 'AI_TELEMATE_OPS',
-                message: 'New failed Vastu Report checkout queued for recovery outreach.',
-              },
-            },
-          ],
-          status: 'ACTIVE',
-        },
-        {
-          name: 'Payment Captured → Instant Report Dispatch & Stage Sync',
-          description:
-            'Marks customer journey as CONVERTED upon Razorpay payment.captured webhook and dispatches WhatsApp/Email Vastu PDF fulfillment.',
-          triggerType: 'PAYMENT_CAPTURED',
-          triggerConditions: { currency: 'INR', excludeInternalTest: true },
-          actions: [
-            { type: 'UPDATE_STAGE', parameters: { stage: 'CONVERTED' } },
-            {
-              type: 'SEND_INTERNAL_ALERT',
-              parameters: {
-                channel: 'WHATSAPP_QR',
-                message: 'Payment verified. Trigger 16-Zone Vastu Report delivery via WhatsApp QR + PDF.',
-              },
-            },
-          ],
-          status: 'ACTIVE',
-        },
-        {
-          name: 'Daily Executive Meta Spend & Razorpay P&L Briefing',
-          description:
-            'Compiles daily Blended ROAS, Net Bank Settlement (after MDR & GST), and failed recovery pipeline summary at 09:00 AM IST.',
-          triggerType: 'SCHEDULED',
-          triggerConditions: { scheduleIst: '09:00 AM IST', scope: 'GlobalInch - VastuWheel' },
-          actions: [
-            {
-              type: 'SEND_INTERNAL_ALERT',
-              parameters: {
-                channel: 'EXECUTIVE_EMAIL',
-                message: 'Daily Meta ROAS + Razorpay settlement summary dispatched.',
-              },
-            },
-          ],
-          status: 'ACTIVE',
-        },
-      ];
-
-      for (const wf of defaults) {
-        await db.insert(automationWorkflows).values({
-          tenantId,
-          name: wf.name,
-          description: wf.description || null,
-          triggerType: wf.triggerType,
-          triggerConditions: wf.triggerConditions || {},
-          actions: wf.actions,
-          status: wf.status || 'ACTIVE',
-        });
-      }
-
-      wfs = await db
-        .select()
-        .from(automationWorkflows)
-        .where(eq(automationWorkflows.tenantId, tenantId))
-        .orderBy(desc(automationWorkflows.createdAt));
-    }
-
-        return wfs;
+        const res = await pool.query(
+          `SELECT id, tenant_id AS "tenantId", name, description, trigger_type AS "triggerType",
+                  trigger_conditions AS "triggerConditions", actions, status,
+                  execution_count AS "executionCount", last_triggered_at AS "lastTriggeredAt",
+                  created_at AS "createdAt", updated_at AS "updatedAt",
+                  company_code AS "companyCode", category_code AS "categoryCode"
+           FROM automation_workflows
+           WHERE tenant_id = $1
+             AND ($2 = 'ALL' OR upper(company_code) = $2)
+             AND ($3 = 'ALL' OR upper(category_code) = $3)
+           ORDER BY created_at DESC`,
+          [tenantId, comp, cat]
+        );
+        return res.rows;
       },
       { freshMs: 30_000, staleMs: 300_000 }
     );
@@ -134,38 +114,52 @@ export class AutomationService {
   }
 
   /**
-   * Create a new workflow
+   * Create a new workflow scoped strictly to active workspace company & category
    */
   async createWorkflow(tenantId: string, data: WorkflowDefinition) {
-    const [created] = await db
-      .insert(automationWorkflows)
-      .values({
+    await this.ensureWorkspaceColumns();
+    const comp = String(data.companyCode || 'GLOBALINCH').trim().toUpperCase();
+    const cat = String(data.categoryCode || (comp === 'GLOBALINCH' ? 'VASTU_REPORT' : 'VASTU')).trim().toUpperCase();
+    const res = await pool.query(
+      `INSERT INTO automation_workflows (
+        tenant_id, name, description, trigger_type, trigger_conditions, actions, status, company_code, category_code
+      ) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9)
+      RETURNING id, tenant_id AS "tenantId", name, description, trigger_type AS "triggerType",
+                trigger_conditions AS "triggerConditions", actions, status,
+                execution_count AS "executionCount", last_triggered_at AS "lastTriggeredAt",
+                created_at AS "createdAt", updated_at AS "updatedAt",
+                company_code AS "companyCode", category_code AS "categoryCode"`,
+      [
         tenantId,
-        name: data.name,
-        description: data.description || null,
-        triggerType: data.triggerType,
-        triggerConditions: data.triggerConditions || {},
-        actions: data.actions || [],
-        status: data.status || 'ACTIVE',
-      })
-      .returning();
+        data.name,
+        data.description || null,
+        data.triggerType,
+        JSON.stringify(data.triggerConditions || {}),
+        JSON.stringify(data.actions || []),
+        data.status || 'ACTIVE',
+        comp,
+        cat,
+      ]
+    );
 
     swrCache.invalidatePrefix('automation:');
-    return created;
+    return res.rows[0];
   }
 
   /**
    * Execute an explicit test-run on a specific workflow ID with live PostgreSQL telemetry
    */
   async runWorkflowTest(tenantId: string, id: string, triggeredBy?: string) {
-    const wf = await this.getWorkflow(tenantId, id);
+    await this.ensureWorkspaceColumns();
+    const wf: any = await this.getWorkflow(tenantId, id);
+    const ws = resolveWorkspaceTables(wf.companyCode, wf.categoryCode);
     const kpiRes = await pool.query(`
       SELECT
         count(*) FILTER (WHERE is_internal_test = FALSE)::int AS journeys,
         count(*) FILTER (WHERE is_internal_test = FALSE AND final_status = 'CAPTURED')::int AS captured,
         count(*) FILTER (WHERE is_internal_test = FALSE AND final_status = 'FAILED')::int AS failed_only,
         coalesce(sum(total_captured_revenue_inr) FILTER (WHERE is_internal_test = FALSE), 0)::float AS gross_inr
-      FROM customer_journeys
+      FROM ${ws.journeysTable}
     `);
     const snap = kpiRes.rows[0] || {};
     const logs: string[] = [
@@ -346,34 +340,31 @@ export class AutomationService {
   }
 
   /**
-   * List recent execution logs
+   * List recent execution logs scoped strictly to active workspace company & category
    */
-  async listExecutions(tenantId: string, workflowId?: string) {
+  async listExecutions(tenantId: string, workflowId?: string, companyCode?: string, categoryCode?: string) {
+    await this.ensureWorkspaceColumns();
+    const comp = String(companyCode || 'GLOBALINCH').trim().toUpperCase();
+    const cat = String(categoryCode || 'ALL').trim().toUpperCase();
     return swrCache.getOrRevalidate(
-      `automation:exec:${tenantId}:${workflowId || 'all'}`,
+      `automation:exec:${tenantId}:${comp}:${cat}:${workflowId || 'all'}`,
       async () => {
-        const conditions = [eq(automationExecutions.tenantId, tenantId)];
-        if (workflowId) {
-          conditions.push(eq(automationExecutions.workflowId, workflowId));
-        }
-
-        return db
-          .select({
-            id: automationExecutions.id,
-            workflowId: automationExecutions.workflowId,
-            workflowName: automationWorkflows.name,
-            triggerEventId: automationExecutions.triggerEventId,
-            status: automationExecutions.status,
-            startedAt: automationExecutions.startedAt,
-            completedAt: automationExecutions.completedAt,
-            executionLogs: automationExecutions.executionLogs,
-            errorMessage: automationExecutions.errorMessage,
-          })
-          .from(automationExecutions)
-          .innerJoin(automationWorkflows, eq(automationExecutions.workflowId, automationWorkflows.id))
-          .where(and(...conditions))
-          .orderBy(desc(automationExecutions.startedAt))
-          .limit(50);
+        const res = await pool.query(
+          `SELECT e.id, e.workflow_id AS "workflowId", w.name AS "workflowName",
+                  e.trigger_event_id AS "triggerEventId", e.status,
+                  e.started_at AS "startedAt", e.completed_at AS "completedAt",
+                  e.execution_logs AS "executionLogs", e.error_message AS "errorMessage"
+           FROM automation_executions e
+           INNER JOIN automation_workflows w ON e.workflow_id = w.id
+           WHERE e.tenant_id = $1
+             AND ($2 = 'ALL' OR upper(w.company_code) = $2)
+             AND ($3 = 'ALL' OR upper(w.category_code) = $3)
+             AND ($4::uuid IS NULL OR e.workflow_id = $4::uuid)
+           ORDER BY e.started_at DESC
+           LIMIT 50`,
+          [tenantId, comp, cat, workflowId || null]
+        );
+        return res.rows;
       },
       { freshMs: 25_000, staleMs: 300_000 }
     );
@@ -483,13 +474,24 @@ export class AutomationService {
   async buildRenderedWhatsAppText(
     wf: any,
     overrides?: { customerName?: string; paymentLink?: string }
-  ): Promise<{ text: string; html: string; metrics: Record<string, any>; cfg: any; scopeLabel: string }> {
+  ): Promise<{
+    text: string;
+    html: string;
+    metrics: Record<string, any>;
+    cfg: any;
+    scopeLabel: string;
+    brand: ReturnType<typeof getWorkspaceBrandMeta>;
+  }> {
     const tc: any = wf.triggerConditions || {};
     const actions: any[] = Array.isArray(wf.actions) ? wf.actions : [];
     const cfg: any =
       actions.find((a) => a?.parameters?.studioConfig)?.parameters?.studioConfig ||
       tc?.studioConfig ||
       {};
+    const companyCode = wf.companyCode || tc?.companyCode || cfg?.companyCode;
+    const categoryCode = wf.categoryCode || tc?.categoryCode || cfg?.categoryCode;
+    const ws = resolveWorkspaceTables(companyCode, categoryCode);
+    const brand = getWorkspaceBrandMeta(companyCode, categoryCode);
 
     const { startDate, endDate, scopeLabel } = await this.resolveDataWindowBounds(cfg);
     const jConds: string[] = ['is_internal_test = FALSE'];
@@ -541,25 +543,25 @@ export class AutomationService {
           coalesce(sum(total_captured_revenue_inr) FILTER (WHERE ai_call_status = 'RECOVERED_BY_AI'), 0)::numeric AS ai_recovered_inr,
           coalesce(sum(total_captured_revenue_inr), 0)::numeric AS gross_inr,
           coalesce(sum(total_net_revenue_inr), 0)::numeric AS net_inr
-        FROM customer_journeys ${jWhere}`,
+        FROM ${ws.journeysTable} ${jWhere}`,
         jVals
       ),
       pool.query(
         `SELECT
           coalesce(sum(amount_inr), 0)::numeric AS rzp_gross,
           coalesce(sum(amount_inr - (coalesce(fee, 0) + coalesce(tax, 0)) / 100.0), 0)::numeric AS rzp_net
-        FROM razorpay_november_raw_payments ${rWhere}`,
+        FROM ${ws.rzpTable} ${rWhere}`,
         rVals
       ),
       pool.query(
         `SELECT coalesce(sum(spend), 0)::numeric AS meta_spend
-        FROM meta_november_raw_insights ${mWhere}`,
+        FROM ${ws.metaTable} ${mWhere}`,
         mVals
       ),
       pool.query(
         `SELECT meta_campaign_name, count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS buyers,
           coalesce(sum(total_captured_revenue_inr), 0)::numeric AS rev
-        FROM customer_journeys ${jWhere} AND final_status = 'CAPTURED' AND meta_campaign_name IS NOT NULL
+        FROM ${ws.journeysTable} ${jWhere} AND final_status = 'CAPTURED' AND meta_campaign_name IS NOT NULL
         GROUP BY meta_campaign_name
         ORDER BY rev DESC
         LIMIT 5`,
@@ -567,7 +569,7 @@ export class AutomationService {
       ),
       pool.query(
         `SELECT coalesce(NULLIF(trim(last_failure_reason), ''), 'Checkout Abandoned') AS reason, count(*)::int AS cnt
-         FROM customer_journeys ${jWhere} AND final_status = 'FAILED'
+         FROM ${ws.journeysTable} ${jWhere} AND final_status = 'FAILED'
          GROUP BY 1 ORDER BY cnt DESC LIMIT 4`,
         jVals
       ),
@@ -582,15 +584,15 @@ export class AutomationService {
     const netProfit = Math.round(gross - metaSpend);
     const blendedRoas = metaSpend > 0 ? (gross / metaSpend).toFixed(2) : '0.00';
     const failedCount = Number(j.failed_only || 0);
-    const failedPool = failedCount * 1499;
+    const failedPool = failedCount * ws.defaultFailedTicketInr;
     const aiCalled = Number(j.ai_called || 0);
     const aiConnected = Number(j.ai_connected || 0);
     const aiRecovered = Number(j.ai_recovered || 0);
     const aiRecoveredRev = Math.round(Number(j.ai_recovered_inr || 0));
-    const topCamp = topRes.rows[0]?.meta_campaign_name || 'VW_Report CBO';
+    const topCamp = topRes.rows[0]?.meta_campaign_name || brand.defaultCampaign;
     const convPct = totalJourneys > 0 ? ((capturedCount / totalJourneys) * 100).toFixed(1) : '0.0';
 
-    const defaultTemplate = `*GlobalInch · VastuWheel Executive Briefing*
+    const defaultTemplate = `*${brand.brandLabel} Executive Briefing*
 Period: {{data_scope}}
 
 *Revenue & Ad Performance*
@@ -624,7 +626,7 @@ Executive Note: {{memo}}`;
       '{{top_campaign}}': String(topCamp),
       '{{memo}}': String(cfg.executiveMemo || wf.description || 'Live PostgreSQL telemetry synced.'),
       '{{customer_name}}': overrides?.customerName || 'Valued Customer',
-      '{{payment_link}}': overrides?.paymentLink || 'https://rzp.io/i/vastuwheel-1499',
+      '{{payment_link}}': overrides?.paymentLink || brand.defaultTicketLink,
     };
 
     let text = rawTemplate;
@@ -635,7 +637,7 @@ Executive Note: {{memo}}`;
     const html = `
       <div style="font-family:Inter,Arial,sans-serif;max-width:680px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#ffffff;">
         <div style="background:linear-gradient(135deg,#4c1d95,#6d28d9);color:#fff;padding:20px 24px;">
-          <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;opacity:0.85;">GlobalInch · VastuWheel Executive Briefing</div>
+          <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;opacity:0.85;">${brand.brandLabel} Executive Briefing</div>
           <h2 style="margin:6px 0 2px;font-size:18px;">${wf.name}</h2>
           <div style="font-size:12px;opacity:0.9;">Period: ${scopeLabel} · Dispatched at ${cfg.dailyTime || '09:00 AM IST'}</div>
         </div>
@@ -680,14 +682,19 @@ Executive Note: {{memo}}`;
         topCampaigns: topRes.rows,
         failureReasons: failRes.rows,
       },
+      brand,
     };
   }
 
   /**
    * Zero-dependency pure PDF 1.4 Executive A4 generator (100% Vercel Node 20/22/24 serverless safe)
    */
-  async generateExecutivePdfBuffer(wf: any, rendered: { metrics: Record<string, any>; scopeLabel: string; cfg: any }): Promise<Buffer> {
+  async generateExecutivePdfBuffer(
+    wf: any,
+    rendered: { metrics: Record<string, any>; scopeLabel: string; cfg: any; brand?: ReturnType<typeof getWorkspaceBrandMeta> }
+  ): Promise<Buffer> {
     const m = rendered.metrics;
+    const brandTag = rendered.brand?.pdfTag || 'WORKSPACE EXECUTIVE';
     const esc = (s: any) =>
       String(s ?? '')
         .replace(/[^\x20-\x7E]/g, (ch) => (ch === '₹' ? 'INR ' : ch === '·' || ch === '—' ? '-' : ''))
@@ -700,7 +707,7 @@ Executive Note: {{memo}}`;
     lines.push('0.298 0.114 0.584 rg');
     lines.push('0 756 595 86 re f');
     lines.push('1 1 1 rg');
-    lines.push(`BT /F2 10 Tf 40 818 Td (${esc('GLOBALINCH - VASTUWHEEL EXECUTIVE BRIEFING')}) Tj ET`);
+    lines.push(`BT /F2 10 Tf 40 818 Td (${esc(`${brandTag} EXECUTIVE BRIEFING`)}) Tj ET`);
     lines.push(`BT /F2 16 Tf 40 796 Td (${esc(String(wf.name || 'Executive Performance Report').slice(0, 56))}) Tj ET`);
     lines.push(`BT /F1 9 Tf 40 775 Td (${esc(`Period: ${rendered.scopeLabel}  |  Schedule: ${rendered.cfg?.dailyTime || '09:00 AM IST'}`)}) Tj ET`);
 
@@ -822,7 +829,7 @@ Executive Note: {{memo}}`;
     const pdfBuffer = (sendWa && attachWaPdf) || (sendEmail && attachEmailPdf)
       ? await this.generateExecutivePdfBuffer(wf, rendered)
       : null;
-    const pdfFileName = `GlobalInch_Executive_Briefing_${new Date().toISOString().slice(0, 10)}.pdf`;
+    const pdfFileName = `${rendered.brand.filePrefix}_Executive_Briefing_${new Date().toISOString().slice(0, 10)}.pdf`;
 
     const recipients: any[] = Array.isArray(cfg.recipients) ? cfg.recipients : [];
     const waTargets = opts?.customerPhone
@@ -883,9 +890,9 @@ Executive Note: {{memo}}`;
       for (const e of emailTargets) {
         try {
           const info = await transporter.sendMail({
-            from: `"GlobalInch · LeadPulse Reports" <${this.runtimeSmtp.user}>`,
+            from: `"${rendered.brand.compName} · LeadPulse Reports" <${this.runtimeSmtp.user}>`,
             to: e.email,
-            subject: String(cfg.emailSubject || `[GlobalInch] ${wf.name}`),
+            subject: String(cfg.emailSubject || `[${rendered.brand.compName}] ${wf.name}`),
             html: rendered.html,
             text: rendered.text,
             attachments: pdfBuffer && attachEmailPdf ? [{ filename: pdfFileName, content: pdfBuffer, contentType: 'application/pdf' }] : [],

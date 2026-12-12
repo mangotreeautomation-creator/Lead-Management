@@ -86,13 +86,20 @@ export class ApiClient {
   }
 
   hasGlobalInchVastuAccess(): boolean {
+    return this.hasWorkspaceDataAccess();
+  }
+
+  hasWorkspaceDataAccess(): boolean {
     if (!this.authUser) return false;
     if (this.isSuperAdmin()) return true;
     return (this.authUser.scopes || []).some((s) => {
       const comp = String(s.companyCode || '').toUpperCase();
-      if (comp !== 'GLOBALINCH') return false;
+      if (this.workspaceCompany !== 'ALL' && comp !== this.workspaceCompany) return false;
       const cat = String(s.uiCategoryCode || s.categoryCode || '').toUpperCase();
-      return !cat || cat === 'VASTU_REPORT' || cat === 'VASTUWHEEL';
+      if (!cat) return true;
+      if (comp === 'GLOBALINCH') return cat === 'VASTU_REPORT' || cat === 'VASTUWHEEL';
+      if (comp === 'VASTU_SHIKHAR') return cat === 'VASTU';
+      return false;
     });
   }
 
@@ -115,19 +122,33 @@ export class ApiClient {
     };
   }
 
+  private appendWorkspaceParams(searchParams: URLSearchParams) {
+    if (this.workspaceCompany && this.workspaceCompany !== 'ALL') {
+      searchParams.set('companyCode', this.workspaceCompany);
+    }
+    if (this.workspaceCategory && this.workspaceCategory !== 'ALL') {
+      searchParams.set('categoryCode', this.workspaceCategory);
+    }
+  }
+
   /**
-   * Currently only GlobalInch -> Vastu Wheel Report (and GlobalInch ALL / Master Hub ALL
-   * or multi-selections containing VASTU_REPORT) contains live synced telemetry.
-   * All other operating companies & categories isolate cleanly to 0 until connected.
+   * Currently GlobalInch -> Vastu Wheel Report and Vastu Shikhar -> Vastu
+   * have live synced PostgreSQL + Meta + Razorpay telemetry.
    */
   isWorkspaceActiveWithData(): boolean {
-    if (!this.hasGlobalInchVastuAccess()) return false;
+    if (!this.hasWorkspaceDataAccess()) return false;
     if (this.workspaceCompany === 'ALL') return true;
     if (this.workspaceCompany === 'GLOBALINCH') {
       if (this.workspaceCategories.includes('ALL') || this.workspaceCategories.includes('VASTU_REPORT')) {
         return true;
       }
       return this.workspaceCategory === 'VASTU_REPORT' || this.workspaceCategory === 'ALL';
+    }
+    if (this.workspaceCompany === 'VASTU_SHIKHAR') {
+      if (this.workspaceCategories.includes('ALL') || this.workspaceCategories.includes('VASTU')) {
+        return true;
+      }
+      return this.workspaceCategory === 'VASTU' || this.workspaceCategory === 'ALL';
     }
     return false;
   }
@@ -407,9 +428,9 @@ export class ApiClient {
     return res.json();
   }
 
-  // Gateway Portal Live Snapshot (Always fetches GlobalInch stats for gateway cards)
+  // Gateway Portal Live Snapshot (Fetches live stats across active corporate workspaces)
   async getGatewayPreviewStats(): Promise<any> {
-    return this.request('/journeys/analytics?excludeTests=true');
+    return this.request('/journeys/gateway-stats');
   }
 
   // Overview
@@ -448,6 +469,7 @@ export class ApiClient {
       return { data: [], total: 0, page: 1, limit: 50 };
     }
     const searchParams = new URLSearchParams();
+    this.appendWorkspaceParams(searchParams);
     if (params.page) searchParams.set('page', params.page.toString());
     if (params.limit) searchParams.set('limit', params.limit.toString());
     if (params.status && params.status !== 'ALL') searchParams.set('status', params.status);
@@ -485,6 +507,7 @@ export class ApiClient {
       return { data: [], total: 0, page: 1, limit: 50 };
     }
     const searchParams = new URLSearchParams();
+    this.appendWorkspaceParams(searchParams);
     if (params.page) searchParams.set('page', params.page.toString());
     if (params.limit) searchParams.set('limit', params.limit.toString());
     if (params.search) searchParams.set('search', params.search);
@@ -512,6 +535,7 @@ export class ApiClient {
       return { data: [], total: 0, page: 1, limit: 50 };
     }
     const searchParams = new URLSearchParams();
+    this.appendWorkspaceParams(searchParams);
     if (params.page) searchParams.set('page', params.page.toString());
     if (params.limit) searchParams.set('limit', params.limit.toString());
     if (params.status && params.status !== 'ALL') searchParams.set('status', params.status);
@@ -705,6 +729,7 @@ export class ApiClient {
       return { data: [], total: 0, page: 1, limit: 10 };
     }
     const searchParams = new URLSearchParams();
+    this.appendWorkspaceParams(searchParams);
     if (params.page) searchParams.set('page', params.page.toString());
     if (params.limit) searchParams.set('limit', params.limit.toString());
     if (params.finalStatus && params.finalStatus !== 'ALL') searchParams.set('finalStatus', params.finalStatus);
@@ -759,7 +784,10 @@ export class ApiClient {
   }
 
   async rebuildJourneys(): Promise<any> {
-    return this.request('/journeys/rebuild', { method: 'POST' });
+    const sp = new URLSearchParams();
+    this.appendWorkspaceParams(sp);
+    const q = sp.toString();
+    return this.request(`/journeys/rebuild${q ? `?${q}` : ''}`, { method: 'POST' });
   }
 
   async getJourneyAnalytics(params: { excludeTests?: boolean; startDate?: string; endDate?: string } = {}): Promise<any> {
@@ -803,6 +831,7 @@ export class ApiClient {
       };
     }
     const searchParams = new URLSearchParams();
+    this.appendWorkspaceParams(searchParams);
     if (params.excludeTests === false) searchParams.set('excludeTests', 'false');
     if (params.startDate) searchParams.set('startDate', params.startDate);
     if (params.endDate) searchParams.set('endDate', params.endDate);
@@ -836,6 +865,7 @@ export class ApiClient {
       };
     }
     const searchParams = new URLSearchParams();
+    this.appendWorkspaceParams(searchParams);
     if (params.status && params.status !== 'ALL') searchParams.set('status', params.status);
     if (params.method && params.method !== 'ALL') searchParams.set('method', params.method);
     if (params.search) searchParams.set('search', params.search);
@@ -867,6 +897,7 @@ export class ApiClient {
       };
     }
     const searchParams = new URLSearchParams();
+    this.appendWorkspaceParams(searchParams);
     if (params.search) searchParams.set('search', params.search);
     if (params.startDate) searchParams.set('startDate', params.startDate);
     if (params.endDate) searchParams.set('endDate', params.endDate);
@@ -884,6 +915,7 @@ export class ApiClient {
       return { campaign: null, dailySeries: [], adsets: [], ads: [], placements: [], funnels: [], recentJourneys: [] };
     }
     const sp = new URLSearchParams();
+    this.appendWorkspaceParams(sp);
     if (params.excludeTests !== undefined) sp.set('excludeTests', String(params.excludeTests));
     if (params.startDate) sp.set('startDate', params.startDate);
     if (params.endDate) sp.set('endDate', params.endDate);
@@ -893,20 +925,65 @@ export class ApiClient {
 
   async getMetaAdMedia(adId: string): Promise<any> {
     if (!adId) return null;
-    return this.request(`/meta-ads/ad-media/${encodeURIComponent(adId)}`);
+    const sp = new URLSearchParams();
+    this.appendWorkspaceParams(sp);
+    const q = sp.toString();
+    return this.request(`/meta-ads/ad-media/${encodeURIComponent(adId)}${q ? `?${q}` : ''}`);
   }
 
-  // Automation Hub
+  // Workspace Accounts & Integration Configs
+  async getWorkspaceAccountConfig(companyCode?: string, categoryCode?: string): Promise<any> {
+    const sp = new URLSearchParams();
+    sp.set('companyCode', companyCode || this.workspaceCompany);
+    sp.set('categoryCode', categoryCode || this.workspaceCategory);
+    return this.request(`/workspaces/account-config?${sp.toString()}`);
+  }
+
+  async saveWorkspaceAccountConfig(body: {
+    companyCode: string;
+    categoryCode: string;
+    displayName?: string;
+    razorpayLabel?: string;
+    razorpayKeyId?: string;
+    razorpayKeySecret?: string;
+    razorpayWebhookUrl?: string;
+    metaAdAccountId?: string;
+    metaAccessToken?: string;
+  }): Promise<any> {
+    return this.request('/workspaces/account-config', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  // Automation Hub (Strictly scoped per workspace Company + Category)
   async getAutomations(): Promise<any> {
-    return this.request('/automations');
+    const sp = new URLSearchParams();
+    this.appendWorkspaceParams(sp);
+    const q = sp.toString();
+    return this.request(`/automations${q ? `?${q}` : ''}`);
   }
 
   async createAutomation(body: any): Promise<any> {
-    return this.request('/automations', { method: 'POST', body: JSON.stringify(body) });
+    const sp = new URLSearchParams();
+    this.appendWorkspaceParams(sp);
+    const q = sp.toString();
+    return this.request(`/automations${q ? `?${q}` : ''}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ...body,
+        companyCode: body.companyCode || this.workspaceCompany,
+        categoryCode: body.categoryCode || this.workspaceCategory,
+      }),
+    });
   }
 
   async getAutomationExecutions(workflowId?: string): Promise<any> {
-    return this.request(`/automations/executions${workflowId ? `?workflowId=${workflowId}` : ''}`);
+    const sp = new URLSearchParams();
+    this.appendWorkspaceParams(sp);
+    if (workflowId) sp.set('workflowId', workflowId);
+    const q = sp.toString();
+    return this.request(`/automations/executions${q ? `?${q}` : ''}`);
   }
 
   async testRunAutomation(id: string): Promise<any> {

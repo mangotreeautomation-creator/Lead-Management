@@ -69,12 +69,12 @@ const SUGGESTED_CARDS = [
   {
     icon: BarChart3,
     label: "Today's Revenue",
-    prompt: "Show today's live GlobalInch revenue & leads summary",
+    prompt: "Show today's live workspace revenue & leads summary",
   },
   {
     icon: CreditCard,
     label: 'Recovery & Meta ROAS',
-    prompt: 'GlobalInch Meta Ads ROAS aur Razorpay failed pool status batao',
+    prompt: 'Meta Ads ROAS aur Razorpay failed pool status batao',
   },
 ];
 

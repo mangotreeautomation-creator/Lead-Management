@@ -70,3 +70,28 @@ export function hasGlobalInchVastuAccess(user?: ScopedUserLike | null): boolean 
     return !cat || cat === 'VASTU_REPORT';
   });
 }
+
+export function hasWorkspaceDataAccess(
+  user?: ScopedUserLike | null,
+  companyCode?: string | null,
+  categoryCode?: string | null
+): boolean {
+  if (!user) return false;
+  if (isSuperAdminUser(user)) return true;
+  const targetComp = String(companyCode || 'GLOBALINCH').toUpperCase();
+  const targetCat = String(categoryCode || '').toUpperCase();
+  const scopes = user.scopes || [];
+  return scopes.some((s) => {
+    const comp = String(s.companyCode || '').toUpperCase();
+    if (comp !== targetComp && targetComp !== 'ALL') return false;
+    const cat = s.uiCategoryCode || toUiCategoryCode(s.categoryCode);
+    if (!cat || !targetCat || targetCat === 'ALL') return true;
+    if (targetComp === 'VASTU_SHIKHAR') {
+      return cat === 'VASTU' || cat === targetCat;
+    }
+    if (targetComp === 'GLOBALINCH') {
+      return cat === 'VASTU_REPORT' || cat === targetCat;
+    }
+    return cat === targetCat;
+  });
+}

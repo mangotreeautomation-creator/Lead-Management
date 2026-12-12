@@ -654,6 +654,7 @@ export default function ThemeLabDashboardPage() {
                             <AnimatedNumber
                               prefix="₹"
                               value={Math.round(grossRev)}
+                              shrinkLastDigitsThreshold={1000000}
                               isLoading={isLoading && isWorkspaceWithLiveData}
                               hasError={hasBackendError}
                               pendingMaxHint={320000}
@@ -692,6 +693,7 @@ export default function ThemeLabDashboardPage() {
                             <AnimatedNumber
                               prefix="₹"
                               value={Math.round(kpis?.metaSpendInr || summary.totalMetaSpendInr || 0)}
+                              shrinkLastDigitsThreshold={1000000}
                               isLoading={isLoading && isWorkspaceWithLiveData}
                               hasError={hasBackendError}
                               pendingMaxHint={210000}
@@ -777,6 +779,7 @@ export default function ThemeLabDashboardPage() {
                             <AnimatedNumber
                               value={Number(summary.failedOnlyJourneys || 0)}
                               suffix=" Leads"
+                              suffixClassName="text-[0.58em] font-semibold tracking-normal opacity-90"
                               isLoading={isLoading && isWorkspaceWithLiveData}
                               hasError={hasBackendError}
                               pendingMaxHint={32}
@@ -785,7 +788,7 @@ export default function ThemeLabDashboardPage() {
                           <div className="mt-2.5 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/60 tabular-nums whitespace-nowrap">
                             <AnimatedNumber
                               prefix="₹"
-                              value={Number(summary.failedOnlyJourneys || 0) * 1499}
+                              value={Number(summary.failedOnlyJourneys || 0) * (selectedCompany === 'VASTU_SHIKHAR' ? 97 : 1499)}
                               suffix=" Pool"
                               isLoading={isLoading && isWorkspaceWithLiveData}
                               hasError={hasBackendError}

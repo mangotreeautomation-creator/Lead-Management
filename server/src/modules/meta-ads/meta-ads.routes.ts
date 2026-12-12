@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { metaAdsService } from './meta-ads.service';
 import { requireAuth, requirePermission } from '../../middleware/auth.middleware';
-import { hasGlobalInchVastuAccess } from '../../utils/scope-access';
+import { hasWorkspaceDataAccess } from '../../utils/scope-access';
 import { db } from '../../database/client';
 import {
   videoCreatives,
@@ -137,7 +137,8 @@ export async function metaAdsRoutes(app: FastifyInstance) {
    * GET /api/v1/meta-ads/ad-media/:adId (Live playable MP4 & creative details via Meta token)
    */
   app.get('/api/v1/meta-ads/ad-media/:adId', { preHandler: [requireAuth] }, async (request, reply) => {
-    if (!hasGlobalInchVastuAccess(request.user)) {
+    const q = (request.query as any) || {};
+    if (!hasWorkspaceDataAccess(request.user, q.companyCode, q.categoryCode)) {
       return reply.status(403).send({ error: 'Workspace access required' });
     }
     const { adId } = request.params as { adId: string };

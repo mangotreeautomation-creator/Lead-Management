@@ -448,7 +448,60 @@ function extractStudioFromWorkflow(wf: any, defaultRecipients: StudioRecipient[]
 }
 
 export const AutomationHubView: React.FC = () => {
-  const { setActiveModule } = useApp();
+  const { setActiveModule, selectedCompany, selectedVertical, selectedCategories } = useApp();
+  const activeCat =
+    (selectedCategories || [])[0] ||
+    selectedVertical ||
+    (selectedCompany === 'VASTU_SHIKHAR' ? 'VASTU' : 'VASTU_REPORT');
+
+  const workspaceBrand = useMemo(() => {
+    const comp = String(selectedCompany || 'GLOBALINCH').toUpperCase();
+    const cat = String(activeCat || '').toUpperCase();
+    const map: Record<string, string> = {
+      GLOBALINCH: 'GlobalInch',
+      VASTU_SHIKHAR: 'Vastu Shikhar',
+      MANGO_TREE: 'Mango Tree',
+      VASTU_REPORT: 'VastuWheel',
+      VASTU: 'Vastu',
+      ASTROLOGY: 'Astrology',
+      CONSULTANCY: 'Consultancy',
+      PALMISTRY: 'Palmistry',
+    };
+    const compName = map[comp] || comp.replace(/_/g, ' ');
+    const catName = map[cat] || (cat ? cat.replace(/_/g, ' ') : comp === 'GLOBALINCH' ? 'VastuWheel' : 'Workspace');
+    const initials = compName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0])
+      .join('')
+      .toUpperCase() || 'WS';
+    const brandLabel = `${compName} · ${catName}`;
+    return {
+      comp,
+      cat,
+      compName,
+      catName,
+      brandLabel,
+      upperLabel: brandLabel.toUpperCase(),
+      filePrefix: `${compName.replace(/\s+/g, '')}_${catName.replace(/\s+/g, '')}`,
+      initials,
+      defaultCamp: comp === 'VASTU_SHIKHAR' ? `${catName} CBO` : 'GlobalInch CBO',
+      defaultTicket: comp === 'VASTU_SHIKHAR' ? 97 : 1499,
+      defaultLink: comp === 'VASTU_SHIKHAR' ? 'https://vastushikhar.com' : 'https://rzp.io/i/vastuwheel-1499',
+    };
+  }, [selectedCompany, activeCat]);
+
+  const brandifyText = useCallback(
+    (s: string) =>
+      String(s || '')
+        .replace(/GlobalInch · 16-Zone VastuWheel Report/g, `${workspaceBrand.compName} · ${workspaceBrand.catName} Report`)
+        .replace(/GlobalInch · VastuWheel/g, workspaceBrand.brandLabel)
+        .replace(/\[GlobalInch\]/g, `[${workspaceBrand.compName}]`)
+        .replace(/16-Zone VastuWheel Report/g, `${workspaceBrand.catName} Report`)
+        .replace(/VastuWheel PDF Report/g, `${workspaceBrand.catName} PDF Report`),
+    [workspaceBrand]
+  );
   const [pageMode, setPageMode] = useState<PageMode>(() => {
     if (typeof window === 'undefined') return 'HUB';
     const p = parseRouteUrl(window.location.pathname, window.location.search);
@@ -569,7 +622,7 @@ export const AutomationHubView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedCompany, selectedVertical, selectedCategories]);
 
   useEffect(() => {
     loadAllData();
@@ -588,7 +641,7 @@ export const AutomationHubView: React.FC = () => {
     const blendedRoas = Number(kpis.blendedRoas || 0);
     const failedCount = Number(kpis.failedOnlyJourneys || 0);
     const capturedCount = Number(kpis.capturedJourneys || 0);
-    const failedPool = Math.round(Number(kpis.failedRevenueInr || failedCount * 1499));
+    const failedPool = Math.round(Number(kpis.failedRevenueInr || failedCount * workspaceBrand.defaultTicket));
     const cpa = Math.round(Number(kpis.cpaInr || (capturedCount > 0 ? metaSpend / capturedCount : 0)));
 
     const topCampaign =
@@ -765,12 +818,19 @@ export const AutomationHubView: React.FC = () => {
 
   const openStudioCreate = (preset?: TemplatePreset) => {
     const defaultRecs = teamUsers.slice(0, 1).map((u) => ({ ...u, sendEmail: true }));
-    const nextCfg = createDefaultStudioConfig(preset?.config, defaultRecs);
+    const rawCfg = createDefaultStudioConfig(preset?.config, defaultRecs);
+    const nextCfg: StudioConfig = {
+      ...rawCfg,
+      emailSubject: brandifyText(rawCfg.emailSubject),
+      whatsappTemplate: brandifyText(rawCfg.whatsappTemplate),
+    };
     setEditingWorkflowId(null);
-    setStudioName(preset?.title || '');
+    setStudioName(brandifyText(preset?.title || ''));
     setStudioDescription(
-      preset?.subtitle ||
-      'Automated GlobalInch · VastuWheel executive briefing delivered to selected Gmail accounts, WhatsApp numbers, and A4 PDF.'
+      brandifyText(
+        preset?.subtitle ||
+          `Automated ${workspaceBrand.brandLabel} executive briefing delivered to selected Gmail accounts, WhatsApp numbers, and A4 PDF.`
+      )
     );
     setStudioConfig(nextCfg);
     setStudioStep(1);
@@ -809,7 +869,14 @@ export const AutomationHubView: React.FC = () => {
         TEMPLATE_PRESETS[3],
       ];
       for (const preset of defaultsToCreate) {
-        const cfg = createDefaultStudioConfig(preset.config, teamUsers.slice(0, 1));
+        const rawCfg = createDefaultStudioConfig(preset.config, teamUsers.slice(0, 1));
+        const cfg: StudioConfig = {
+          ...rawCfg,
+          emailSubject: brandifyText(rawCfg.emailSubject),
+          whatsappTemplate: brandifyText(rawCfg.whatsappTemplate),
+        };
+        const brandedTitle = brandifyText(preset.title);
+        const brandedDesc = brandifyText(preset.subtitle);
         const triggerType =
           cfg.templateCategory === 'PAYMENT_FAILED'
             ? 'PAYMENT_FAILED'
@@ -817,8 +884,8 @@ export const AutomationHubView: React.FC = () => {
               ? 'PAYMENT_CAPTURED'
               : 'SCHEDULED';
         await themeLabApi.createAutomation({
-          name: preset.title,
-          description: preset.subtitle,
+          name: brandedTitle,
+          description: brandedDesc,
           triggerType,
           triggerConditions: {
             dataScope: cfg.dataScope,
@@ -841,7 +908,7 @@ export const AutomationHubView: React.FC = () => {
       await loadAllData();
       setBannerMsg({
         type: 'ok',
-        text: 'Restored 3 core GlobalInch · VastuWheel workflows into PostgreSQL.',
+        text: `Loaded 3 core ${workspaceBrand.brandLabel} starter workflows into PostgreSQL.`,
       });
     } catch (e: any) {
       setBannerMsg({ type: 'err', text: e?.message || 'Could not restore default workflows.' });
@@ -1189,7 +1256,7 @@ export const AutomationHubView: React.FC = () => {
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200">
                 <div className="min-w-0">
                   <div className="text-[9.5px] font-bold uppercase text-[#6d28d9]">Attached Executive PDF</div>
-                  <div className="text-xs font-bold truncate">GLOBALINCH · VASTUWHEEL BRIEFING</div>
+                  <div className="text-xs font-bold truncate">{workspaceBrand.upperLabel} BRIEFING</div>
                 </div>
                 <FileText className="w-4 h-4 text-[#6d28d9] shrink-0" />
               </div>
@@ -1215,7 +1282,7 @@ export const AutomationHubView: React.FC = () => {
                 <strong>AI Telemate:</strong> {scoped.aiCalled} Called · {scoped.aiRecovered} Recovered (₹{scoped.aiRecoveredRev.toLocaleString('en-IN')}) · Queue: {scoped.failedCount}
               </div>
               <div className="text-[10px] text-[#64748b] truncate">
-                Top Campaign: <strong className="text-[#0f172a]">{scoped.topCampaign?.campaign_name || 'GlobalInch CBO'}</strong>
+                Top Campaign: <strong className="text-[#0f172a]">{scoped.topCampaign?.campaign_name || workspaceBrand.defaultCamp}</strong>
               </div>
             </div>
           </div>
@@ -1322,7 +1389,7 @@ export const AutomationHubView: React.FC = () => {
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 min-w-0">
                   <div className="text-[10.5px] font-bold text-emerald-800 uppercase">Top Winner Campaign</div>
                   <div className="font-semibold text-[#0f172a] mt-0.5 truncate">
-                    {scoped.topCampaign?.campaign_name || 'GlobalInch CBO Winner'}
+                    {scoped.topCampaign?.campaign_name || `${workspaceBrand.defaultCamp} Winner`}
                   </div>
                 </div>
               </div>
@@ -1332,7 +1399,7 @@ export const AutomationHubView: React.FC = () => {
                   <div className="flex items-center gap-2 min-w-0 text-xs">
                     <Paperclip className="w-3.5 h-3.5 text-[#6d28d9] shrink-0" />
                     <span className="font-semibold text-[#0f172a] truncate">
-                      GlobalInch_VastuWheel_Briefing.pdf (Attached)
+                      {workspaceBrand.filePrefix}_Briefing.pdf (Attached)
                     </span>
                   </div>
                   <button
@@ -1380,11 +1447,11 @@ export const AutomationHubView: React.FC = () => {
               <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-8 h-8 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
-                    GI
+                    {workspaceBrand.initials}
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-[#0f172a] truncate flex items-center gap-1">
-                      GlobalInch · VastuWheel
+                      {workspaceBrand.brandLabel}
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     </div>
                     <div className="text-[10.5px] text-[#64748b]">
@@ -1418,7 +1485,7 @@ export const AutomationHubView: React.FC = () => {
                         </div>
                         <div className="min-w-0">
                           <div className="text-[11.5px] font-semibold text-[#0f172a] truncate">
-                            GlobalInch_Executive_Report.pdf
+                            {workspaceBrand.filePrefix}_Executive_Report.pdf
                           </div>
                           <div className="text-[10px] text-[#64748b]">A4 Report Dossier</div>
                         </div>
@@ -1458,7 +1525,7 @@ export const AutomationHubView: React.FC = () => {
                   A4 Signed PDF Dossier
                 </div>
                 <h4 className="text-sm font-bold text-[#0f172a] truncate mt-0.5">
-                  GLOBALINCH · VASTUWHEEL PERFORMANCE REPORT
+                  {workspaceBrand.upperLabel} PERFORMANCE REPORT
                 </h4>
                 <p className="text-[11px] text-[#64748b] truncate">
                   {title} • Scope: {cfg.dataScope.replace(/_/g, ' ')}
@@ -2806,7 +2873,7 @@ export const AutomationHubView: React.FC = () => {
                     : 'Connect WhatsApp QR →'}
                 </button>
                 <span className="text-xs font-semibold text-[#64748b]">
-                  GlobalInch · VastuWheel PostgreSQL
+                  {workspaceBrand.brandLabel} PostgreSQL
                 </span>
               </div>
               <h2 className="text-lg font-bold text-[#0f172a] mt-2">
@@ -2991,9 +3058,9 @@ export const AutomationHubView: React.FC = () => {
                 <Zap className="w-6 h-6" />
               </div>
               <div className="max-w-md mx-auto space-y-1">
-                <h3 className="text-base font-bold text-[#0f172a]">No Active Automation Workflows</h3>
+                <h3 className="text-base font-bold text-[#0f172a]">No Active Automations in {workspaceBrand.brandLabel}</h3>
                 <p className="text-xs text-[#64748b]">
-                  Create a custom report schedule with Daily/Weekly/Monthly/60-Day frequencies and paired Gmail + WhatsApp delivery, or restore the 3 core GlobalInch presets.
+                  Automations are strictly isolated per company &amp; category. Create a workflow specifically for {workspaceBrand.brandLabel} or load starter presets below.
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-3">
@@ -3012,7 +3079,7 @@ export const AutomationHubView: React.FC = () => {
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[#0f172a] text-xs font-bold disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${restoringDefaults ? 'animate-spin' : ''}`} />
-                  {restoringDefaults ? 'Restoring...' : 'Restore 3 GlobalInch Workflows'}
+                  {restoringDefaults ? 'Loading...' : `Load 3 ${workspaceBrand.compName} Presets`}
                 </button>
               </div>
             </div>

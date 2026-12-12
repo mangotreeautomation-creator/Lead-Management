@@ -3,8 +3,37 @@ import { swrCache } from '../../utils/swr-cache';
 
 const JOURNEY_SWR_OPTIONS = { freshMs: 45_000, staleMs: 600_000 };
 
-export function invalidateJourneysCache() {
-  swrCache.invalidatePrefix('journeys:');
+export interface WorkspaceTables {
+  key: 'globalinch_vastuwheel' | 'vastushikhar_vastu';
+  journeysTable: 'customer_journeys' | 'vastushikhar_vastu_customer_journeys';
+  rzpTable: 'razorpay_november_raw_payments' | 'vastushikhar_vastu_razorpay_november_raw_payments';
+  metaTable: 'meta_november_raw_insights' | 'vastushikhar_vastu_meta_november_raw_insights';
+  defaultFailedTicketInr: number;
+}
+
+export function resolveWorkspaceTables(companyCode?: string | null, categoryCode?: string | null): WorkspaceTables {
+  const comp = String(companyCode || 'GLOBALINCH').trim().toUpperCase();
+  const cat = String(categoryCode || '').trim().toUpperCase();
+  if (comp === 'VASTU_SHIKHAR' && (!cat || cat === 'VASTU' || cat === 'ALL')) {
+    return {
+      key: 'vastushikhar_vastu',
+      journeysTable: 'vastushikhar_vastu_customer_journeys',
+      rzpTable: 'vastushikhar_vastu_razorpay_november_raw_payments',
+      metaTable: 'vastushikhar_vastu_meta_november_raw_insights',
+      defaultFailedTicketInr: 97,
+    };
+  }
+  return {
+    key: 'globalinch_vastuwheel',
+    journeysTable: 'customer_journeys',
+    rzpTable: 'razorpay_november_raw_payments',
+    metaTable: 'meta_november_raw_insights',
+    defaultFailedTicketInr: 1499,
+  };
+}
+
+export function invalidateJourneysCache(prefix = 'journeys:') {
+  swrCache.invalidatePrefix(prefix);
 }
 
 function normPhone(raw: any): string | null {
@@ -58,7 +87,40 @@ function parseNotesUtm(notes: any) {
     }
   }
 
-  return { n, utm: { ...topLevelUtm, ...parsedDetails } };
+  // Unpack packed UTM parameters embedded inside utm_source (e.g. "fb utm_medium=paid utm_campaign=... utm_term=...")
+  const rawSrc = String(topLevelUtm.utm_source || '').trim();
+  if (rawSrc.includes('utm_')) {
+    const cleanSourceToken = rawSrc.split(/\s+/)[0];
+    if (cleanSourceToken) {
+      topLevelUtm.utm_source = cleanSourceToken.toUpperCase() === 'FB' || cleanSourceToken.toLowerCase() === 'fb'
+        ? 'FB'
+        : cleanSourceToken;
+    }
+    const kvRegex = /(utm_[a-z_]+)=([^\s]+)/g;
+    let m: RegExpExecArray | null;
+    while ((m = kvRegex.exec(rawSrc)) !== null) {
+      const [, k, v] = m;
+      if (v && !v.includes('{{') && !topLevelUtm[k]) {
+        topLevelUtm[k] = v;
+      }
+    }
+  }
+
+  const mergedUtm: Record<string, any> = { ...topLevelUtm, ...parsedDetails };
+
+  // Extract trailing 15–18 digit Meta IDs from composite strings like "<ad_name>_<ad_id>" or "<adset_name>_<adset_id>"
+  const contentStr = String(mergedUtm.utm_content || '').trim();
+  const contentIdMatch = contentStr.match(/_(\d{15,20})$/);
+  if (contentIdMatch && !mergedUtm.ad_id) {
+    mergedUtm.ad_id = contentIdMatch[1];
+  }
+  const termStr = String(mergedUtm.utm_term || '').trim();
+  const termIdMatch = termStr.match(/_(\d{15,20})$/);
+  if (termIdMatch) {
+    mergedUtm.utm_term = termIdMatch[1];
+  }
+
+  return { n, utm: mergedUtm };
 }
 
 function resolveIdentityFromPaymentRow(r: any) {
@@ -77,18 +139,32 @@ function resolveIdentityFromPaymentRow(r: any) {
   return { n, utm, ph, email, custId, journeyKey };
 }
 
-function isUpgradePaymentRow(r: any, n: any): boolean {
+function isUpgradePaymentRow(r: any, n: any, hasWebinarBase = false): boolean {
   const prod = String(n.product || '').toLowerCase();
-  const ptype = String(n.payment_type || '').toLowerCase();
+  const ptype = String(n.payment_type || n.paymentType || '').toLowerCase();
   const desc = String(r.description || '').toLowerCase();
-  return (
+  const amt = Number(r.amount_inr != null ? r.amount_inr : Number(r.amount || 0) / 100);
+  if (
     prod === 'upgrade' ||
     ptype.includes('upgrade') ||
     Boolean(n.upgrade_type) ||
     Boolean(n.base_payment_id) ||
     Boolean(n.base_order_id) ||
     desc.includes('consultation upgrade')
-  );
+  ) {
+    return true;
+  }
+  if (
+    hasWebinarBase &&
+    (ptype.includes('seat booking') ||
+      ptype.includes('installment') ||
+      ptype.includes('elite_seat') ||
+      String(n.course || '').toLowerCase().includes('advance booking') ||
+      amt >= 3999)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function isInternalTestRow(r: any, n: any, ph: string | null, email: string | null): boolean {
@@ -142,6 +218,8 @@ function indexMetaRows(rows: any[]): MetaIndexMaps {
 }
 
 export interface JourneyFilterParams {
+  companyCode?: string;
+  categoryCode?: string;
   page?: number;
   limit?: number;
   finalStatus?: string; // ALL | CAPTURED | FAILED
@@ -169,11 +247,11 @@ export interface JourneyFilterParams {
 
 export class JourneysService {
   /**
-   * Ensure customer_journeys table exists
+   * Ensure journeys table exists for target workspace
    */
-  async ensureSchema() {
+  async ensureSchema(tableName = 'customer_journeys') {
     await pool.query(`
-      CREATE TABLE IF NOT EXISTS customer_journeys (
+      CREATE TABLE IF NOT EXISTS ${tableName} (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         journey_key VARCHAR(255) NOT NULL UNIQUE,
         unique_customer_id VARCHAR(120),
@@ -240,30 +318,30 @@ export class JourneysService {
         ai_recovered_revenue_inr NUMERIC(12, 2) NOT NULL DEFAULT 0,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS ai_call_status VARCHAR(60) NOT NULL DEFAULT 'NOT_CALLED';
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS ai_call_attempts INTEGER NOT NULL DEFAULT 0;
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS ai_call_duration_sec INTEGER NOT NULL DEFAULT 0;
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS ai_call_outcome VARCHAR(120);
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS ai_call_summary TEXT;
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS ai_call_recording_url TEXT;
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS ai_last_called_at TIMESTAMPTZ;
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS ai_recovery_link_sent BOOLEAN NOT NULL DEFAULT FALSE;
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS ai_recovered_revenue_inr NUMERIC(12, 2) NOT NULL DEFAULT 0;
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS coupon_applied VARCHAR(120);
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS customer_location VARCHAR(150);
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS primary_challenge TEXT;
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS date_of_birth VARCHAR(60);
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS gender VARCHAR(40);
-      ALTER TABLE customer_journeys ADD COLUMN IF NOT EXISTS base_reference_id VARCHAR(120);
-      CREATE INDEX IF NOT EXISTS cj_final_status_idx ON customer_journeys (final_status);
-      CREATE INDEX IF NOT EXISTS cj_last_attempt_idx ON customer_journeys (last_attempt_at DESC);
-      CREATE INDEX IF NOT EXISTS cj_captured_at_idx ON customer_journeys (captured_at DESC);
-      CREATE INDEX IF NOT EXISTS cj_funnel_idx ON customer_journeys (landing_funnel);
-      CREATE INDEX IF NOT EXISTS cj_campaign_idx ON customer_journeys (meta_campaign_id);
-      CREATE INDEX IF NOT EXISTS cj_adset_idx ON customer_journeys (meta_adset_id);
-      CREATE INDEX IF NOT EXISTS cj_ai_status_idx ON customer_journeys (ai_call_status);
-      CREATE INDEX IF NOT EXISTS cj_ad_idx ON customer_journeys (meta_ad_id);
-      CREATE INDEX IF NOT EXISTS cj_phone_idx ON customer_journeys (phone_number);
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_call_status VARCHAR(60) NOT NULL DEFAULT 'NOT_CALLED';
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_call_attempts INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_call_duration_sec INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_call_outcome VARCHAR(120);
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_call_summary TEXT;
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_call_recording_url TEXT;
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_last_called_at TIMESTAMPTZ;
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_recovery_link_sent BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_recovered_revenue_inr NUMERIC(12, 2) NOT NULL DEFAULT 0;
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS coupon_applied VARCHAR(120);
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS customer_location VARCHAR(150);
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS primary_challenge TEXT;
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS date_of_birth VARCHAR(60);
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS gender VARCHAR(40);
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS base_reference_id VARCHAR(120);
+      CREATE INDEX IF NOT EXISTS ${tableName}_final_status_idx ON ${tableName} (final_status);
+      CREATE INDEX IF NOT EXISTS ${tableName}_last_attempt_idx ON ${tableName} (last_attempt_at DESC);
+      CREATE INDEX IF NOT EXISTS ${tableName}_captured_at_idx ON ${tableName} (captured_at DESC);
+      CREATE INDEX IF NOT EXISTS ${tableName}_funnel_idx ON ${tableName} (landing_funnel);
+      CREATE INDEX IF NOT EXISTS ${tableName}_campaign_idx ON ${tableName} (meta_campaign_id);
+      CREATE INDEX IF NOT EXISTS ${tableName}_adset_idx ON ${tableName} (meta_adset_id);
+      CREATE INDEX IF NOT EXISTS ${tableName}_ai_status_idx ON ${tableName} (ai_call_status);
+      CREATE INDEX IF NOT EXISTS ${tableName}_ad_idx ON ${tableName} (meta_ad_id);
+      CREATE INDEX IF NOT EXISTS ${tableName}_phone_idx ON ${tableName} (phone_number);
     `);
   }
 
@@ -311,27 +389,53 @@ export class JourneysService {
       if (ph) phoneNumber = `+91${ph}`;
       if (email) emailId = email;
 
+      const rawPtype = String(n.payment_type || n.paymentType || '').trim();
+      const rawWeb = String(n.webinar_name || '').trim();
+      const rawSrc = String(n.source || '').trim();
+      const normalizedWeb = rawWeb ? rawWeb.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') : null;
+      const normalizedPtype = rawPtype.toLowerCase().includes('seat booking')
+        ? 'seat_booking_4k'
+        : rawPtype.toLowerCase().includes('installment')
+          ? 'installment_8k'
+          : rawPtype.toLowerCase().includes('elite_seat')
+            ? 'elite_seat'
+            : rawPtype.toLowerCase().includes('sales_team')
+              ? 'sales_team'
+              : rawPtype.toLowerCase().includes('form_checkout')
+                ? 'form_checkout'
+                : null;
+      const normalizedSrc =
+        rawSrc && rawSrc.toLowerCase() !== 'landing page'
+          ? rawSrc.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')
+          : null;
       const rowFunnel =
         n.route ||
         n.campaign ||
         n.origin_funnel ||
         n.url_code ||
-        (String(n.payment_type || '').includes('sales_team')
-          ? 'sales_team'
-          : String(n.payment_type || '').includes('form_checkout')
-            ? 'form_checkout'
-            : null);
+        normalizedWeb ||
+        normalizedPtype ||
+        normalizedSrc;
       if (rowFunnel) landingFunnel = String(rowFunnel).trim().toLowerCase();
 
       if (n.report_language) reportLanguage = String(n.report_language).trim();
+      else if (n.webinar_name && !reportLanguage) reportLanguage = String(n.webinar_name).trim();
+      else if (n.course && !reportLanguage) reportLanguage = String(n.course).trim();
+
       if (n.property_type) propertyType = String(n.property_type).trim();
+      else if (n.choose_your_profession && !propertyType) propertyType = String(n.choose_your_profession).trim();
+
       if (n.entrance_direction) entranceDirection = String(n.entrance_direction).trim();
       if (n.addon && n.addon !== 'None') addonName = String(n.addon).trim();
       if (n.upgrade_type && !addonName) addonName = String(n.upgrade_type).trim();
+      if (rawPtype && !addonName && (rawPtype.toLowerCase().includes('seat') || rawPtype.toLowerCase().includes('installment'))) {
+        addonName = rawPtype;
+      }
       if (n.coupon_applied && String(n.coupon_applied).trim() !== 'None') {
         couponApplied = String(n.coupon_applied).trim();
       }
       if (n.current_location) customerLocation = String(n.current_location).trim();
+      else if (n.state && !customerLocation) customerLocation = String(n.state).trim();
       if (n.primary_challenge) primaryChallenge = String(n.primary_challenge).trim();
       if (n.date_of_birth) dateOfBirth = String(n.date_of_birth).trim();
       if (n.gender && n.gender !== 'N/A') gender = String(n.gender).trim();
@@ -352,10 +456,21 @@ export class JourneysService {
     if (!landingFunnel && first.description === 'QRv2 Payment') landingFunnel = 'qr_direct';
     else if (!landingFunnel && first.description === 'Wallet Top-up') landingFunnel = 'wallet_topup';
 
-    const baseCaptured = capturedRows.filter((r) => !isUpgradePaymentRow(r, parseNotesUtm(r.notes).n));
-    const baseFailed = failedRows.filter((r) => !isUpgradePaymentRow(r, parseNotesUtm(r.notes).n));
-    const upgCaptured = capturedRows.filter((r) => isUpgradePaymentRow(r, parseNotesUtm(r.notes).n));
-    const upgFailed = failedRows.filter((r) => isUpgradePaymentRow(r, parseNotesUtm(r.notes).n));
+    const hasWebinarBase = attempts.some((a) => {
+      const { n: an } = parseNotesUtm(a.notes);
+      const amt = Number(a.amount_inr || 0);
+      return (
+        String(an.plan || '') === '97' ||
+        String(an.webinar_name || '').toLowerCase().includes('webinar') ||
+        String(a.description || '').toLowerCase().includes('webinar') ||
+        (amt > 1 && amt <= 199 && !an.reportType)
+      );
+    });
+
+    const baseCaptured = capturedRows.filter((r) => !isUpgradePaymentRow(r, parseNotesUtm(r.notes).n, hasWebinarBase));
+    const baseFailed = failedRows.filter((r) => !isUpgradePaymentRow(r, parseNotesUtm(r.notes).n, hasWebinarBase));
+    const upgCaptured = capturedRows.filter((r) => isUpgradePaymentRow(r, parseNotesUtm(r.notes).n, hasWebinarBase));
+    const upgFailed = failedRows.filter((r) => isUpgradePaymentRow(r, parseNotesUtm(r.notes).n, hasWebinarBase));
     const bumpCaptured = capturedRows.some((r) => {
       const { n } = parseNotesUtm(r.notes);
       return n.bump === 'true' || (n.addon && n.addon !== 'None');
@@ -374,17 +489,28 @@ export class JourneysService {
             ? 'FAILED'
             : 'NOT_TAKEN';
 
-    let productPlan = 'Vastu Report (₹1,499)';
+    const firstNotes = parseNotesUtm(first.notes).n;
+    const primaryPtype = String(firstNotes.payment_type || firstNotes.paymentType || '');
+    let productPlan = hasWebinarBase ? 'Vastu Webinar (₹97)' : 'Vastu Report (₹1,499)';
     if (isInternalTest) productPlan = 'Internal Test (₹1)';
     else if (first.description === 'QRv2 Payment') productPlan = 'QRv2 Direct Payment';
     else if (first.description === 'Wallet Top-up') productPlan = 'Wallet Top-up';
+    else if (hasWebinarBase && upgCaptured.length > 0) productPlan = 'Webinar (₹97) + High-Ticket Seat/Course';
+    else if (hasWebinarBase && upgFailed.length > 0 && baseCaptured.length > 0) productPlan = 'Webinar (₹97) · Upgrade Pending';
     else if (baseCaptured.length > 0 && upgCaptured.length > 0) productPlan = 'Report + Upgrade';
     else if (baseCaptured.length > 0 && bumpCaptured) productPlan = 'Report + Consultation Bump';
     else if (upgCaptured.length > 0 && baseCaptured.length === 0) productPlan = 'Direct Upgrade Only';
     else if (baseCaptured.length === 0 && upgFailed.length > 0) productPlan = 'Upgrade Attempt (Failed)';
-    else if (capturedRows.length > 0 && capturedRows[0].amount_inr) {
+    else if (!hasWebinarBase && primaryPtype) {
+      const amtLabel = Math.round(Number((capturedRows[0] || latest).amount_inr || 0));
+      productPlan = `${primaryPtype}${amtLabel > 0 ? ` (₹${amtLabel.toLocaleString('en-IN')})` : ''}`;
+    } else if (capturedRows.length > 0 && capturedRows[0].amount_inr) {
       const firstAmt = Math.round(Number(capturedRows[0].amount_inr));
-      if (firstAmt !== 1499) productPlan = `${capturedRows[0].description || 'Vastu Report'} (₹${firstAmt})`;
+      if (hasWebinarBase) {
+        productPlan = firstAmt !== 97 ? `${firstNotes.webinar_name || 'Vastu Webinar'} (₹${firstAmt})` : 'Vastu Webinar (₹97)';
+      } else if (firstAmt !== 1499) {
+        productPlan = `${capturedRows[0].description || 'Vastu Report'} (₹${firstAmt})`;
+      }
     }
 
     const finalStatus =
@@ -440,7 +566,17 @@ export class JourneysService {
         const matchedByAdName = utmContent ? metaMaps.metaByAdName.get(utmContent.toLowerCase()) : undefined;
         const matchedByAdId = utmAdId ? metaMaps.metaByAdId.get(utmAdId) : undefined;
         const matchedByAdsetId = utmTerm ? metaMaps.metaByAdsetId.get(utmTerm) : undefined;
-        const matchedByCampaignName = utmCamp ? metaMaps.metaByCampaignName.get(utmCamp.toLowerCase()) : undefined;
+        let matchedByCampaignName = utmCamp ? metaMaps.metaByCampaignName.get(utmCamp.toLowerCase()) : undefined;
+        if (!matchedByCampaignName && utmCamp) {
+          const lowCamp = utmCamp.toLowerCase();
+          let bestPrefixLen = 0;
+          for (const [knownCamp, rows] of metaMaps.metaByCampaignName.entries()) {
+            if (lowCamp.startsWith(knownCamp) && knownCamp.length > bestPrefixLen) {
+              bestPrefixLen = knownCamp.length;
+              matchedByCampaignName = rows;
+            }
+          }
+        }
         const candidates = matchedByAdName || matchedByAdId || matchedByAdsetId || matchedByCampaignName || null;
 
         if (candidates && candidates.length > 0) {
@@ -479,7 +615,7 @@ export class JourneysService {
         orderId: a.order_id,
         status: a.status,
         amountInr: Number(a.amount_inr || 0),
-        product: isUpgradePaymentRow(a, parsed) ? 'upgrade' : parsed.product || 'report',
+        product: isUpgradePaymentRow(a, parsed, hasWebinarBase) ? 'upgrade' : parsed.product || (hasWebinarBase ? 'webinar' : 'report'),
         paymentType: parsed.payment_type || null,
         method: a.method,
         vpaOrBank: a.vpa || a.bank || a.wallet || null,
@@ -570,9 +706,9 @@ export class JourneysService {
     };
   }
 
-  private async upsertCustomerJourneyRecord(client: any, values: any[]) {
+  private async upsertCustomerJourneyRecord(client: any, values: any[], tableName = 'customer_journeys') {
     await client.query(
-      `INSERT INTO customer_journeys (
+      `INSERT INTO ${tableName} (
         journey_key, unique_customer_id, customer_name, phone_number, email_id, is_internal_test,
         landing_funnel, report_language, property_type, entrance_direction,
         product_plan, base_report_status, base_report_amount_inr, upgrade_status, upgrade_amount_inr, addon_name,
@@ -673,6 +809,113 @@ export class JourneysService {
         updated_at = NOW()`,
       values
     );
+  }
+
+  private async upsertCustomerJourneyBatch(client: any, allValues: any[][], tableName = 'customer_journeys') {
+    const CHUNK = 25;
+    for (let i = 0; i < allValues.length; i += CHUNK) {
+      const slice = allValues.slice(i, i + CHUNK);
+      const valuesSql: string[] = [];
+      const flatParams: any[] = [];
+      let pIdx = 1;
+      for (const rowVals of slice) {
+        const phs: string[] = [];
+        for (const v of rowVals) {
+          flatParams.push(v);
+          phs.push(`$${pIdx++}`);
+        }
+        valuesSql.push(`(${phs.join(',')})`);
+      }
+      await client.query(
+        `INSERT INTO ${tableName} (
+          journey_key, unique_customer_id, customer_name, phone_number, email_id, is_internal_test,
+          landing_funnel, report_language, property_type, entrance_direction,
+          product_plan, base_report_status, base_report_amount_inr, upgrade_status, upgrade_amount_inr, addon_name,
+          total_attempts_count, captured_attempts_count, failed_attempts_count, final_status, last_attempt_status, recovered_after_failure, last_failure_reason,
+          total_captured_revenue_inr, total_fee_inr, total_tax_inr, total_net_revenue_inr, refund_amount_inr, refund_status,
+          payment_method, payment_vpa_or_bank, latest_razorpay_order_id, latest_razorpay_payment_id, all_payment_ids,
+          attribution_status, utm_source, placement, meta_campaign_id, meta_campaign_name, meta_adset_id, meta_adset_name,
+          meta_ad_id, meta_ad_name, meta_creative_id, meta_creative_name, meta_thumbnail_url,
+          ad_day_spend_inr, ad_day_impressions, ad_day_clicks, raw_utm_campaign,
+          first_attempt_at, last_attempt_at, captured_at, attempts_timeline,
+          ai_call_status, ai_call_attempts, ai_call_duration_sec, ai_call_outcome,
+          ai_call_summary, ai_call_recording_url, ai_last_called_at,
+          ai_recovery_link_sent, ai_recovered_revenue_inr,
+          coupon_applied, customer_location, primary_challenge, date_of_birth, gender, base_reference_id
+        ) VALUES ${valuesSql.join(',')}
+        ON CONFLICT (journey_key) DO UPDATE SET
+          unique_customer_id = EXCLUDED.unique_customer_id,
+          customer_name = EXCLUDED.customer_name,
+          phone_number = EXCLUDED.phone_number,
+          email_id = EXCLUDED.email_id,
+          is_internal_test = EXCLUDED.is_internal_test,
+          landing_funnel = EXCLUDED.landing_funnel,
+          report_language = EXCLUDED.report_language,
+          property_type = EXCLUDED.property_type,
+          entrance_direction = EXCLUDED.entrance_direction,
+          product_plan = EXCLUDED.product_plan,
+          base_report_status = EXCLUDED.base_report_status,
+          base_report_amount_inr = EXCLUDED.base_report_amount_inr,
+          upgrade_status = EXCLUDED.upgrade_status,
+          upgrade_amount_inr = EXCLUDED.upgrade_amount_inr,
+          addon_name = EXCLUDED.addon_name,
+          total_attempts_count = EXCLUDED.total_attempts_count,
+          captured_attempts_count = EXCLUDED.captured_attempts_count,
+          failed_attempts_count = EXCLUDED.failed_attempts_count,
+          final_status = EXCLUDED.final_status,
+          last_attempt_status = EXCLUDED.last_attempt_status,
+          recovered_after_failure = EXCLUDED.recovered_after_failure,
+          last_failure_reason = EXCLUDED.last_failure_reason,
+          total_captured_revenue_inr = EXCLUDED.total_captured_revenue_inr,
+          total_fee_inr = EXCLUDED.total_fee_inr,
+          total_tax_inr = EXCLUDED.total_tax_inr,
+          total_net_revenue_inr = EXCLUDED.total_net_revenue_inr,
+          refund_amount_inr = EXCLUDED.refund_amount_inr,
+          refund_status = EXCLUDED.refund_status,
+          payment_method = EXCLUDED.payment_method,
+          payment_vpa_or_bank = EXCLUDED.payment_vpa_or_bank,
+          latest_razorpay_order_id = EXCLUDED.latest_razorpay_order_id,
+          latest_razorpay_payment_id = EXCLUDED.latest_razorpay_payment_id,
+          all_payment_ids = EXCLUDED.all_payment_ids,
+          attribution_status = EXCLUDED.attribution_status,
+          utm_source = EXCLUDED.utm_source,
+          placement = EXCLUDED.placement,
+          meta_campaign_id = EXCLUDED.meta_campaign_id,
+          meta_campaign_name = EXCLUDED.meta_campaign_name,
+          meta_adset_id = EXCLUDED.meta_adset_id,
+          meta_adset_name = EXCLUDED.meta_adset_name,
+          meta_ad_id = EXCLUDED.meta_ad_id,
+          meta_ad_name = EXCLUDED.meta_ad_name,
+          meta_creative_id = EXCLUDED.meta_creative_id,
+          meta_creative_name = EXCLUDED.meta_creative_name,
+          meta_thumbnail_url = EXCLUDED.meta_thumbnail_url,
+          ad_day_spend_inr = EXCLUDED.ad_day_spend_inr,
+          ad_day_impressions = EXCLUDED.ad_day_impressions,
+          ad_day_clicks = EXCLUDED.ad_day_clicks,
+          raw_utm_campaign = EXCLUDED.raw_utm_campaign,
+          first_attempt_at = EXCLUDED.first_attempt_at,
+          last_attempt_at = EXCLUDED.last_attempt_at,
+          captured_at = EXCLUDED.captured_at,
+          attempts_timeline = EXCLUDED.attempts_timeline,
+          ai_call_status = EXCLUDED.ai_call_status,
+          ai_call_attempts = EXCLUDED.ai_call_attempts,
+          ai_call_duration_sec = EXCLUDED.ai_call_duration_sec,
+          ai_call_outcome = EXCLUDED.ai_call_outcome,
+          ai_call_summary = EXCLUDED.ai_call_summary,
+          ai_call_recording_url = EXCLUDED.ai_call_recording_url,
+          ai_last_called_at = EXCLUDED.ai_last_called_at,
+          ai_recovery_link_sent = EXCLUDED.ai_recovery_link_sent,
+          ai_recovered_revenue_inr = EXCLUDED.ai_recovered_revenue_inr,
+          coupon_applied = EXCLUDED.coupon_applied,
+          customer_location = EXCLUDED.customer_location,
+          primary_challenge = EXCLUDED.primary_challenge,
+          date_of_birth = EXCLUDED.date_of_birth,
+          gender = EXCLUDED.gender,
+          base_reference_id = EXCLUDED.base_reference_id,
+          updated_at = NOW()`,
+        flatParams
+      );
+    }
   }
 
   /**
@@ -983,18 +1226,19 @@ export class JourneysService {
   /**
    * Rebuild all unified customer journeys by correlating razorpay_november_raw_payments + meta_november_raw_insights
    */
-  async rebuildJourneys(): Promise<{ totalRawPayments: number; totalJourneys: number; capturedJourneys: number; failedOnlyJourneys: number }> {
-    invalidateJourneysCache();
-    await this.ensureSchema();
+  async rebuildJourneys(companyCode?: string, categoryCode?: string): Promise<{ totalRawPayments: number; totalJourneys: number; capturedJourneys: number; failedOnlyJourneys: number }> {
+    const ws = resolveWorkspaceTables(companyCode, categoryCode);
+    invalidateJourneysCache(`journeys:${ws.key}:`);
+    await this.ensureSchema(ws.journeysTable);
 
     const [rzpRes, metaRes, existingAiRes] = await Promise.all([
-      pool.query('SELECT * FROM razorpay_november_raw_payments ORDER BY razorpay_created_at ASC'),
-      pool.query('SELECT * FROM meta_november_raw_insights'),
+      pool.query(`SELECT * FROM ${ws.rzpTable} ORDER BY razorpay_created_at ASC`),
+      pool.query(`SELECT * FROM ${ws.metaTable}`),
       pool.query(
         `SELECT journey_key, ai_call_status, ai_call_attempts, ai_call_duration_sec, ai_call_outcome,
                 ai_call_summary, ai_call_recording_url, ai_last_called_at,
                 ai_recovery_link_sent, ai_recovered_revenue_inr
-         FROM customer_journeys
+         FROM ${ws.journeysTable}
          WHERE ai_call_attempts > 0 OR ai_call_status NOT IN ('NOT_CALLED', 'NOT_REQUIRED')`
       ),
     ]);
@@ -1014,18 +1258,19 @@ export class JourneysService {
     const client = await pool.connect();
     let capturedJourneys = 0;
     let failedOnlyJourneys = 0;
+    const allValues: any[][] = [];
+
+    for (const [journeyKey, attempts] of groups.entries()) {
+      const record = this.buildJourneyRecord(journeyKey, attempts, metaMaps, existingAiMap.get(journeyKey));
+      if (record.finalStatus === 'CAPTURED') capturedJourneys++;
+      else if (record.finalStatus === 'FAILED') failedOnlyJourneys++;
+      allValues.push(record.values);
+    }
 
     try {
       await client.query('BEGIN');
-      await client.query('TRUNCATE TABLE customer_journeys');
-
-      for (const [journeyKey, attempts] of groups.entries()) {
-        const record = this.buildJourneyRecord(journeyKey, attempts, metaMaps, existingAiMap.get(journeyKey));
-        if (record.finalStatus === 'CAPTURED') capturedJourneys++;
-        else if (record.finalStatus === 'FAILED') failedOnlyJourneys++;
-        await this.upsertCustomerJourneyRecord(client, record.values);
-      }
-
+      await client.query(`TRUNCATE TABLE ${ws.journeysTable}`);
+      await this.upsertCustomerJourneyBatch(client, allValues, ws.journeysTable);
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');
@@ -1040,6 +1285,208 @@ export class JourneysService {
       capturedJourneys,
       failedOnlyJourneys,
     };
+  }
+
+  async getGatewayWorkspaceSummary(companyCode?: string, categoryCode?: string) {
+    const ws = resolveWorkspaceTables(companyCode, categoryCode);
+    const cacheKey = `journeys:${ws.key}:gatewaySummary`;
+    return swrCache.getOrRevalidate(
+      cacheKey,
+      async () => {
+        const [jRes, mRes] = await Promise.all([
+          pool.query(
+            `SELECT
+              count(*)::int AS journeys,
+              count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
+              coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
+            FROM ${ws.journeysTable}
+            WHERE is_internal_test = FALSE`
+          ),
+          pool.query(`SELECT coalesce(sum(spend), 0)::float AS spend FROM ${ws.metaTable}`),
+        ]);
+        const j = jRes.rows[0] || {};
+        const spend = Number(mRes.rows[0]?.spend || 0);
+        const revenue = Math.round(Number(j.revenue || 0));
+        return {
+          journeys: Number(j.journeys || 0),
+          captured: Number(j.captured || 0),
+          revenue,
+          spend: Math.round(spend),
+          roas: spend > 0 ? Number((revenue / spend).toFixed(2)) : 0,
+        };
+      },
+      JOURNEY_SWR_OPTIONS
+    );
+  }
+
+  private async ensureWorkspaceConfigTable() {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS workspace_account_configs (
+        workspace_key VARCHAR(120) PRIMARY KEY,
+        company_code VARCHAR(80) NOT NULL,
+        category_code VARCHAR(80) NOT NULL,
+        display_name VARCHAR(200) NOT NULL,
+        razorpay_label VARCHAR(120),
+        razorpay_key_id VARCHAR(120),
+        razorpay_key_secret VARCHAR(200),
+        razorpay_webhook_url TEXT,
+        meta_ad_account_id VARCHAR(120),
+        meta_access_token TEXT,
+        analytics_store_name VARCHAR(150),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+  }
+
+  private getWorkspaceMetaPreset(companyCode?: string | null, categoryCode?: string | null) {
+    const comp = String(companyCode || 'GLOBALINCH').trim().toUpperCase();
+    const cat = String(categoryCode || '').trim().toUpperCase() || (comp === 'GLOBALINCH' ? 'VASTU_REPORT' : 'ALL');
+    const workspaceKey = `${comp}:${cat}`;
+
+    const TITLE_MAP: Record<string, { displayName: string; store: string; webhook: string }> = {
+      'GLOBALINCH:VASTU_REPORT': {
+        displayName: 'GlobalInch Technologies · VastuWheel Report',
+        store: 'customer_journeys',
+        webhook: 'https://lead-management-4d3h.vercel.app/api/v1/webhooks/razorpay/vastuwheel-report',
+      },
+      'GLOBALINCH:ALL': {
+        displayName: 'GlobalInch Technologies · All Categories',
+        store: 'customer_journeys',
+        webhook: 'https://lead-management-4d3h.vercel.app/api/v1/webhooks/razorpay/vastuwheel-report',
+      },
+      'VASTU_SHIKHAR:VASTU': {
+        displayName: 'Vastu Shikhar · Vastu Architecture',
+        store: 'vastushikhar_vastu_customer_journeys',
+        webhook: '',
+      },
+      'VASTU_SHIKHAR:ALL': {
+        displayName: 'Vastu Shikhar · All Categories (Vastu Live)',
+        store: 'vastushikhar_vastu_customer_journeys',
+        webhook: '',
+      },
+    };
+    const preset = TITLE_MAP[workspaceKey] || {
+      displayName: `${comp.replace(/_/g, ' ')} · ${cat.replace(/_/g, ' ')}`,
+      store: 'isolated_pending_sync',
+      webhook: '',
+    };
+
+    const envDefaults =
+      workspaceKey === 'GLOBALINCH:VASTU_REPORT' || workspaceKey === 'GLOBALINCH:ALL'
+        ? {
+            razorpayLabel: 'RZP_GLOBALINCH',
+            razorpayKeyId: process.env.RAZORPAY_KEY_ID_VASTUWHEEL || null,
+            metaAdAccountId: process.env.META_AD_ACCOUNT_ID || 'act_845822215217013',
+            hasMetaToken: Boolean(process.env.META_SYSTEM_USER_ACCESS_TOKEN),
+          }
+        : workspaceKey === 'VASTU_SHIKHAR:VASTU' || workspaceKey === 'VASTU_SHIKHAR:ALL'
+          ? {
+              razorpayLabel: 'RZP_VASTUSHIKHAR_VASTU',
+              razorpayKeyId: process.env.RAZORPAY_KEY_ID_VASTUSHIKHAR_VASTU || null,
+              metaAdAccountId: process.env.META_AD_ACCOUNT_ID_VASTUSHIKHAR_VASTU || 'act_1562212263863701',
+              hasMetaToken: Boolean(process.env.META_ACCESS_TOKEN_VASTUSHIKHAR_VASTU || process.env.META_SYSTEM_USER_ACCESS_TOKEN),
+            }
+          : {
+              razorpayLabel: null,
+              razorpayKeyId: null,
+              metaAdAccountId: null,
+              hasMetaToken: false,
+            };
+
+    return { comp, cat, workspaceKey, preset, envDefaults };
+  }
+
+  async getWorkspaceAccountConfig(companyCode?: string, categoryCode?: string) {
+    await this.ensureWorkspaceConfigTable();
+    const { comp, cat, workspaceKey, preset, envDefaults } = this.getWorkspaceMetaPreset(companyCode, categoryCode);
+
+    const res = await pool.query(
+      `SELECT workspace_key, display_name, razorpay_label, razorpay_key_id,
+              (razorpay_key_secret IS NOT NULL AND razorpay_key_secret <> '') AS has_rzp_secret,
+              razorpay_webhook_url, meta_ad_account_id,
+              (meta_access_token IS NOT NULL AND meta_access_token <> '') AS has_meta_token,
+              analytics_store_name, updated_at
+       FROM workspace_account_configs
+       WHERE workspace_key = $1`,
+      [workspaceKey]
+    );
+    const saved = res.rows[0] || null;
+    const hasLiveStore =
+      workspaceKey.startsWith('GLOBALINCH:VASTU_REPORT') ||
+      workspaceKey === 'GLOBALINCH:ALL' ||
+      workspaceKey === 'VASTU_SHIKHAR:VASTU' ||
+      workspaceKey === 'VASTU_SHIKHAR:ALL';
+
+    const rzpKey = saved?.razorpay_key_id || envDefaults.razorpayKeyId || null;
+    const metaAcc = saved?.meta_ad_account_id || envDefaults.metaAdAccountId || null;
+    const maskKey = (k?: string | null) =>
+      k && k.length > 10 ? `${k.slice(0, 10)}••••${k.slice(-4)}` : k || null;
+
+    const kpis = hasLiveStore
+      ? await this.getGatewayWorkspaceSummary(comp, cat)
+      : { journeys: 0, captured: 0, revenue: 0, spend: 0, roas: 0 };
+
+    return {
+      workspaceKey,
+      companyCode: comp,
+      categoryCode: cat,
+      displayName: saved?.display_name || preset.displayName,
+      razorpayConnected: Boolean(rzpKey),
+      razorpayLabel: saved?.razorpay_label || envDefaults.razorpayLabel,
+      razorpayKeyIdMasked: maskKey(rzpKey),
+      razorpayWebhookUrl: saved?.razorpay_webhook_url || preset.webhook || null,
+      metaConnected: Boolean(metaAcc && (saved?.has_meta_token || envDefaults.hasMetaToken)),
+      metaAdAccountId: metaAcc,
+      analyticsStoreName: saved?.analytics_store_name || preset.store,
+      hasLiveStore,
+      kpis,
+      updatedAt: saved?.updated_at || null,
+    };
+  }
+
+  async saveWorkspaceAccountConfig(body: {
+    companyCode: string;
+    categoryCode: string;
+    displayName?: string;
+    razorpayLabel?: string;
+    razorpayKeyId?: string;
+    razorpayKeySecret?: string;
+    razorpayWebhookUrl?: string;
+    metaAdAccountId?: string;
+    metaAccessToken?: string;
+  }) {
+    await this.ensureWorkspaceConfigTable();
+    const { comp, cat, workspaceKey, preset } = this.getWorkspaceMetaPreset(body.companyCode, body.categoryCode);
+    await pool.query(
+      `INSERT INTO workspace_account_configs (
+        workspace_key, company_code, category_code, display_name,
+        razorpay_label, razorpay_key_id, razorpay_key_secret, razorpay_webhook_url,
+        meta_ad_account_id, meta_access_token, analytics_store_name, updated_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW())
+      ON CONFLICT (workspace_key) DO UPDATE SET
+        display_name = COALESCE(NULLIF($4, ''), workspace_account_configs.display_name),
+        razorpay_label = COALESCE(NULLIF($5, ''), workspace_account_configs.razorpay_label),
+        razorpay_key_id = COALESCE(NULLIF($6, ''), workspace_account_configs.razorpay_key_id),
+        razorpay_key_secret = COALESCE(NULLIF($7, ''), workspace_account_configs.razorpay_key_secret),
+        razorpay_webhook_url = COALESCE(NULLIF($8, ''), workspace_account_configs.razorpay_webhook_url),
+        meta_ad_account_id = COALESCE(NULLIF($9, ''), workspace_account_configs.meta_ad_account_id),
+        meta_access_token = COALESCE(NULLIF($10, ''), workspace_account_configs.meta_access_token),
+        updated_at = NOW()`,
+      [
+        workspaceKey,
+        comp,
+        cat,
+        body.displayName?.trim() || preset.displayName,
+        body.razorpayLabel?.trim() || `RZP_${comp}_${cat}`,
+        body.razorpayKeyId?.trim() || null,
+        body.razorpayKeySecret?.trim() || null,
+        body.razorpayWebhookUrl?.trim() || null,
+        body.metaAdAccountId?.trim() || null,
+        body.metaAccessToken?.trim() || null,
+        preset.store,
+      ]
+    );
+    return this.getWorkspaceAccountConfig(comp, cat);
   }
 
   /**
@@ -1164,7 +1611,9 @@ export class JourneysService {
    * List paginated unified customer journeys + real filter metadata + KPI aggregates
    */
   async listJourneys(filters: JourneyFilterParams) {
+    const ws = resolveWorkspaceTables(filters.companyCode, filters.categoryCode);
     const normalized = {
+      companyCode: ws.key,
       page: Math.max(1, filters.page || 1),
       limit: Math.min(10000, Math.max(1, filters.limit || 10)),
       sortBy: filters.sortBy || 'last_attempt_at',
@@ -1189,17 +1638,17 @@ export class JourneysService {
       startDate: filters.startDate || undefined,
       endDate: filters.endDate || undefined,
     };
-    const cacheKey = `journeys:list:${JSON.stringify(normalized)}`;
+    const cacheKey = `journeys:${ws.key}:list:${JSON.stringify(normalized)}`;
     return swrCache.getOrRevalidate(
       cacheKey,
-      () => this.computeListJourneys(normalized),
+      () => this.computeListJourneys({ ...normalized, companyCode: filters.companyCode, categoryCode: filters.categoryCode }),
       JOURNEY_SWR_OPTIONS
     );
   }
 
-  private async getStaticFilterOptions() {
+  private async getStaticFilterOptions(ws: WorkspaceTables) {
     return swrCache.getOrRevalidate(
-      'journeys:staticFilterOpts',
+      `journeys:${ws.key}:staticFilterOpts`,
       async () => {
         const [optsRes, campaignsRes, adsetsRes, adsRes] = await Promise.all([
           pool.query(`
@@ -1212,22 +1661,22 @@ export class JourneysService {
               array_remove(array_agg(DISTINCT attribution_status), NULL) AS attribution_statuses,
               array_remove(array_agg(DISTINCT ai_call_status), NULL) AS ai_call_statuses,
               array_remove(array_agg(DISTINCT ai_call_outcome), NULL) AS ai_call_outcomes
-            FROM customer_journeys
+            FROM ${ws.journeysTable}
           `),
           pool.query(`
             SELECT DISTINCT campaign_id, campaign_name, coalesce(sum(spend), 0)::numeric(12,2) AS spend, coalesce(sum(impressions), 0)::bigint AS impressions, coalesce(sum(clicks), 0)::bigint AS clicks
-            FROM meta_november_raw_insights
+            FROM ${ws.metaTable}
             GROUP BY campaign_id, campaign_name
             ORDER BY spend DESC
           `),
           pool.query(`
             SELECT DISTINCT adset_id, adset_name, campaign_id
-            FROM meta_november_raw_insights
+            FROM ${ws.metaTable}
             ORDER BY adset_name ASC
           `),
           pool.query(`
             SELECT DISTINCT ad_id, ad_name, creative_name, adset_id, campaign_id
-            FROM meta_november_raw_insights
+            FROM ${ws.metaTable}
             ORDER BY ad_name ASC
           `),
         ]);
@@ -1243,7 +1692,7 @@ export class JourneysService {
   }
 
   private async computeListJourneys(filters: JourneyFilterParams) {
-
+    const ws = resolveWorkspaceTables(filters.companyCode, filters.categoryCode);
     const page = Math.max(1, filters.page || 1);
     const limit = Math.min(10000, Math.max(1, filters.limit || 10));
     const offset = (page - 1) * limit;
@@ -1296,7 +1745,7 @@ export class JourneysService {
       hourlyRes,
     ] = await Promise.all([
       pool.query(
-        `SELECT * FROM customer_journeys ${whereSql} ORDER BY ${sortCol} ${sortDir} NULLS LAST LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+        `SELECT * FROM ${ws.journeysTable} ${whereSql} ORDER BY ${sortCol} ${sortDir} NULLS LAST LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
         [...values, limit, offset]
       ),
       pool.query(
@@ -1316,7 +1765,7 @@ export class JourneysService {
           count(*) FILTER (WHERE ai_call_attempts > 0)::int AS ai_called_journeys,
           count(*) FILTER (WHERE ai_call_status = 'RECOVERED_BY_AI')::int AS ai_recovered_journeys,
           count(*) FILTER (WHERE refund_amount_inr > 0)::int AS refunded_journeys
-        FROM customer_journeys ${whereSql}`,
+        FROM ${ws.journeysTable} ${whereSql}`,
         values
       ),
       pool.query(
@@ -1328,7 +1777,7 @@ export class JourneysService {
             coalesce(sum(amount_inr - (coalesce(fee, 0) + coalesce(tax, 0)) / 100.0) FILTER (WHERE status = 'captured' AND amount_inr > 1), 0)::numeric(12,2) AS net_inr,
             coalesce(sum(amount_inr) FILTER (WHERE status = 'failed' AND amount_inr > 1), 0)::numeric(12,2) AS failed_inr,
             coalesce(sum(amount_refunded) / 100.0, 0)::numeric(12,2) AS refund_inr
-          FROM razorpay_november_raw_payments
+          FROM ${ws.rzpTable}
           GROUP BY 1
         ),
         meta_daily AS (
@@ -1337,7 +1786,7 @@ export class JourneysService {
             coalesce(sum(spend), 0)::numeric(12,2) AS spend_inr,
             coalesce(sum(impressions), 0)::bigint AS impressions,
             coalesce(sum(clicks), 0)::bigint AS clicks
-          FROM meta_november_raw_insights
+          FROM ${ws.metaTable}
           GROUP BY 1
         )
         SELECT
@@ -1357,10 +1806,10 @@ export class JourneysService {
         dateParams
       ),
       pool.query(
-        `SELECT coalesce(sum(spend), 0)::numeric(12,2) AS spend FROM meta_november_raw_insights ${metaWhereSql}`,
+        `SELECT coalesce(sum(spend), 0)::numeric(12,2) AS spend FROM ${ws.metaTable} ${metaWhereSql}`,
         dateParams
       ),
-      this.getStaticFilterOptions(),
+      this.getStaticFilterOptions(ws),
       singleDayIso
         ? pool.query(
             `WITH hrs AS (
@@ -1373,7 +1822,7 @@ export class JourneysService {
                 coalesce(sum(amount_inr - (coalesce(fee, 0) + coalesce(tax, 0)) / 100.0) FILTER (WHERE status = 'captured' AND amount_inr > 1), 0)::float AS net_revenue,
                 coalesce(sum(amount_inr) FILTER (WHERE status = 'failed' AND amount_inr > 1), 0)::float AS failed_amount,
                 coalesce(sum(amount_refunded) / 100.0, 0)::float AS refund_amount
-              FROM razorpay_november_raw_payments
+              FROM ${ws.rzpTable}
               WHERE (razorpay_created_at AT TIME ZONE 'Asia/Kolkata')::date = $1::date
               GROUP BY 1
             )
@@ -1467,8 +1916,9 @@ export class JourneysService {
   /**
    * Deep Growth, ROAS, Funnel, Failure & Demographic Analytics
    */
-  async getAnalytics(filters: { excludeTests?: boolean; startDate?: string; endDate?: string }) {
-    const cacheKey = `journeys:analytics:${JSON.stringify(filters)}`;
+  async getAnalytics(filters: { companyCode?: string; categoryCode?: string; excludeTests?: boolean; startDate?: string; endDate?: string }) {
+    const ws = resolveWorkspaceTables(filters.companyCode, filters.categoryCode);
+    const cacheKey = `journeys:${ws.key}:analytics:${JSON.stringify(filters)}`;
     return swrCache.getOrRevalidate(
       cacheKey,
       () => this.computeAnalytics(filters),
@@ -1476,7 +1926,8 @@ export class JourneysService {
     );
   }
 
-  private async computeAnalytics(filters: { excludeTests?: boolean; startDate?: string; endDate?: string }) {
+  private async computeAnalytics(filters: { companyCode?: string; categoryCode?: string; excludeTests?: boolean; startDate?: string; endDate?: string }) {
+    const ws = resolveWorkspaceTables(filters.companyCode, filters.categoryCode);
     const conds: string[] = [];
     const vals: any[] = [];
     const pushV = (v: any) => {
@@ -1559,7 +2010,7 @@ export class JourneysService {
           coalesce(sum(upgrade_amount_inr) FILTER (WHERE upgrade_status IN ('CAPTURED', 'BUMP_CAPTURED')), 0)::float AS upgrade_revenue,
           coalesce(sum(total_captured_revenue_inr) FILTER (WHERE recovered_after_failure = TRUE), 0)::float AS recovered_revenue,
           coalesce(sum(total_captured_revenue_inr) FILTER (WHERE attribution_status IN ('DIRECT_META_MATCH', 'INHERITED_JOURNEY_MATCH')), 0)::float AS attributed_revenue
-        FROM customer_journeys ${jWhere}`,
+        FROM ${ws.journeysTable} ${jWhere}`,
         vals
       ),
       pool.query(
@@ -1578,7 +2029,7 @@ export class JourneysService {
           coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p75_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p75,
           coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p100_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p100,
           coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_thruplay_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_thruplays
-        FROM meta_november_raw_insights ${mWhere}`,
+        FROM ${ws.metaTable} ${mWhere}`,
         mVals
       ),
       pool.query(
@@ -1589,7 +2040,7 @@ export class JourneysService {
             coalesce(sum((coalesce(fee,0) + coalesce(tax,0)) / 100.0) FILTER (WHERE status = 'captured'), 0)::float AS gateway_cost,
             count(*) FILTER (WHERE status = 'captured')::int AS captured_txns,
             count(*) FILTER (WHERE status = 'failed')::int AS failed_txns
-          FROM razorpay_november_raw_payments ${rWhere}
+          FROM ${ws.rzpTable} ${rWhere}
           GROUP BY 1
         ),
         meta_d AS (
@@ -1598,7 +2049,7 @@ export class JourneysService {
             coalesce(sum(spend), 0)::float AS spend,
             coalesce(sum(impressions), 0)::bigint AS impressions,
             coalesce(sum(clicks), 0)::bigint AS clicks
-          FROM meta_november_raw_insights ${mWhere}
+          FROM ${ws.metaTable} ${mWhere}
           GROUP BY 1
         )
         SELECT
@@ -1625,7 +2076,7 @@ export class JourneysService {
             coalesce(sum(spend), 0)::float AS spend,
             coalesce(sum(impressions), 0)::bigint AS impressions,
             coalesce(sum(clicks), 0)::bigint AS clicks
-          FROM meta_november_raw_insights ${mWhere}
+          FROM ${ws.metaTable} ${mWhere}
           GROUP BY campaign_id
         ),
         j_camp AS (
@@ -1636,7 +2087,7 @@ export class JourneysService {
             count(*) FILTER (WHERE final_status = 'FAILED')::int AS failed_only,
             count(*) FILTER (WHERE upgrade_status IN ('CAPTURED', 'BUMP_CAPTURED'))::int AS upgraded,
             coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-          FROM customer_journeys ${jWhere}
+          FROM ${ws.journeysTable} ${jWhere}
           GROUP BY meta_campaign_id
         )
         SELECT
@@ -1682,7 +2133,7 @@ export class JourneysService {
             coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p75_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p75,
             coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p100_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p100,
             coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_thruplay_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS thruplays
-          FROM meta_november_raw_insights ${mWhere}
+          FROM ${ws.metaTable} ${mWhere}
           GROUP BY ad_id
         ),
         j_ad AS (
@@ -1692,7 +2143,7 @@ export class JourneysService {
             count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
             count(*) FILTER (WHERE failed_attempts_count > 0 AND final_status = 'FAILED')::int AS failed_only,
             coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-          FROM customer_journeys ${jWhere}
+          FROM ${ws.journeysTable} ${jWhere}
           GROUP BY meta_ad_id
         )
         SELECT
@@ -1738,7 +2189,7 @@ export class JourneysService {
           count(*) FILTER (WHERE final_status = 'FAILED')::int AS failed_only,
           count(*) FILTER (WHERE upgrade_status IN ('CAPTURED', 'BUMP_CAPTURED'))::int AS upgraded,
           coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-        FROM customer_journeys ${jWhere}
+        FROM ${ws.journeysTable} ${jWhere}
         GROUP BY 1
         ORDER BY revenue DESC, journeys DESC`,
         vals
@@ -1750,7 +2201,7 @@ export class JourneysService {
           count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
           count(*) FILTER (WHERE upgrade_status IN ('CAPTURED', 'BUMP_CAPTURED'))::int AS upgraded,
           coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-        FROM customer_journeys ${jWhere}
+        FROM ${ws.journeysTable} ${jWhere}
         GROUP BY 1
         ORDER BY journeys DESC`,
         vals
@@ -1761,7 +2212,7 @@ export class JourneysService {
           count(*)::int AS journeys,
           count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
           coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-        FROM customer_journeys ${jWhere}
+        FROM ${ws.journeysTable} ${jWhere}
         GROUP BY 1
         ORDER BY journeys DESC`,
         vals
@@ -1772,7 +2223,7 @@ export class JourneysService {
           count(*)::int AS journeys,
           count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
           coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-        FROM customer_journeys ${jWhere}
+        FROM ${ws.journeysTable} ${jWhere}
         GROUP BY 1
         ORDER BY journeys DESC
         LIMIT 12`,
@@ -1785,7 +2236,7 @@ export class JourneysService {
           count(*) FILTER (WHERE status = 'captured')::int AS captured,
           count(*) FILTER (WHERE status = 'failed')::int AS failed,
           coalesce(sum(amount_inr) FILTER (WHERE status = 'captured'), 0)::float AS revenue
-        FROM razorpay_november_raw_payments ${rWhere}
+        FROM ${ws.rzpTable} ${rWhere}
         GROUP BY 1
         ORDER BY attempts DESC`,
         rVals
@@ -1794,7 +2245,7 @@ export class JourneysService {
         `SELECT
           coalesce(NULLIF(trim(error_description), ''), NULLIF(trim(error_reason), ''), 'Unknown / Abandoned') AS reason,
           count(*)::int AS count
-        FROM razorpay_november_raw_payments
+        FROM ${ws.rzpTable}
         WHERE status = 'failed'
         GROUP BY 1
         ORDER BY count DESC
@@ -1806,7 +2257,7 @@ export class JourneysService {
           count(*) FILTER (WHERE status = 'captured')::int AS captured,
           count(*) FILTER (WHERE status = 'failed')::int AS failed,
           coalesce(sum(amount_inr) FILTER (WHERE status = 'captured'), 0)::float AS revenue
-        FROM razorpay_november_raw_payments ${rWhere}
+        FROM ${ws.rzpTable} ${rWhere}
         GROUP BY 1
         ORDER BY 1 ASC`,
         rVals
@@ -1818,7 +2269,7 @@ export class JourneysService {
           count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
           count(*) FILTER (WHERE final_status = 'FAILED')::int AS failed_only,
           coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-        FROM customer_journeys ${jWhere}
+        FROM ${ws.journeysTable} ${jWhere}
         GROUP BY 1
         ORDER BY revenue DESC, journeys DESC`,
         vals
@@ -1828,7 +2279,7 @@ export class JourneysService {
           (coalesce(captured_at, last_attempt_at) AT TIME ZONE 'Asia/Kolkata')::date::text AS dt,
           count(*) FILTER (WHERE final_status = 'CAPTURED' AND attribution_status IN ('DIRECT_META_MATCH', 'INHERITED_JOURNEY_MATCH'))::int AS meta_buyers,
           coalesce(sum(total_captured_revenue_inr) FILTER (WHERE attribution_status IN ('DIRECT_META_MATCH', 'INHERITED_JOURNEY_MATCH')), 0)::float AS attributed_revenue
-        FROM customer_journeys ${jWhere}
+        FROM ${ws.journeysTable} ${jWhere}
         GROUP BY 1`,
         vals
       ),
@@ -1842,7 +2293,7 @@ export class JourneysService {
             coalesce(sum(spend), 0)::float AS spend,
             coalesce(sum(impressions), 0)::bigint AS impressions,
             coalesce(sum(clicks), 0)::bigint AS clicks
-          FROM meta_november_raw_insights ${mWhere}
+          FROM ${ws.metaTable} ${mWhere}
           GROUP BY adset_id
         ),
         j_as AS (
@@ -1852,7 +2303,7 @@ export class JourneysService {
             count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
             count(*) FILTER (WHERE failed_attempts_count > 0 AND final_status = 'FAILED')::int AS failed_only,
             coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-          FROM customer_journeys ${jWhere}
+          FROM ${ws.journeysTable} ${jWhere}
           GROUP BY meta_adset_id
         )
         SELECT
@@ -1884,7 +2335,7 @@ export class JourneysService {
           count(*) FILTER (WHERE status = 'captured')::int AS captured,
           count(*) FILTER (WHERE status = 'failed')::int AS failed,
           coalesce(sum(amount_inr) FILTER (WHERE status = 'captured'), 0)::float AS revenue
-        FROM razorpay_november_raw_payments ${rWhere}
+        FROM ${ws.rzpTable} ${rWhere}
         GROUP BY 1
         ORDER BY 1 ASC`,
         rVals
@@ -1895,7 +2346,7 @@ export class JourneysService {
           count(*)::int AS journeys,
           count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
           coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-        FROM customer_journeys ${jWhere}
+        FROM ${ws.journeysTable} ${jWhere}
         GROUP BY 1
         ORDER BY revenue DESC`,
         vals
@@ -1908,7 +2359,7 @@ export class JourneysService {
           count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
           count(*) FILTER (WHERE upgrade_status IN ('CAPTURED', 'BUMP_CAPTURED'))::int AS upgraded,
           coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-        FROM customer_journeys ${jWhere}
+        FROM ${ws.journeysTable} ${jWhere}
         GROUP BY 1, 2
         ORDER BY revenue DESC, journeys DESC
         LIMIT 12`,
@@ -1986,7 +2437,7 @@ export class JourneysService {
         conversionRate: totalJ > 0 ? Number(((captured / totalJ) * 100).toFixed(1)) : 0,
         upgradeAttachRate: captured > 0 ? Number(((upgraded / captured) * 100).toFixed(1)) : 0,
         recoveryRate: everFailed > 0 ? Number(((recovered / everFailed) * 100).toFixed(1)) : 0,
-        aiTelematePipelineInr: failedOnly * 1499,
+        aiTelematePipelineInr: failedOnly * ws.defaultFailedTicketInr,
       },
       dailySeries: enrichedDailySeries,
       campaigns: campaignRes.rows,
@@ -2011,6 +2462,8 @@ export class JourneysService {
    * Raw Razorpay Payments from razorpay_november_raw_payments (paginated server-side)
    */
   async getRawRazorpay(params: {
+    companyCode?: string;
+    categoryCode?: string;
     status?: string;
     method?: string;
     search?: string;
@@ -2020,10 +2473,11 @@ export class JourneysService {
     page?: number;
     limit?: number;
   }) {
+    const ws = resolveWorkspaceTables(params.companyCode, params.categoryCode);
     const page = Math.max(1, params.page || 1);
     const limit = Math.min(10000, Math.max(1, params.limit || 10));
     const offset = (page - 1) * limit;
-    const cacheKey = `journeys:raw-razorpay:${JSON.stringify({ ...params, page, limit })}`;
+    const cacheKey = `journeys:${ws.key}:raw-razorpay:${JSON.stringify({ ...params, page, limit })}`;
     return swrCache.getOrRevalidate(
       cacheKey,
       async () => {
@@ -2068,7 +2522,7 @@ export class JourneysService {
                     card_details, bank, wallet, vpa, email, contact, fee, tax, error_code, error_description,
                     error_source, error_step, error_reason, acquirer_data, upi, notes,
                     razorpay_created_at_unix, razorpay_created_at, fetched_at
-             FROM razorpay_november_raw_payments ${whereSql}
+             FROM ${ws.rzpTable} ${whereSql}
              ORDER BY razorpay_created_at DESC
              LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
             [...vals, limit, offset]
@@ -2083,7 +2537,7 @@ export class JourneysService {
               coalesce(sum(fee) FILTER (WHERE status = 'captured') / 100.0, 0)::float AS total_fee_inr,
               coalesce(sum(tax) FILTER (WHERE status = 'captured') / 100.0, 0)::float AS total_tax_inr,
               coalesce(sum(amount_refunded) / 100.0, 0)::float AS refunded_inr
-            FROM razorpay_november_raw_payments ${whereSql}`,
+            FROM ${ws.rzpTable} ${whereSql}`,
             vals
           ),
         ]);
@@ -2101,11 +2555,12 @@ export class JourneysService {
   /**
    * Raw Meta Insights from meta_november_raw_insights (paginated server-side)
    */
-  async getRawMeta(params: { search?: string; startDate?: string; endDate?: string; page?: number; limit?: number }) {
+  async getRawMeta(params: { companyCode?: string; categoryCode?: string; search?: string; startDate?: string; endDate?: string; page?: number; limit?: number }) {
+    const ws = resolveWorkspaceTables(params.companyCode, params.categoryCode);
     const page = Math.max(1, params.page || 1);
     const limit = Math.min(10000, Math.max(1, params.limit || 10));
     const offset = (page - 1) * limit;
-    const cacheKey = `journeys:raw-meta:${JSON.stringify({ ...params, page, limit })}`;
+    const cacheKey = `journeys:${ws.key}:raw-meta:${JSON.stringify({ ...params, page, limit })}`;
     return swrCache.getOrRevalidate(
       cacheKey,
       async () => {
@@ -2140,7 +2595,7 @@ export class JourneysService {
                     video_thruplay_watched_actions, video_30_sec_watched_actions,
                     video_avg_time_watched_actions, quality_ranking, engagement_rate_ranking,
                     conversion_rate_ranking, fetched_at
-             FROM meta_november_raw_insights ${whereSql}
+             FROM ${ws.metaTable} ${whereSql}
              ORDER BY date_start DESC, spend DESC
              LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
             [...vals, limit, offset]
@@ -2155,7 +2610,7 @@ export class JourneysService {
               coalesce(sum(impressions), 0)::bigint AS total_impressions,
               coalesce(sum(clicks), 0)::bigint AS total_clicks,
               coalesce(sum(inline_link_clicks), 0)::bigint AS total_link_clicks
-            FROM meta_november_raw_insights ${whereSql}`,
+            FROM ${ws.metaTable} ${whereSql}`,
             vals
           ),
         ]);
@@ -2175,10 +2630,11 @@ export class JourneysService {
    */
   async getCampaignOverview(
     campaignId: string,
-    filters: { excludeTests?: boolean; startDate?: string; endDate?: string } = {}
+    filters: { companyCode?: string; categoryCode?: string; excludeTests?: boolean; startDate?: string; endDate?: string } = {}
   ) {
+    const ws = resolveWorkspaceTables(filters.companyCode, filters.categoryCode);
     const cleanId = String(campaignId || '').trim();
-    const cacheKey = `journeys:campaign-overview:${cleanId}:${JSON.stringify(filters)}`;
+    const cacheKey = `journeys:${ws.key}:campaign-overview:${cleanId}:${JSON.stringify(filters)}`;
     return swrCache.getOrRevalidate(
       cacheKey,
       () => this.computeCampaignOverview(cleanId, filters),
@@ -2188,8 +2644,9 @@ export class JourneysService {
 
   private async computeCampaignOverview(
     campaignId: string,
-    filters: { excludeTests?: boolean; startDate?: string; endDate?: string }
+    filters: { companyCode?: string; categoryCode?: string; excludeTests?: boolean; startDate?: string; endDate?: string }
   ) {
+    const ws = resolveWorkspaceTables(filters.companyCode, filters.categoryCode);
     const mConds: string[] = ['campaign_id = $1'];
     const mVals: any[] = [campaignId];
     const pushM = (v: any) => {
@@ -2236,7 +2693,7 @@ export class JourneysService {
           coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p75_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p75,
           coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p100_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p100,
           coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_thruplay_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS thruplays
-        FROM meta_november_raw_insights ${mWhere}`,
+        FROM ${ws.metaTable} ${mWhere}`,
         mVals
       ),
       pool.query(
@@ -2248,7 +2705,7 @@ export class JourneysService {
           count(*) FILTER (WHERE upgrade_status IN ('CAPTURED', 'BUMP_CAPTURED'))::int AS upgraded,
           coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue,
           coalesce(sum(total_net_revenue_inr), 0)::float AS net_revenue
-        FROM customer_journeys ${jWhere}`,
+        FROM ${ws.journeysTable} ${jWhere}`,
         jVals
       ),
       pool.query(
@@ -2257,7 +2714,7 @@ export class JourneysService {
           coalesce(sum(spend), 0)::float AS spend,
           coalesce(sum(impressions), 0)::int AS impressions,
           coalesce(sum(clicks), 0)::int AS clicks
-        FROM meta_november_raw_insights ${mWhere}
+        FROM ${ws.metaTable} ${mWhere}
         GROUP BY date_start
         ORDER BY date_start ASC`,
         mVals
@@ -2271,7 +2728,7 @@ export class JourneysService {
           count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
           count(*) FILTER (WHERE final_status = 'FAILED')::int AS failed_only,
           coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-        FROM customer_journeys ${jWhere}
+        FROM ${ws.journeysTable} ${jWhere}
         GROUP BY 1
         ORDER BY 1 ASC`,
         jVals
@@ -2285,7 +2742,7 @@ export class JourneysService {
             coalesce(sum(spend), 0)::float AS spend,
             coalesce(sum(impressions), 0)::bigint AS impressions,
             coalesce(sum(clicks), 0)::bigint AS clicks
-          FROM meta_november_raw_insights ${mWhere}
+          FROM ${ws.metaTable} ${mWhere}
           GROUP BY adset_id
         )
         SELECT m.* FROM m_as m ORDER BY m.spend DESC`,
@@ -2312,7 +2769,7 @@ export class JourneysService {
           coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p75_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p75,
           coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_p100_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS video_p100,
           coalesce(sum((SELECT coalesce(max((elem->>'value')::bigint), 0) FROM jsonb_array_elements(coalesce(video_thruplay_watched_actions, '[]'::jsonb)) elem)), 0)::bigint AS thruplays
-        FROM meta_november_raw_insights ${mWhere}
+        FROM ${ws.metaTable} ${mWhere}
         GROUP BY ad_id
         ORDER BY sum(spend) DESC`,
         mVals
@@ -2327,7 +2784,7 @@ export class JourneysService {
           count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
           count(*) FILTER (WHERE final_status = 'FAILED')::int AS failed_only,
           coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-        FROM customer_journeys ${jWhere}
+        FROM ${ws.journeysTable} ${jWhere}
         GROUP BY 1
         ORDER BY revenue DESC, journeys DESC`,
         jVals
@@ -2338,7 +2795,7 @@ export class JourneysService {
           count(*)::int AS journeys,
           count(*) FILTER (WHERE final_status = 'CAPTURED')::int AS captured,
           coalesce(sum(total_captured_revenue_inr), 0)::float AS revenue
-        FROM customer_journeys ${jWhere}
+        FROM ${ws.journeysTable} ${jWhere}
         GROUP BY 1
         ORDER BY revenue DESC, journeys DESC`,
         jVals
@@ -2351,7 +2808,7 @@ export class JourneysService {
           total_captured_revenue_inr::float AS revenue_inr,
           placement, meta_adset_id, meta_adset_name, meta_ad_id, meta_ad_name,
           captured_at, last_attempt_at
-        FROM customer_journeys ${jWhere}
+        FROM ${ws.journeysTable} ${jWhere}
         ORDER BY coalesce(captured_at, last_attempt_at) DESC
         LIMIT 60`,
         jVals
@@ -2370,13 +2827,13 @@ export class JourneysService {
     const jAdsetStatsRes = await pool.query(
       `SELECT meta_adset_id AS id, count(*)::int AS journeys, count(*) FILTER (WHERE final_status='CAPTURED')::int AS captured,
               count(*) FILTER (WHERE final_status='FAILED')::int AS failed_only, coalesce(sum(total_captured_revenue_inr),0)::float AS revenue
-       FROM customer_journeys ${jWhere} GROUP BY meta_adset_id`,
+       FROM ${ws.journeysTable} ${jWhere} GROUP BY meta_adset_id`,
       jVals
     );
     const jAdStatsRes = await pool.query(
       `SELECT meta_ad_id AS id, count(*)::int AS journeys, count(*) FILTER (WHERE final_status='CAPTURED')::int AS captured,
               count(*) FILTER (WHERE final_status='FAILED')::int AS failed_only, coalesce(sum(total_captured_revenue_inr),0)::float AS revenue
-       FROM customer_journeys ${jWhere} GROUP BY meta_ad_id`,
+       FROM ${ws.journeysTable} ${jWhere} GROUP BY meta_ad_id`,
       jVals
     );
 

@@ -45,7 +45,7 @@ const WORKSPACE_CATALOG: CompanyMeta[] = [
     shortName: 'Vastu Shikhar',
     categories: [
       { code: 'ASTROLOGY', label: 'Astrology', hasLive: false, countHint: '0' },
-      { code: 'VASTU', label: 'Vastu Architecture', hasLive: false, countHint: '0' },
+      { code: 'VASTU', label: 'Vastu Architecture', hasLive: true, countHint: 'Live' },
       { code: 'CONSULTANCY', label: 'Consultancy', hasLive: false, countHint: '0' },
     ],
   },
