@@ -2,6 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { CustomerJourneyItem } from '../../lib/types';
+import { themeLabApi } from '../../lib/api';
+import { useApp } from '../../context/AppContext';
+import { buildPathForModule, syncBrowserUrl } from '../../lib/routeSync';
 import { Drawer } from '../ui/Drawer';
 import {
   X,
@@ -32,23 +35,68 @@ import {
   Wallet,
   ShieldCheck,
   Languages,
+  MessageSquare,
+  ExternalLink,
 } from 'lucide-react';
 
 interface JourneyDetailDrawerProps {
   journey: CustomerJourneyItem | null;
+  initialTab?: DrawerTab;
   onClose: () => void;
 }
 
 type DrawerTab = 'overview' | 'meta' | 'telemate' | 'raw';
 
-export const JourneyDetailDrawer: React.FC<JourneyDetailDrawerProps> = ({ journey, onClose }) => {
-  const [activeTab, setActiveTab] = useState<DrawerTab>('overview');
+export const JourneyDetailDrawer: React.FC<JourneyDetailDrawerProps> = ({
+  journey,
+  initialTab = 'overview',
+  onClose,
+}) => {
+  const { setActiveModule } = useApp();
+  const [activeTab, setActiveTab] = useState<DrawerTab>(initialTab);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [outreachLoading, setOutreachLoading] = useState(false);
+  const [outreachData, setOutreachData] = useState<{
+    calls: any[];
+    recordingsCount: number;
+    whatsapp: { sentCount: number; failedCount: number; linkSentCount: number; lastSentAt?: string | null; lastMessage?: string | null; lastStatus?: string };
+    email: { sentCount: number; failedCount: number; lastSentAt?: string | null; lastStatus?: string };
+  }>({
+    calls: [],
+    recordingsCount: 0,
+    whatsapp: { sentCount: 0, failedCount: 0, linkSentCount: 0, lastStatus: 'NOT_SENT' },
+    email: { sentCount: 0, failedCount: 0, lastStatus: 'NOT_SENT' },
+  });
 
   useEffect(() => {
-    setActiveTab('overview');
+    setActiveTab(initialTab || 'overview');
     setCopiedKey(null);
-  }, [journey?.id]);
+  }, [journey?.id, initialTab]);
+
+  useEffect(() => {
+    if (!journey?.id) return;
+    let cancelled = false;
+    setOutreachLoading(true);
+    themeLabApi
+      .getCustomerOutreachHistory({ phone: journey.phone_number, email: journey.email_id })
+      .then((res) => {
+        if (!cancelled && res?.data) {
+          setOutreachData({
+            calls: Array.isArray(res.data.calls) ? res.data.calls : [],
+            recordingsCount: Number(res.data.recordingsCount || 0),
+            whatsapp: res.data.whatsapp || { sentCount: 0, failedCount: 0, linkSentCount: 0, lastStatus: 'NOT_SENT' },
+            email: res.data.email || { sentCount: 0, failedCount: 0, lastStatus: 'NOT_SENT' },
+          });
+        }
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (!cancelled) setOutreachLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [journey?.id, journey?.phone_number, journey?.email_id]);
 
   if (!journey) return null;
 
@@ -58,6 +106,24 @@ export const JourneyDetailDrawer: React.FC<JourneyDetailDrawerProps> = ({ journe
   const timeline = Array.isArray(journey.attempts_timeline) ? journey.attempts_timeline : [];
 
   const grossRev = Number(journey.total_captured_revenue_inr || 0);
+  const attemptedBaseInr =
+    Number(journey.base_report_amount_inr || 0) > 0
+      ? Number(journey.base_report_amount_inr)
+      : Number(
+          (
+            timeline.find((a) => String(a.product || '').toLowerCase() !== 'upgrade' && Number(a.amountInr || 0) > 0) ||
+            timeline[timeline.length - 1]
+          )?.amountInr || 0
+        );
+  const attemptedUpgradeInr =
+    Number(journey.upgrade_amount_inr || 0) > 0
+      ? Number(journey.upgrade_amount_inr)
+      : Number(
+          timeline.find((a) => String(a.product || '').toLowerCase() === 'upgrade' && Number(a.amountInr || 0) > 0)
+            ?.amountInr || 0
+        );
+  const attemptedTotalInr =
+    grossRev > 0 ? grossRev : Math.max(...timeline.map((a) => Number(a.amountInr || 0)), attemptedBaseInr, 0);
   const netRev = Number(journey.total_net_revenue_inr || 0);
   const feeInr = Number(journey.total_fee_inr || 0);
   const taxInr = Number(journey.total_tax_inr || 0);
@@ -215,19 +281,23 @@ export const JourneyDetailDrawer: React.FC<JourneyDetailDrawerProps> = ({ journe
 
           {/* 4 Color-Coded KPI Cards (Clean overflow-hidden rounded top bar — NO corner clip bugs) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-            {/* 1. Gross Captured (Emerald) */}
-            <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/35 overflow-hidden">
-              <div className="h-[3px] w-full bg-emerald-500" />
+            {/* 1. Gross Captured / Attempted (Emerald / Rose) */}
+            <div className={`rounded-2xl border overflow-hidden ${isCaptured ? 'border-emerald-200/80 bg-emerald-50/35' : 'border-rose-200/80 bg-rose-50/35'}`}>
+              <div className={`h-[3px] w-full ${isCaptured ? 'bg-emerald-500' : 'bg-rose-500'}`} />
               <div className="p-3.5">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-800">
-                  <span>Gross Captured</span>
-                  <IndianRupee className="w-3.5 h-3.5 text-emerald-600" />
+                <div className={`flex items-center justify-between text-[11px] font-semibold ${isCaptured ? 'text-emerald-800' : 'text-rose-800'}`}>
+                  <span>{isCaptured ? 'Gross Captured' : 'Attempted (Failed)'}</span>
+                  <IndianRupee className={`w-3.5 h-3.5 ${isCaptured ? 'text-emerald-600' : 'text-rose-600'}`} />
                 </div>
-                <div className="mt-1.5 text-[20px] font-bold tabular-nums text-emerald-700 leading-none">
-                  ₹{grossRev.toLocaleString('en-IN')}
+                <div className={`mt-1.5 text-[20px] font-bold tabular-nums leading-none ${isCaptured ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  ₹{(isCaptured ? grossRev : attemptedTotalInr).toLocaleString('en-IN')}
                 </div>
-                <div className="mt-1.5 text-[10.5px] font-medium text-emerald-800/75 truncate">
-                  {hasUpgrade ? 'Includes Upgrade' : journey.product_plan || '16-Zone Report'}
+                <div className={`mt-1.5 text-[10.5px] font-medium truncate ${isCaptured ? 'text-emerald-800/75' : 'text-rose-800/75'}`}>
+                  {isCaptured
+                    ? hasUpgrade
+                      ? 'Includes Upgrade'
+                      : journey.product_plan || 'Base Report'
+                    : `Captured ₹${grossRev.toLocaleString('en-IN')} · ${journey.product_plan || 'Checkout Failed'}`}
                 </div>
               </div>
             </div>
@@ -315,7 +385,12 @@ export const JourneyDetailDrawer: React.FC<JourneyDetailDrawerProps> = ({ journe
           {[
             { id: 'overview', label: 'Overview & Timeline', icon: Receipt, badge: timeline.length },
             { id: 'meta', label: 'Meta Ads Intelligence', icon: TrendingUp },
-            { id: 'telemate', label: 'AI Telemate Recovery', icon: Bot, badge: journey.ai_call_attempts || 0 },
+            {
+              id: 'telemate',
+              label: 'AI Telemate Recovery',
+              icon: Bot,
+              badge: Math.max(outreachData.calls.length, Number(journey.ai_recordings_count || 0), Number(journey.ai_call_attempts || 0)),
+            },
             { id: 'raw', label: 'Raw Payload JSON', icon: Code },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -351,6 +426,84 @@ export const JourneyDetailDrawer: React.FC<JourneyDetailDrawerProps> = ({ journe
         <div className="p-6 space-y-5 flex-1">
           {activeTab === 'overview' && (
             <>
+              {/* WhatsApp Payment Link + Email Outreach Status Layer */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* WhatsApp & Payment Link Status Card + Redirect Icon */}
+                  <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800">
+                        <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>WhatsApp &amp; Payment Link</span>
+                        <span className="px-1.5 py-0.2 rounded-full bg-white border border-emerald-200 text-[10px] font-bold tabular-nums">
+                          {outreachData.whatsapp.sentCount} Sent
+                          {outreachData.whatsapp.failedCount > 0 ? ` · ${outreachData.whatsapp.failedCount} Failed` : ''}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] font-medium text-[#334155] truncate">
+                        {outreachLoading
+                          ? 'Checking WhatsApp status...'
+                          : outreachData.whatsapp.sentCount > 0 || journey.ai_recovery_link_sent
+                            ? `Delivered (${Math.max(outreachData.whatsapp.linkSentCount, journey.ai_recovery_link_sent ? 1 : 0)} payment link${outreachData.whatsapp.linkSentCount > 1 ? 's' : ''})`
+                            : outreachData.whatsapp.failedCount > 0
+                              ? 'Delivery Failed'
+                              : 'Not Sent Yet'}
+                      </div>
+                    </div>
+
+                    {journey.phone_number && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const d10 = String(journey.phone_number || '').replace(/\D/g, '').slice(-10);
+                          onClose();
+                          setActiveModule('wati');
+                          syncBrowserUrl(buildPathForModule('wati', 'inbox'), {
+                            title: 'LeadPulse · WhatsApp Inbox',
+                            query: d10 ? { phone: d10 } : undefined,
+                          });
+                        }}
+                        title="Open this customer chat inside WhatsApp Inbox"
+                        className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs transition-colors"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Email Outreach Status Card (Display Only — No Redirect) */}
+                  <div className="rounded-xl border border-sky-200/80 bg-sky-50/40 p-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-800">
+                        <Mail className="w-3.5 h-3.5 text-sky-600" />
+                        <span>Email Link / Updates</span>
+                        <span className="px-1.5 py-0.2 rounded-full bg-white border border-sky-200 text-[10px] font-bold tabular-nums">
+                          {outreachData.email.sentCount} Sent
+                          {outreachData.email.failedCount > 0 ? ` · ${outreachData.email.failedCount} Failed` : ''}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] font-medium text-[#334155] truncate">
+                        {outreachLoading
+                          ? 'Checking Email logs...'
+                          : outreachData.email.sentCount > 0
+                            ? `Sent ${outreachData.email.sentCount} email(s)`
+                            : outreachData.email.failedCount > 0
+                              ? 'Email Failed (SMTP)'
+                              : 'Not Sent Yet'}
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-white border border-sky-200 text-[10px] font-bold text-sky-700 shrink-0">
+                      {outreachData.email.lastStatus === 'SENT'
+                        ? 'SENT'
+                        : outreachData.email.lastStatus === 'FAILED'
+                          ? 'FAILED'
+                          : 'PENDING'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               {/* Offer & Upgrade Conversion Flow */}
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3.5">
                 <div className="flex items-center justify-between">
@@ -372,13 +525,15 @@ export const JourneyDetailDrawer: React.FC<JourneyDetailDrawerProps> = ({ journe
                     }`}
                   >
                     <div>
-                      <div className="text-[11px] font-semibold text-[#475569]">Step 1 · Base Report</div>
+                      <div className="text-[11px] font-semibold text-[#475569]">
+                        {journey.base_report_status === 'CAPTURED' ? 'Step 1 · Base Report Paid' : 'Step 1 · Attempted Base Amount'}
+                      </div>
                       <div
                         className={`text-xl font-bold tabular-nums mt-0.5 ${
                           journey.base_report_status === 'CAPTURED' ? 'text-emerald-700' : 'text-rose-700'
                         }`}
                       >
-                        ₹{Number(journey.base_report_amount_inr || 0).toLocaleString('en-IN')}
+                        ₹{attemptedBaseInr.toLocaleString('en-IN')}
                       </div>
                     </div>
                     <span
@@ -413,10 +568,10 @@ export const JourneyDetailDrawer: React.FC<JourneyDetailDrawerProps> = ({ journe
                       </div>
                       <div
                         className={`text-xl font-bold tabular-nums mt-0.5 ${
-                          hasUpgrade ? 'text-[#6d28d9]' : 'text-[#0f172a]'
+                          hasUpgrade ? 'text-[#6d28d9]' : journey.upgrade_status === 'FAILED' ? 'text-rose-700' : 'text-[#0f172a]'
                         }`}
                       >
-                        ₹{Number(journey.upgrade_amount_inr || 0).toLocaleString('en-IN')}
+                        ₹{attemptedUpgradeInr.toLocaleString('en-IN')}
                       </div>
                     </div>
                     <span
@@ -765,10 +920,12 @@ export const JourneyDetailDrawer: React.FC<JourneyDetailDrawerProps> = ({ journe
                   </div>
                   <div className="p-3 rounded-xl bg-sky-50/45 border border-sky-200/70">
                     <span className="text-[11px] font-semibold text-sky-800 flex items-center gap-1">
-                      <Link2 className="w-3 h-3" /> Recovery Link
+                      <Link2 className="w-3 h-3" /> WA Recovery Link
                     </span>
                     <span className="text-sm font-bold text-sky-700 mt-1.5 block">
-                      {journey.ai_recovery_link_sent ? 'Sent' : 'Not Sent'}
+                      {journey.ai_recovery_link_sent || outreachData.whatsapp.linkSentCount > 0
+                        ? `Sent (${Math.max(outreachData.whatsapp.linkSentCount, 1)})`
+                        : 'Not Sent'}
                     </span>
                   </div>
                   <div className="p-3 rounded-xl bg-emerald-50/45 border border-emerald-200/70">
@@ -781,29 +938,97 @@ export const JourneyDetailDrawer: React.FC<JourneyDetailDrawerProps> = ({ journe
                   </div>
                 </div>
 
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-center justify-between text-[#64748b]">
-                    <span className="font-bold text-[#0f172a]">Call Summary &amp; Outcome</span>
-                    <span>Last called: {formatIst(journey.ai_last_called_at)}</span>
+                {/* All Historical Calls & Playable Recordings Timeline */}
+                <div className="space-y-3 text-xs pt-1 border-t border-slate-100">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#0f172a] flex items-center gap-1.5">
+                      <FileAudio className="w-3.5 h-3.5 text-[#6d28d9]" />
+                      Call History &amp; Recordings ({outreachData.calls.length})
+                    </span>
+                    <span className="text-[#64748b] font-semibold">
+                      {outreachData.recordingsCount} Audio Recording{outreachData.recordingsCount === 1 ? '' : 's'} · Last: {formatIst(journey.ai_last_called_at)}
+                    </span>
                   </div>
 
-                  {journey.ai_call_summary || journey.ai_call_outcome ? (
-                    <div className="rounded-xl bg-violet-50/40 border border-violet-200 p-4 space-y-1.5 text-[#334155]">
-                      {journey.ai_call_outcome && (
-                        <div className="font-bold text-[#6d28d9]">Outcome: {journey.ai_call_outcome}</div>
-                      )}
+                  {outreachLoading ? (
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-center text-[#64748b]">
+                      Syncing call history, summaries &amp; recordings from AiTeleMate...
+                    </div>
+                  ) : outreachData.calls.length > 0 ? (
+                    <div className="space-y-3">
+                      {outreachData.calls.map((c: any, idx: number) => (
+                        <div key={c.id || idx} className="rounded-xl border border-violet-200/80 bg-violet-50/25 p-4 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-2 py-0.5 rounded-md bg-[#6d28d9] text-white text-[10.5px] font-bold">
+                                Call #{outreachData.calls.length - idx}
+                              </span>
+                              <span className="text-[11px] font-bold text-[#0f172a]">{formatIst(c.createdAt)}</span>
+                              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[#334155] text-[10px] font-bold uppercase">
+                                {c.direction || 'outbound'}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold tabular-nums">
+                                {Math.floor(Number(c.durationSec || 0) / 60)}m {Number(c.durationSec || 0) % 60}s
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {c.disposition && (
+                                <span className="px-2 py-0.5 rounded-full bg-violet-100 text-[#5b21b6] text-[10px] font-bold">
+                                  {c.disposition}
+                                </span>
+                              )}
+                              {c.sentiment && (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold capitalize">
+                                  {c.sentiment}
+                                </span>
+                              )}
+                              {c.classification && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                  {c.classification}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {c.aiSummary && (
+                            <p className="text-[11.5px] text-[#334155] leading-relaxed bg-white rounded-lg p-2.5 border border-slate-100">
+                              {c.aiSummary}
+                            </p>
+                          )}
+
+                          {c.recordingUrl && (
+                            <div className="space-y-1">
+                              <audio controls preload="none" className="w-full h-9" src={c.recordingUrl} />
+                            </div>
+                          )}
+
+                          {c.transcript && (
+                            <details className="text-[11px]">
+                              <summary className="cursor-pointer font-bold text-[#6d28d9] hover:underline">
+                                View Full Call Transcript
+                              </summary>
+                              <pre className="mt-1.5 whitespace-pre-wrap font-sans bg-white border border-slate-200 rounded-lg p-2.5 text-[#334155] leading-relaxed max-h-48 overflow-y-auto">
+                                {c.transcript}
+                              </pre>
+                            </details>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : journey.ai_call_summary || journey.ai_call_outcome || journey.ai_call_recording_url ? (
+                    <div className="rounded-xl bg-violet-50/40 border border-violet-200 p-4 space-y-2 text-[#334155]">
+                      {journey.ai_call_outcome && <div className="font-bold text-[#6d28d9]">Outcome: {journey.ai_call_outcome}</div>}
                       {journey.ai_call_summary && <p className="leading-relaxed">{journey.ai_call_summary}</p>}
+                      {journey.ai_call_recording_url && (
+                        <audio controls className="w-full h-9 mt-2" src={journey.ai_call_recording_url} />
+                      )}
                     </div>
                   ) : (
                     <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-[#64748b]">
                       {journey.failed_attempts_count > 0
-                        ? 'AI Telemate integration is connected. No automated voice call has been executed on this journey yet.'
+                        ? 'AI Voice schema is linked. No completed voice call logs found yet.'
                         : 'Customer completed payment directly without failed attempts.'}
                     </div>
-                  )}
-
-                  {journey.ai_call_recording_url && (
-                    <audio controls className="w-full h-9 mt-2" src={journey.ai_call_recording_url} />
                   )}
                 </div>
               </div>

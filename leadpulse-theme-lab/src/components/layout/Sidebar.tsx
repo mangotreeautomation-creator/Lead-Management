@@ -26,6 +26,8 @@ import {
   Megaphone,
   ArrowRightLeft,
   FlaskConical,
+  Bot,
+  BookOpen,
 } from 'lucide-react';
 import { NavigationModule } from '../../lib/types';
 import { useApp } from '../../context/AppContext';
@@ -94,9 +96,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'meta-ads' as NavigationModule, label: 'Meta Video Ads', icon: Video },
         { id: 'reports' as NavigationModule, label: 'Revenue & Reports', icon: FileText },
         { id: 'landing-pages' as NavigationModule, label: 'Landing Pages', icon: Globe },
-        { id: 'ai-voice' as NavigationModule, label: 'AI Telemate', icon: PhoneCall },
-        { id: 'testing-ai' as NavigationModule, label: 'Testing AI', icon: FlaskConical },
         { id: 'wati' as NavigationModule, label: 'WhatsApp QR & Groq', icon: MessageSquare },
+      ],
+    },
+    {
+      id: 'ai-suite',
+      group: 'AI Voice & Telemate',
+      groupIcon: PhoneCall,
+      items: [
+        { id: 'ai-voice' as NavigationModule, label: 'AI Dashboard', icon: Bot },
+        { id: 'ai-campaigns' as NavigationModule, label: 'Campaigns', icon: Megaphone },
+        { id: 'ai-agents' as NavigationModule, label: 'Voice Agents', icon: PhoneCall },
+        { id: 'ai-knowledge' as NavigationModule, label: 'Knowledge Base', icon: BookOpen },
+        { id: 'ai-crm-calls' as NavigationModule, label: 'AI CRM & Calls', icon: Users },
+        { id: 'testing-ai' as NavigationModule, label: 'Testing AI', icon: FlaskConical },
       ],
     },
     {

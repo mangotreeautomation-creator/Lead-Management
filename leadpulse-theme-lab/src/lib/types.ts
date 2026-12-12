@@ -11,6 +11,10 @@ export type NavigationModule =
   | 'reports'
   | 'landing-pages'
   | 'ai-voice'
+  | 'ai-campaigns'
+  | 'ai-agents'
+  | 'ai-knowledge'
+  | 'ai-crm-calls'
   | 'testing-ai'
   | 'wati'
   | 'health'
@@ -208,6 +212,13 @@ export interface CustomerJourneyItem {
   ai_last_called_at: string | null;
   ai_recovery_link_sent: boolean;
   ai_recovered_revenue_inr: string | number;
+  ai_sentiment?: string | null;
+  ai_lead_category?: string | null;
+  ai_lead_score?: number | null;
+  ai_next_action?: string | null;
+  ai_transcript?: string | null;
+  ai_call_provider?: string | null;
+  ai_recordings_count?: number;
 }
 
 export interface JourneySummary {
@@ -246,6 +257,8 @@ export interface JourneyFilterState {
   propertyType: string;
   aiCallStatus: string;
   aiCallOutcome: string;
+  aiSentiment?: string;
+  aiRecoveryLink?: string;
   excludeTests: boolean;
   search: string;
 }

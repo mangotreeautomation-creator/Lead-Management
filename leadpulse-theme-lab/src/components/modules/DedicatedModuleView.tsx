@@ -15,7 +15,7 @@ import { AuditLogsView } from './audit/AuditLogsView';
 import { SettingsView } from './settings/SettingsView';
 import { CorporateAccountsView } from './gateway/CorporateAccountsView';
 import { WatiView } from './wati/WatiView';
-import { WhatsAppAiView } from './whatsapp-ai/WhatsAppAiView';
+import { AiTelemateSuiteView } from './ai-voice/AiTelemateSuiteView';
 import { TestingAiView } from './testing-ai/TestingAiView';
 import { AnalyticsSuiteView } from './analytics/AnalyticsSuiteView';
 import { EnterpriseDateRangePicker } from '../ui/EnterpriseDateRangePicker';
@@ -28,6 +28,8 @@ const DATE_FILTERED_MODULES = new Set<NavigationModule>([
   'customers',
   'razorpay',
   'meta-ads',
+  'ai-voice',
+  'ai-crm-calls',
 ]);
 
 interface DedicatedModuleViewProps {
@@ -86,7 +88,15 @@ export const DedicatedModuleView: React.FC<DedicatedModuleViewProps> = ({
       case 'wati':
         return <WatiView />;
       case 'ai-voice':
-        return <WhatsAppAiView />;
+        return <AiTelemateSuiteView initialTab="overview" />;
+      case 'ai-campaigns':
+        return <AiTelemateSuiteView initialTab="campaigns" />;
+      case 'ai-agents':
+        return <AiTelemateSuiteView initialTab="agents" />;
+      case 'ai-knowledge':
+        return <AiTelemateSuiteView initialTab="knowledge" />;
+      case 'ai-crm-calls':
+        return <AiTelemateSuiteView initialTab="crm" />;
       case 'testing-ai':
         return <TestingAiView />;
       case 'analytics':
@@ -160,9 +170,33 @@ export const DedicatedModuleView: React.FC<DedicatedModuleViewProps> = ({
         };
       case 'ai-voice':
         return {
-          section: 'Business & Growth',
-          title: 'AI Telemate Recovery Engine',
-          desc: 'Unrecovered failed checkout calling queue and voice recovery telemetry.',
+          section: '',
+          title: 'AI Telemate',
+          desc: '',
+        };
+      case 'ai-campaigns':
+        return {
+          section: 'AI Voice & Telemate',
+          title: 'Calling Campaigns',
+          desc: '4-Step guided customer selection, script verification & confirmation dispatch.',
+        };
+      case 'ai-agents':
+        return {
+          section: 'AI Voice & Telemate',
+          title: 'Voice Agents',
+          desc: 'Configure AI voice scripts & prompt flows for your workspace.',
+        };
+      case 'ai-knowledge':
+        return {
+          section: 'AI Voice & Telemate',
+          title: 'Knowledge Base',
+          desc: 'Product FAQs & objection scripts.',
+        };
+      case 'ai-crm-calls':
+        return {
+          section: 'AI Voice & Telemate',
+          title: 'AI CRM & Customer Journeys',
+          desc: '',
         };
       case 'testing-ai':
         return {
@@ -222,15 +256,17 @@ export const DedicatedModuleView: React.FC<DedicatedModuleViewProps> = ({
       {/* Clean 2026 Minimal Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-1">
         <div>
-          <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#475569]">
-            <span>{meta.section}</span>
-            <span>/</span>
-            <span className="text-[#1e293b]">{meta.title}</span>
-          </div>
+          {meta.section && (
+            <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#475569]">
+              <span>{meta.section}</span>
+              <span>/</span>
+              <span className="text-[#1e293b]">{meta.title}</span>
+            </div>
+          )}
           <h1 className="text-[22px] font-bold tracking-[-0.025em] text-[#0f172a] mt-0.5">
             {meta.title}
           </h1>
-          <p className="text-[13px] font-medium text-[#334155] mt-0.5">{meta.desc}</p>
+          {meta.desc && <p className="text-[13px] font-medium text-[#334155] mt-0.5">{meta.desc}</p>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto relative z-40">

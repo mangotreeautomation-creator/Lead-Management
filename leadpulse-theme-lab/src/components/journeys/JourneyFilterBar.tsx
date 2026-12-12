@@ -60,7 +60,11 @@ export const ALL_JOURNEY_COLUMNS: JourneyColumnConfig[] = [
   { key: 'aiCallAttempts', label: 'AI Call Attempts', defaultVisible: true },
   { key: 'aiCallDuration', label: 'AI Call Duration', defaultVisible: true },
   { key: 'aiCallOutcome', label: 'AI Call Outcome', defaultVisible: true },
-  { key: 'aiRecoveryLink', label: 'AI Recovery Link / Rev', defaultVisible: false },
+  { key: 'aiRecoveryLink', label: 'AI Recovery Link / Rev', defaultVisible: true },
+  { key: 'aiSentiment', label: 'AI Sentiment', defaultVisible: true },
+  { key: 'aiLeadCategory', label: 'AI Score & Bucket', defaultVisible: true },
+  { key: 'aiSummaryRec', label: 'AI Summary & Audio', defaultVisible: true },
+  { key: 'aiNextAction', label: 'AI Next Action', defaultVisible: true },
   { key: 'metaCampaign', label: 'Meta Campaign', defaultVisible: true },
   { key: 'metaAdset', label: 'Meta Ad Set', defaultVisible: true },
   { key: 'metaAd', label: 'Meta Ad & Creative', defaultVisible: true },
@@ -70,6 +74,8 @@ export const ALL_JOURNEY_COLUMNS: JourneyColumnConfig[] = [
   { key: 'property', label: 'Property & Direction', defaultVisible: true },
   { key: 'timestamp', label: 'Last Activity (IST)', defaultVisible: true },
 ];
+
+export type AiCrmQuickTabId = 'FAILED_UNCALLED' | 'ALL' | 'AI_CALLED' | 'AI_LINK_SENT' | 'AI_RECOVERED' | 'CAPTURED';
 
 interface JourneyFilterBarProps {
   filters: JourneyFilterState;
@@ -94,6 +100,18 @@ interface JourneyFilterBarProps {
   journeys: CustomerJourneyItem[];
   onRebuild?: () => Promise<void>;
   isRebuilding?: boolean;
+  mode?: 'LEAD_MANAGEMENT' | 'AI_CRM';
+  hideDatePicker?: boolean;
+  aiActiveTab?: AiCrmQuickTabId;
+  onAiTabChange?: (tab: AiCrmQuickTabId) => void;
+  aiCounts?: {
+    failedUncalled?: number;
+    all?: number;
+    aiCalled?: number;
+    waLinkSent?: number;
+    aiRecovered?: number;
+    directPaid?: number;
+  };
 }
 
 export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
@@ -107,8 +125,13 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
   journeys,
   onRebuild,
   isRebuilding = false,
+  mode = 'LEAD_MANAGEMENT',
+  hideDatePicker = false,
+  aiActiveTab = 'FAILED_UNCALLED',
+  onAiTabChange,
+  aiCounts,
 }) => {
-  type FilterCategoryId = 'COMBINED' | 'RAZORPAY' | 'META' | 'LANDING';
+  type FilterCategoryId = 'COMBINED' | 'RAZORPAY' | 'META' | 'LANDING' | 'AI';
   type SourceBucketId = 'RAZORPAY' | 'META' | 'LANDING' | 'AI';
 
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
@@ -293,6 +316,32 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
         : ['Pending Integration']
       ).map((o) => ({ value: o, label: o })),
     },
+    {
+      key: 'aiSentiment',
+      category: 'AI',
+      label: 'AI Intent & Sentiment',
+      icon: Sparkles,
+      multi: true,
+      options: [
+        { value: 'HOT', label: 'Hot Lead (High Intent)' },
+        { value: 'WARM', label: 'Warm Lead (Interested)' },
+        { value: 'COLD', label: 'Cold Lead' },
+        { value: 'POSITIVE', label: 'Positive Call Sentiment' },
+        { value: 'NEUTRAL', label: 'Neutral Call Sentiment' },
+        { value: 'NEGATIVE', label: 'Negative / Declined Sentiment' },
+      ],
+    },
+    {
+      key: 'aiRecoveryLink',
+      category: 'AI',
+      label: 'WA Recovery Link',
+      icon: MessageSquare,
+      multi: false,
+      options: [
+        { value: 'SENT', label: 'WhatsApp Payment Link Sent' },
+        { value: 'NOT_SENT', label: 'No WA Link Sent Yet' },
+      ],
+    },
   ];
 
   const sourceBuckets: Array<{ id: SourceBucketId; label: string; desc: string; icon: any }> = [
@@ -336,9 +385,7 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
   const visibleParameters =
     filterScope === 'COMBINED'
       ? parameterDefinitions.filter((p) => p.category === hoveredSource)
-      : filterScope === 'LANDING'
-        ? parameterDefinitions.filter((p) => p.category === 'LANDING' || p.category === 'AI')
-        : parameterDefinitions.filter((p) => p.category === filterScope);
+      : parameterDefinitions.filter((p) => p.category === filterScope);
 
   const activeParamDef =
     visibleParameters.find((p) => p.key === hoveredParam) ||
@@ -370,8 +417,13 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
       propertyType: 'ALL',
       aiCallStatus: 'ALL',
       aiCallOutcome: 'ALL',
+      aiSentiment: 'ALL',
+      aiRecoveryLink: 'ALL',
       search: '',
     }));
+    if (mode === 'AI_CRM' && onAiTabChange) {
+      onAiTabChange('ALL');
+    }
   };
 
   const activeChips: Array<{ key: string; label: string; value: string; onRemove: () => void }> = [];
@@ -405,6 +457,8 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
   if (filters.propertyType !== 'ALL') activeChips.push({ key: 'propertyType', label: 'Property', value: filters.propertyType, onRemove: () => onChange((p) => ({ ...p, propertyType: 'ALL' })) });
   if (filters.aiCallStatus !== 'ALL') activeChips.push({ key: 'aiCallStatus', label: 'AI Telemate', value: filters.aiCallStatus.replace(/_/g, ' '), onRemove: () => onChange((p) => ({ ...p, aiCallStatus: 'ALL' })) });
   if (filters.aiCallOutcome !== 'ALL') activeChips.push({ key: 'aiCallOutcome', label: 'AI Outcome', value: filters.aiCallOutcome, onRemove: () => onChange((p) => ({ ...p, aiCallOutcome: 'ALL' })) });
+  if (filters.aiSentiment && filters.aiSentiment !== 'ALL') activeChips.push({ key: 'aiSentiment', label: 'AI Intent', value: filters.aiSentiment, onRemove: () => onChange((p) => ({ ...p, aiSentiment: 'ALL' })) });
+  if (filters.aiRecoveryLink && filters.aiRecoveryLink !== 'ALL') activeChips.push({ key: 'aiRecoveryLink', label: 'WA Link', value: filters.aiRecoveryLink === 'SENT' ? 'Sent' : 'Not Sent', onRemove: () => onChange((p) => ({ ...p, aiRecoveryLink: 'ALL' })) });
 
   const handleExport = () => {
     const rows = journeys.map((j) => ({
@@ -458,34 +512,76 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
       {/* Row 1: Smart Quick Tabs + Exclude Test Toggle + Actions */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#f1f5f9]">
         <div className="flex flex-wrap items-center gap-1.5">
-          {quickTabs.map((tab) => {
-            const isActive = filters.quickTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => handleQuickTab(tab.id)}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
-                  isActive
-                    ? 'bg-gradient-to-r from-[#6366f1] to-[#7c3aed] text-white shadow-sm shadow-purple-500/20'
-                    : 'bg-[#f8fafc] text-[#0f172a] border border-[#e2e8f0] hover:border-purple-300 hover:bg-purple-50/40'
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold ${
+          {mode === 'AI_CRM' && onAiTabChange ? (
+            (
+              [
+                { id: 'FAILED_UNCALLED', label: 'Uncalled Failed Queue', count: aiCounts?.failedUncalled, alert: true },
+                { id: 'ALL', label: 'All Journeys', count: aiCounts?.all ?? summary.totalJourneys },
+                { id: 'AI_CALLED', label: 'AI Called', count: aiCounts?.aiCalled ?? summary.aiCalledJourneys },
+                { id: 'AI_LINK_SENT', label: 'WA Link Sent', count: aiCounts?.waLinkSent },
+                { id: 'AI_RECOVERED', label: 'AI Recovered', count: aiCounts?.aiRecovered ?? summary.aiRecoveredJourneys },
+                { id: 'CAPTURED', label: 'Direct Paid', count: aiCounts?.directPaid ?? summary.capturedJourneys },
+              ] as Array<{ id: AiCrmQuickTabId; label: string; count?: number; alert?: boolean }>
+            ).map((tab) => {
+              const isActive = aiActiveTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => onAiTabChange(tab.id)}
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
                     isActive
-                      ? 'bg-white/20 text-white'
-                      : tab.alert
-                      ? 'bg-rose-100 text-rose-700'
-                      : 'bg-[#ede9fe] text-[#7c3aed]'
+                      ? 'bg-gradient-to-r from-[#6366f1] to-[#7c3aed] text-white shadow-sm shadow-purple-500/20'
+                      : 'bg-[#f8fafc] text-[#0f172a] border border-[#e2e8f0] hover:border-purple-300 hover:bg-purple-50/40'
                   }`}
                 >
-                  {tab.count}
-                </span>
-              </button>
-            );
-          })}
+                  <span>{tab.label}</span>
+                  {typeof tab.count === 'number' && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums ${
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : tab.alert
+                          ? 'bg-rose-100 text-rose-700'
+                          : 'bg-[#ede9fe] text-[#7c3aed]'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          ) : (
+            quickTabs.map((tab) => {
+              const isActive = filters.quickTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleQuickTab(tab.id)}
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                    isActive
+                      ? 'bg-gradient-to-r from-[#6366f1] to-[#7c3aed] text-white shadow-sm shadow-purple-500/20'
+                      : 'bg-[#f8fafc] text-[#0f172a] border border-[#e2e8f0] hover:border-purple-300 hover:bg-purple-50/40'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                      isActive
+                        ? 'bg-white/20 text-white'
+                        : tab.alert
+                        ? 'bg-rose-100 text-rose-700'
+                        : 'bg-[#ede9fe] text-[#7c3aed]'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -595,6 +691,22 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
           )}
         </div>
 
+        {mode === 'AI_CRM' && (
+          <select
+            value={filters.aiSentiment || 'ALL'}
+            onChange={(e) => onChange((prev) => ({ ...prev, aiSentiment: e.target.value }))}
+            className="h-[40px] rounded-xl border border-[#cbd5e1] bg-[#f8fafc] px-3 text-xs font-semibold text-[#0f172a] focus:outline-none focus:border-[#7c3aed] shrink-0"
+          >
+            <option value="ALL">AI Intent / Sentiment: All</option>
+            <option value="HOT">Hot Leads Only</option>
+            <option value="WARM">Warm Leads Only</option>
+            <option value="COLD">Cold Leads Only</option>
+            <option value="POSITIVE">Positive Sentiment</option>
+            <option value="NEUTRAL">Neutral Sentiment</option>
+            <option value="NEGATIVE">Negative Sentiment</option>
+          </select>
+        )}
+
         {/* + Add Parameter Multi-Select Staircase Dropdown */}
         <div className="relative" ref={filterRef}>
           <button
@@ -624,7 +736,8 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
                     { id: 'COMBINED', label: 'Combined (All)', count: activeChips.length },
                     { id: 'RAZORPAY', label: 'Razorpay', count: getCategorySelectedCount('RAZORPAY') },
                     { id: 'META', label: 'Meta Ads', count: getCategorySelectedCount('META') },
-                    { id: 'LANDING', label: 'Landing Pages & AI', count: getCategorySelectedCount('LANDING') + getCategorySelectedCount('AI') },
+                    { id: 'LANDING', label: 'Landing Pages', count: getCategorySelectedCount('LANDING') },
+                    { id: 'AI', label: 'AI Calling', count: getCategorySelectedCount('AI') },
                   ].map((tab) => {
                     const isActive = filterScope === tab.id;
                     return (
@@ -643,6 +756,9 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
                           } else if (tab.id === 'LANDING') {
                             setHoveredSource('LANDING');
                             setHoveredParam('landingFunnel');
+                          } else if (tab.id === 'AI') {
+                            setHoveredSource('AI');
+                            setHoveredParam('aiCallStatus');
                           }
                         }}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11.5px] font-semibold transition-all ${
@@ -867,9 +983,11 @@ export const JourneyFilterBar: React.FC<JourneyFilterBarProps> = ({
         </div>
 
         {/* Date Picker */}
-        <div className="shrink-0">
-          <EnterpriseDateRangePicker />
-        </div>
+        {!hideDatePicker && (
+          <div className="shrink-0">
+            <EnterpriseDateRangePicker />
+          </div>
+        )}
       </div>
 
       {/* Row 3: Active Filter Chips */}

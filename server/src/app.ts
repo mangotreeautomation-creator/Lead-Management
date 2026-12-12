@@ -24,6 +24,7 @@ import { usersRoutes } from './modules/users/users.routes';
 import { baileysRoutes } from './modules/whatsapp-baileys/baileys.routes';
 import { groqAgentRoutes } from './modules/groq-agent/groq-agent.routes';
 import { aiTelemateSandboxRoutes } from './modules/ai-telemate-sandbox/ai-telemate-sandbox.routes';
+import { aiVoiceRoutes } from './modules/ai-voice/ai-voice.routes';
 
 export function buildApp(): FastifyInstance {
   const app = Fastify({
@@ -172,6 +173,7 @@ export function buildApp(): FastifyInstance {
   app.register(baileysRoutes);
   app.register(groqAgentRoutes);
   app.register(aiTelemateSandboxRoutes);
+  app.register(aiVoiceRoutes);
 
   return app;
 }

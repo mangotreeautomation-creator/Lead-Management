@@ -26,7 +26,11 @@ const SEARCH_SHORTCUT_PAGES = [
   { id: 'automation', label: 'Automation Hub', hint: 'Schedules, Gmail & WhatsApp' },
   { id: 'razorpay', label: 'Razorpay Gateway', hint: 'Settlements & Refunds' },
   { id: 'meta-ads', label: 'Meta Video Ads', hint: 'Creatives & ROAS' },
-  { id: 'ai-voice', label: 'AI Telemate', hint: 'Voice Recovery Calls' },
+  { id: 'ai-voice', label: 'AI Voice Dashboard', hint: 'Voice Telemetry & Recovery Queue' },
+  { id: 'ai-campaigns', label: 'AI Campaigns', hint: 'Outbound & Sheet Campaigns' },
+  { id: 'ai-agents', label: 'Voice Agents', hint: 'AI Prompts & Test Calling' },
+  { id: 'ai-knowledge', label: 'Knowledge Base', hint: 'PDFs & Vector Chunks' },
+  { id: 'ai-crm-calls', label: 'AI CRM & Call Logs', hint: 'Recordings, Transcripts & Journeys' },
   { id: 'testing-ai', label: 'Testing AI', hint: '3-Scenario AI Telemate & WhatsApp QR Sandbox' },
   { id: 'wati', label: 'WhatsApp QR & Groq', hint: 'Baileys QR & AI Assistant' },
 ];

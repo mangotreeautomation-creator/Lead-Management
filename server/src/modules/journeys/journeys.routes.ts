@@ -101,6 +101,8 @@ export async function journeysRoutes(app: FastifyInstance) {
       propertyType: q.propertyType,
       aiCallStatus: q.aiCallStatus,
       aiCallOutcome: q.aiCallOutcome,
+      aiSentiment: q.aiSentiment,
+      aiRecoveryLink: q.aiRecoveryLink,
       excludeTests: q.excludeTests === 'true',
       search: q.search,
       startDate: q.startDate,

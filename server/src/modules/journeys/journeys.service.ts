@@ -237,6 +237,8 @@ export interface JourneyFilterParams {
   propertyType?: string;
   aiCallStatus?: string; // ALL | NOT_CALLED | NOT_REQUIRED | QUEUED | CONNECTED | RECOVERED_BY_AI | etc.
   aiCallOutcome?: string;
+  aiSentiment?: string;
+  aiRecoveryLink?: string;
   excludeTests?: boolean;
   search?: string;
   startDate?: string;
@@ -327,6 +329,12 @@ export class JourneysService {
       ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_last_called_at TIMESTAMPTZ;
       ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_recovery_link_sent BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_recovered_revenue_inr NUMERIC(12, 2) NOT NULL DEFAULT 0;
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_sentiment VARCHAR(40);
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_lead_category VARCHAR(40);
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_lead_score INTEGER;
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_next_action TEXT;
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_transcript TEXT;
+      ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ai_call_provider VARCHAR(40);
       ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS coupon_applied VARCHAR(120);
       ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS customer_location VARCHAR(150);
       ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS primary_challenge TEXT;
@@ -1577,6 +1585,16 @@ export class JourneysService {
     if (aiOutcomes.length > 0) {
       conditions.push(`ai_call_outcome = ANY(${pushVal(aiOutcomes)}::text[])`);
     }
+    const aiSentiments = splitVals(filters.aiSentiment, (s) => s.toUpperCase());
+    if (aiSentiments.length > 0) {
+      const p = pushVal(aiSentiments);
+      conditions.push(`(upper(coalesce(ai_lead_category, '')) = ANY(${p}::text[]) OR upper(coalesce(ai_sentiment, '')) = ANY(${p}::text[]))`);
+    }
+    const aiLinks = splitVals(filters.aiRecoveryLink, (s) => s.toUpperCase());
+    if (aiLinks.length === 1) {
+      if (aiLinks[0] === 'SENT') conditions.push(`ai_recovery_link_sent = TRUE`);
+      else if (aiLinks[0] === 'NOT_SENT') conditions.push(`ai_recovery_link_sent = FALSE`);
+    }
     if (filters.startDate) {
       conditions.push(`last_attempt_at >= ${pushVal(new Date(`${filters.startDate}T00:00:00+05:30`))}`);
     }
@@ -1633,6 +1651,8 @@ export class JourneysService {
       propertyType: filters.propertyType || undefined,
       aiCallStatus: filters.aiCallStatus || undefined,
       aiCallOutcome: filters.aiCallOutcome || undefined,
+      aiSentiment: filters.aiSentiment || undefined,
+      aiRecoveryLink: filters.aiRecoveryLink || undefined,
       excludeTests: Boolean(filters.excludeTests),
       search: filters.search || undefined,
       startDate: filters.startDate || undefined,
@@ -1859,6 +1879,8 @@ export class JourneysService {
         filters.propertyType,
         filters.aiCallStatus,
         filters.aiCallOutcome,
+        filters.aiSentiment,
+        filters.aiRecoveryLink,
       ].some((v) => v && v !== 'ALL');
 
     // Align date-only revenue totals with actual Razorpay payment creation dates (matches Automation Hub & settlements)

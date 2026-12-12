@@ -64,10 +64,12 @@ export const WatiView: React.FC = () => {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const qp = new URLSearchParams(window.location.search).get('phone');
     const sub = activeTab === 'qr-link' ? undefined : activeTab;
     syncBrowserUrl(buildPathForModule('wati', sub), {
       replace: true,
       title: `LeadPulse · WhatsApp QR & Groq${sub ? ` (${sub})` : ''}`,
+      query: qp && activeTab === 'inbox' ? { phone: qp } : undefined,
     });
   }, [activeTab]);
 
@@ -180,6 +182,20 @@ export const WatiView: React.FC = () => {
       const res = await themeLabApi.getWhatsAppConversations().catch(() => ({ data: [] }));
       const list = Array.isArray(res?.data) ? res.data : [];
       setConversations(list);
+      const qPhone =
+        typeof window !== 'undefined'
+          ? String(new URLSearchParams(window.location.search).get('phone') || '').replace(/\D/g, '').slice(-10)
+          : '';
+      if (qPhone.length >= 10) {
+        const matched = list.find(
+          (c: any) => String(c.contactPhone || '').replace(/\D/g, '').slice(-10) === qPhone
+        );
+        if (matched) {
+          setSelectedConvo(matched);
+          return;
+        }
+        setChatSearch(qPhone);
+      }
       if (list.length > 0 && !selectedConvo) {
         setSelectedConvo(list[0]);
       }

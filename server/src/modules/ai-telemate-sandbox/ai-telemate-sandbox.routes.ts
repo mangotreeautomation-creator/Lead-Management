@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireAuth } from '../../middleware/auth.middleware';
 import { env } from '../../config/env';
 import { baileysService } from '../whatsapp-baileys/baileys.service';
+import { getCampaignCallContext, markCampaignWhatsAppSent } from '../ai-voice/ai-voice.service';
 
 const AITELEMATE_BASE_URL = 'https://api.aitelemate.com/api/v1';
 const PRIMARY_TENANT_ID = 'd3b07384-d113-4e00-a548-e8fa89b33a59';
@@ -23,7 +24,7 @@ export interface SandboxWaDispatchState {
 // Pure in-memory isolated sandbox state (zero CRM/PostgreSQL database writes)
 let sandboxPowerEnabled = true;
 let sandboxApiKeyOverride = '';
-let sandboxWebhookBaseUrl = (env.SANDBOX_WEBHOOK_BASE_URL || 'https://knife-friendship-ken-pure.trycloudflare.com').trim();
+let sandboxWebhookBaseUrl = (env.SANDBOX_WEBHOOK_BASE_URL || 'https://tiffany-transit-considerations-posters.trycloudflare.com').trim();
 const sandboxCallerNumber = '+919429391615';
 const SANDBOX_AGENT_ID = '1ca2554d-94a4-42ec-8e1f-a65cc7cb0a3b';
 const SANDBOX_WHATSAPP_TOOL_ID = 'fa190817-db79-4343-aae5-2d993e368b76';
@@ -238,10 +239,11 @@ async function dispatchSandboxWhatsApp(params: {
     customText: params.customMessage,
   });
 
+  const isSandboxRow = /^test-row-/i.test(String(params.rowId || ''));
   const sent = await baileysService.sendTextMessage(PRIMARY_TENANT_ID, params.phoneNumber, message, {
     senderType: 'AI_AGENT',
-    senderName: 'AI Telemate Sandbox',
-    rawOnly: true, // Strictly ZERO CRM database writes!
+    senderName: isSandboxRow ? 'AI Telemate Sandbox' : 'AI Telemate Voice',
+    rawOnly: isSandboxRow, // Only Testing AI rows skip CRM logs; Campaigns log cleanly into Inbox!
   });
 
   const statusLabel: SandboxWaDispatchState['status'] =
@@ -680,11 +682,12 @@ export async function aiTelemateSandboxRoutes(app: FastifyInstance) {
       };
     }
 
-    const rowId = String(body.rowId || ctx?.rowId || 'test-row-1');
+    const rowId = String(body.rowId || ctx?.rowId || 'campaign-live');
     const targetPhone = rawPhone || ctx?.phoneNumber || '';
-    const linkUrl = String(body.customLink || body.linkUrl || ctx?.whatsappLink || 'https://report.globalinch.com/fb4/checkout');
-    const scenarioType = String(body.scenarioType || ctx?.scenarioType || 'PAYMENT_FAILED');
-    const customerName = String(body.customerName || body.recipientName || body.registeredName || ctx?.customerName || "Sir/Ma'am");
+    const campCtx = !ctx && targetPhone ? getCampaignCallContext(targetPhone) : undefined;
+    const linkUrl = String(body.customLink || body.linkUrl || ctx?.whatsappLink || campCtx?.whatsappLink || 'https://report.globalinch.com/fb4/checkout');
+    const scenarioType = String(body.scenarioType || ctx?.scenarioType || campCtx?.goalType || 'PAYMENT_FAILED');
+    const customerName = String(body.customerName || body.recipientName || body.registeredName || ctx?.customerName || campCtx?.customerName || "Sir/Ma'am");
 
     if (channelChoice === 'email') {
       const targetEmail = String(body.confirmedEmail || body.recipientEmail || ctx?.email || '').trim();
@@ -720,6 +723,9 @@ export async function aiTelemateSandboxRoutes(app: FastifyInstance) {
         callId: callId || undefined,
         triggerSource: 'MID_CALL_TOOL',
       });
+      if (!ctx) {
+        await markCampaignWhatsAppSent(targetPhone, linkUrl, campCtx?.companyCode, campCtx?.categoryCode);
+      }
       if (ctx) ctx.autoWaTriggered = true;
       if (callId) {
         const byId = sandboxCallContextByCallId.get(callId);

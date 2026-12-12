@@ -25,7 +25,7 @@ import {
 interface LeadsTableSectionProps {
   journeys: CustomerJourneyItem[];
   visibleColumns: Record<string, boolean>;
-  onSelectJourney: (journey: CustomerJourneyItem) => void;
+  onSelectJourney: (journey: CustomerJourneyItem, initialTab?: 'overview' | 'meta' | 'telemate' | 'raw') => void;
   isLoading?: boolean;
   currentPage?: number;
   totalPages?: number;
@@ -282,6 +282,10 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
               {isVis('aiCallDuration') && <th className="py-2.5 px-3.5 whitespace-nowrap">AI Duration</th>}
               {isVis('aiCallOutcome') && <th className="py-2.5 px-3.5 whitespace-nowrap">AI Call Outcome</th>}
               {isVis('aiRecoveryLink') && <th className="py-2.5 px-3.5 whitespace-nowrap">AI Recovery</th>}
+              {isVis('aiSentiment') && <th className="py-2.5 px-3.5 whitespace-nowrap">AI Sentiment</th>}
+              {isVis('aiLeadCategory') && <th className="py-2.5 px-3.5 whitespace-nowrap">AI Score &amp; Bucket</th>}
+              {isVis('aiSummaryRec') && <th className="py-2.5 px-3.5 whitespace-nowrap">AI Summary &amp; Audio</th>}
+              {isVis('aiNextAction') && <th className="py-2.5 px-3.5 whitespace-nowrap">AI Next Action</th>}
               {isVis('metaCampaign') && <th className="py-2.5 px-3.5 whitespace-nowrap">Meta Campaign</th>}
               {isVis('metaAdset') && <th className="py-2.5 px-3.5 whitespace-nowrap">Meta Ad Set</th>}
               {isVis('metaAd') && <th className="py-2.5 px-3.5 whitespace-nowrap">Meta Ad &amp; Creative</th>}
@@ -325,6 +329,8 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
               pageRows.map((j) => {
                 const isCaptured = j.final_status === 'CAPTURED';
                 const revenue = Number(j.total_captured_revenue_inr || 0);
+                const tl = Array.isArray(j.attempts_timeline) ? j.attempts_timeline : [];
+                const attemptedInr = revenue > 0 ? revenue : Math.max(...tl.map((a) => Number(a.amountInr || 0)), 0);
                 const netRev = Number(j.total_net_revenue_inr || 0);
                 const feeTax = Number(j.total_fee_inr || 0) + Number(j.total_tax_inr || 0);
                 const adSpend = Number(j.ad_day_spend_inr || 0);
@@ -459,9 +465,20 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
 
                     {isVis('revenue') && (
                       <td className="py-2 px-3.5 whitespace-nowrap">
-                        <span className={`font-semibold tabular-nums text-[13px] ${isCaptured ? 'text-emerald-700' : 'text-[#334155]'}`}>
-                          ₹{revenue.toLocaleString('en-IN')}
-                        </span>
+                        {isCaptured ? (
+                          <span className="font-semibold tabular-nums text-[13px] text-emerald-700">
+                            ₹{revenue.toLocaleString('en-IN')}
+                          </span>
+                        ) : (
+                          <div>
+                            <span className="font-semibold tabular-nums text-[12.5px] text-rose-700">
+                              {attemptedInr > 0 ? `Tried ₹${attemptedInr.toLocaleString('en-IN')}` : '₹0'}
+                            </span>
+                            {attemptedInr > 0 && (
+                              <span className="block text-[10px] text-[#64748b]">Failed Checkout</span>
+                            )}
+                          </div>
+                        )}
                       </td>
                     )}
 
@@ -589,9 +606,74 @@ export const LeadsTableSection: React.FC<LeadsTableSectionProps> = ({
                       </td>
                     )}
 
+                    {isVis('aiSentiment') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap text-[11px] font-semibold">
+                        {j.ai_sentiment ? (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 capitalize">
+                            {j.ai_sentiment}
+                          </span>
+                        ) : (
+                          <span className="text-[#94a3b8]">—</span>
+                        )}
+                      </td>
+                    )}
+
+                    {isVis('aiLeadCategory') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap text-[11px] font-bold">
+                        {j.ai_lead_category || j.ai_lead_score ? (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 uppercase">
+                            {j.ai_lead_category || 'Lead'} {j.ai_lead_score ? `(${j.ai_lead_score})` : ''}
+                          </span>
+                        ) : (
+                          <span className="text-[#94a3b8]">—</span>
+                        )}
+                      </td>
+                    )}
+
+                    {isVis('aiSummaryRec') && (
+                      <td className="py-2 px-3.5 whitespace-nowrap">
+                        {(() => {
+                          const recCount =
+                            Number(j.ai_recordings_count || 0) || (j.ai_call_recording_url ? 1 : 0);
+                          const callsCount = Number(j.ai_call_attempts || 0);
+                          const dur = Number(j.ai_call_duration_sec || 0);
+                          const durLabel =
+                            dur > 0 ? `${Math.floor(dur / 60)}m ${dur % 60}s` : '';
+                          if (recCount === 0 && callsCount === 0) {
+                            return <span className="text-[#94a3b8]">—</span>;
+                          }
+                          return (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectJourney(j, 'telemate');
+                              }}
+                              title={j.ai_call_summary || 'Open AI Telemate Recordings & History'}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-50 border border-violet-200 text-[10.5px] font-bold text-[#6d28d9] hover:bg-violet-100 whitespace-nowrap"
+                            >
+                              <Bot className="w-3 h-3 shrink-0" />
+                              <span>
+                                {recCount > 0
+                                  ? `${recCount} Recording${recCount > 1 ? 's' : ''}`
+                                  : `${callsCount} Call${callsCount > 1 ? 's' : ''}`}
+                                {durLabel ? ` · ${durLabel}` : ''}
+                              </span>
+                            </button>
+                          );
+                        })()}
+                      </td>
+                    )}
+
+                    {isVis('aiNextAction') && (
+                      <td className="py-2 px-3.5 max-w-[200px]">
+                        <span className="text-[11px] text-[#475569] line-clamp-1">{j.ai_next_action || '—'}</span>
+                      </td>
+                    )}
+
                     {isVis('metaCampaign') && (
                       <td className="py-2 px-3.5 whitespace-nowrap font-semibold text-[12px]" title={j.meta_campaign_name || j.raw_utm_campaign || ''}>
-                        {j.meta_campaign_name || (j.raw_utm_campaign ? `${j.raw_utm_campaign.slice(0, 40)}...` : 'Direct / No UTM')}
+                        {j.meta_campaign_name || (j.raw_utm_campaign ? `${j.raw_utm_campaign.slice(0, 40)}...` : '—')}
                       </td>
                     )}
 

@@ -255,7 +255,12 @@ export class ApiClient {
       case 'leads':
       case 'customers':
       case 'ai-voice':
-        void this.getJourneyAnalytics({ excludeTests: true }).catch(() => {});
+      case 'ai-campaigns':
+      case 'ai-agents':
+      case 'ai-knowledge':
+      case 'ai-crm-calls':
+        void this.getAiVoiceOverview().catch(() => {});
+        void this.getAiVoiceJourneys({ limit: 10 }).catch(() => {});
         break;
       case 'automation':
         void this.getAutomations().catch(() => {});
@@ -718,6 +723,8 @@ export class ApiClient {
     propertyType?: string;
     aiCallStatus?: string;
     aiCallOutcome?: string;
+    aiSentiment?: string;
+    aiRecoveryLink?: string;
     excludeTests?: boolean;
     search?: string;
     startDate?: string;
@@ -747,6 +754,8 @@ export class ApiClient {
     if (params.propertyType && params.propertyType !== 'ALL') searchParams.set('propertyType', params.propertyType);
     if (params.aiCallStatus && params.aiCallStatus !== 'ALL') searchParams.set('aiCallStatus', params.aiCallStatus);
     if (params.aiCallOutcome && params.aiCallOutcome !== 'ALL') searchParams.set('aiCallOutcome', params.aiCallOutcome);
+    if (params.aiSentiment && params.aiSentiment !== 'ALL') searchParams.set('aiSentiment', params.aiSentiment);
+    if (params.aiRecoveryLink && params.aiRecoveryLink !== 'ALL') searchParams.set('aiRecoveryLink', params.aiRecoveryLink);
     if (params.excludeTests) searchParams.set('excludeTests', 'true');
     if (params.search) searchParams.set('search', params.search);
     if (params.startDate) searchParams.set('startDate', params.startDate);
@@ -1209,6 +1218,186 @@ export class ApiClient {
     return this.request('/ai-telemate-sandbox/send-whatsapp-link', {
       method: 'POST',
       body: JSON.stringify(body),
+    });
+  }
+
+  // Provider-Agnostic AI Voice & Telemate Suite
+  private aiVoiceQs(extra?: Record<string, any>): string {
+    const p = new URLSearchParams();
+    p.set('companyCode', this.workspaceCompany);
+    const cat = this.workspaceCategories[0] || this.workspaceCategory;
+    if (cat && cat !== 'ALL') p.set('categoryCode', cat);
+    if (extra) {
+      for (const [k, v] of Object.entries(extra)) {
+        if (v !== undefined && v !== null) p.set(k, String(v));
+      }
+    }
+    return `?${p.toString()}`;
+  }
+
+  async getAiVoiceOverview(params?: { startDate?: string; endDate?: string }): Promise<any> {
+    return this.request(`/ai-voice/overview${this.aiVoiceQs(params)}`);
+  }
+
+  async setAiVoiceGate(armed: boolean): Promise<any> {
+    return this.request('/ai-voice/gate', {
+      method: 'POST',
+      body: JSON.stringify({
+        companyCode: this.workspaceCompany,
+        categoryCode: this.workspaceCategories[0] || this.workspaceCategory,
+        armed,
+      }),
+    });
+  }
+
+  async saveAiVoiceConfig(body: {
+    providerId: string;
+    providerLabel?: string;
+    baseUrl?: string;
+    apiKey?: string;
+  }): Promise<any> {
+    return this.request('/ai-voice/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        companyCode: this.workspaceCompany,
+        categoryCode: this.workspaceCategories[0] || this.workspaceCategory,
+        ...body,
+      }),
+    });
+  }
+
+  async getAiVoiceJourneys(params?: {
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+    search?: string;
+    filter?: string;
+    sentimentFilter?: string;
+    metaOnly?: boolean;
+  }): Promise<any> {
+    return this.request(`/ai-voice/journeys${this.aiVoiceQs(params)}`);
+  }
+
+  async syncAiVoiceToJourneys(): Promise<any> {
+    return this.request('/ai-voice/sync-journeys', {
+      method: 'POST',
+      body: JSON.stringify({
+        companyCode: this.workspaceCompany,
+        categoryCode: this.workspaceCategories[0] || this.workspaceCategory,
+      }),
+    });
+  }
+
+  async getCustomerOutreachHistory(params: { phone?: string | null; email?: string | null }): Promise<any> {
+    return this.request(
+      `/ai-voice/customer-history${this.aiVoiceQs({
+        phone: params.phone || undefined,
+        email: params.email || undefined,
+      })}`
+    );
+  }
+
+  async getAiVoiceAgents(): Promise<any> {
+    return this.request(`/ai-voice/agents${this.aiVoiceQs()}`);
+  }
+
+  async saveAiVoiceAgent(body: { id?: string; name: string; useCase?: string; prompt: string }): Promise<any> {
+    return this.request('/ai-voice/agents', {
+      method: 'POST',
+      body: JSON.stringify({
+        companyCode: this.workspaceCompany,
+        categoryCode: this.workspaceCategories[0] || this.workspaceCategory,
+        ...body,
+      }),
+    });
+  }
+
+  async getAiVoiceCampaigns(): Promise<any> {
+    return this.request(`/ai-voice/campaigns${this.aiVoiceQs()}`);
+  }
+
+  async previewAiVoiceAudience(body: {
+    goalType?: string;
+    finalStatus?: string;
+    upgradeStatus?: string;
+    landingFunnel?: string;
+    metaAttribution?: 'ALL' | 'META_ONLY' | 'NON_META_ONLY';
+    metaCampaignId?: string;
+    reportLanguage?: string;
+    aiCallStatus?: string;
+    minAmountInr?: number;
+    maxAmountInr?: number;
+    startDate?: string;
+    endDate?: string;
+    search?: string;
+  }): Promise<any> {
+    return this.request('/ai-voice/campaigns/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        companyCode: this.workspaceCompany,
+        categoryCode: this.workspaceCategories[0] || this.workspaceCategory,
+        ...body,
+      }),
+    });
+  }
+
+  async launchAiVoiceCampaign(body: {
+    name: string;
+    goalType?: string;
+    agentId: string;
+    agentName?: string;
+    phoneNumberId?: string;
+    telephonyConfigId?: string;
+    callerNumber?: string;
+    customPrompt?: string;
+    whatsappLink?: string;
+    sourceType: 'COHORT' | 'UPLOAD';
+    cohortFilter?: string;
+    targetFilters?: Record<string, any>;
+    selectedPhones?: string[];
+    contacts?: Array<{ name?: string; phone: string; email?: string; amountInr?: number; funnel?: string; plan?: string }>;
+    launchMode?: 'DRAFT' | 'LAUNCH_NOW';
+    confirmDial?: boolean;
+  }): Promise<any> {
+    return this.request('/ai-voice/campaigns', {
+      method: 'POST',
+      body: JSON.stringify({
+        companyCode: this.workspaceCompany,
+        categoryCode: this.workspaceCategories[0] || this.workspaceCategory,
+        ...body,
+      }),
+    });
+  }
+
+  async launchAiVoiceDraft(campaignId: string): Promise<any> {
+    return this.request(`/ai-voice/campaigns/${encodeURIComponent(campaignId)}/launch`, {
+      method: 'POST',
+      body: JSON.stringify({
+        companyCode: this.workspaceCompany,
+        categoryCode: this.workspaceCategories[0] || this.workspaceCategory,
+      }),
+    });
+  }
+
+  async deleteAiVoiceCampaign(campaignId: string): Promise<any> {
+    return this.request(`/ai-voice/campaigns/${encodeURIComponent(campaignId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async getAiVoiceKnowledgeBase(): Promise<any> {
+    return this.request(`/ai-voice/knowledge-base${this.aiVoiceQs()}`);
+  }
+
+  async addAiVoiceKnowledge(body: { title: string; url?: string; content?: string }): Promise<any> {
+    return this.request('/ai-voice/knowledge-base', {
+      method: 'POST',
+      body: JSON.stringify({
+        companyCode: this.workspaceCompany,
+        categoryCode: this.workspaceCategories[0] || this.workspaceCategory,
+        ...body,
+      }),
     });
   }
 }
